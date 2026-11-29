@@ -155,6 +155,8 @@ body .birthday-confirmation input[type="checkbox"] { appearance: auto; width: 18
 .choice { display: flex; justify-content: space-between; gap: 10px; padding: 12px; margin-bottom: 10px; border: 1px solid var(--border); border-radius: var(--radius-control); font-size: 13px; }
 .choice.selected { border-color: var(--accent); background: #fbe8dc; }
 .order-card .button-primary { width: 100%; margin-top: 10px; }
+.order-closed { margin-top: 10px; padding: 12px 14px; border-radius: var(--radius-panel); background: var(--surface-muted); font-size: 14px; line-height: 1.6; }
+.status-note { display: block; margin-top: 6px; font-size: 12px; line-height: 1.5; color: var(--error-text, #953619); }
 .result-stats, .metric-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; max-width: 1200px; margin: 0 auto; padding: 0 24px; }
 .result-stat, .metric { padding: 22px; }
 .result-stat small, .metric small { display: block; color: var(--muted); font-size: 12px; }

@@ -41,7 +41,9 @@ function logisticsAction(kind) {
       else if (typeof bibNumber === 'string' && bibNumber.trim()) filter.bibNumber = bibNumber.trim().toUpperCase();
       else assert(false, 400, 'Registration, QR or BIB is required.');
       const result = await transaction(async session => {
-      await lockOperationalEvent(req.params.eventId, session);
+        const event = await lockOperationalEvent(req.params.eventId, session);
+        // Giải đã hủy thì vé không còn dùng để nhận kit hay vào cổng (vé vẫn giữ để đối chiếu hoàn tiền sau này).
+        assert(event.status !== 'CANCELLED', 409, 'Giải đã hủy. Không check-in hay phát race-kit được nữa.', 'EVENT_CANCELLED');
         const registration = await Registration.findOne(filter).session(session);
         assert(registration, 404, 'No eligible registration found.');
         const field = kind === 'checkin' ? 'hasCheckedIn' : 'raceKitIssued';

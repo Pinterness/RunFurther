@@ -3,10 +3,14 @@ import { getEvent } from '../../../../lib/events';
 import VolunteerModal from '../../../../components/events/VolunteerModal';
 import EventPhoto from '../../../../components/site/EventPhoto';
 import { CalendarDays, MapPin } from 'lucide-react';
+import { formatDateTime } from '../../../../lib/format';
+import { registrationPhase } from '../../../../lib/eventPhase';
 
 export default async function EventPage({ params }) {
   const { eventSlug } = await params;
   const event = await getEvent(eventSlug);
+  // Trạng thái trong DB không tự đổi theo ngày, nên nút đăng ký xét cả khung giờ (cùng luật với backend lúc giữ chỗ).
+  const phase = registrationPhase(event);
 
   return (
     <>
@@ -38,9 +42,9 @@ export default async function EventPage({ params }) {
           <p>{event.location?.venue} · {event.location?.city}</p>
           <h2 id="schedule">Lịch trình đăng ký</h2>
           <ul className="checklist">
-            <li>Mở đăng ký: {new Date(event.dateInfo.registrationStart).toLocaleString('vi-VN')}.</li>
-            <li>Đóng đăng ký: {new Date(event.dateInfo.registrationEnd).toLocaleString('vi-VN')}.</li>
-            <li>Ngày chạy: {new Date(event.dateInfo.raceDate).toLocaleString('vi-VN')}.</li>
+            <li>Mở đăng ký: {formatDateTime(event.dateInfo.registrationStart)}.</li>
+            <li>Đóng đăng ký: {formatDateTime(event.dateInfo.registrationEnd)}.</li>
+            <li>Ngày chạy: {formatDateTime(event.dateInfo.raceDate)}.</li>
           </ul>
           <h2>Race-kit và quyền lợi</h2>
           <p>Thông tin chi tiết về race-kit, huy chương và quyền lợi do ban tổ chức công bố. Vui lòng xác nhận với ban tổ chức trước khi đăng ký.</p>
@@ -53,12 +57,17 @@ export default async function EventPage({ params }) {
             <span>{category.name}</span><b>{category.price.toLocaleString('vi-VN')}đ</b>
           </div>)}
 
-          <Link className="button-primary" href={`/events/${event.slug}/register`}>
-            Đăng Ký Suất Chạy (Giữ chỗ 10p)
-          </Link>
+          {phase.open
+            ? <Link className="button-primary" href={`/events/${event.slug}/register`}>
+              Đăng Ký Suất Chạy (Giữ chỗ 10p)
+            </Link>
+            : <p className="order-closed"><b>{phase.label}.</b> {phase.key === 'upcoming'
+              ? `Mở đăng ký lúc ${formatDateTime(event.dateInfo.registrationStart)}.`
+              : 'Giải hiện không nhận đăng ký mới.'}</p>}
 
           {/* Volunteer Application Modal */}
-          <VolunteerModal eventId={event._id} eventName={event.name} />
+          {/* Backend chỉ nhận tình nguyện viên khi ngày chạy còn ở phía trước (staffController.applyVolunteer). */}
+          {!['finished', 'cancelled'].includes(phase.key) && <VolunteerModal eventId={event._id} eventName={event.name} />}
         </aside>
       </div>
     </>

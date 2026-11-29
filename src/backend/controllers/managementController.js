@@ -43,6 +43,9 @@ async function updateEvent(req, res, next) {
     const event = await lockOperationalEvent(req.params.eventId, session);
     assert(event, 404, 'Event not found.');
     if (changesBank) Object.assign(data, bankSettingsPatch(req.body, event));
+    // Hủy là trạng thái cuối: đổi ngược sẽ gỡ các lệnh chặn check-in, race-kit, kết quả của giải đã hủy.
+    assert(event.status !== 'CANCELLED' || data.status === undefined || data.status === 'CANCELLED', 409,
+      'Giải đã hủy. Không đổi được trạng thái nữa.', 'EVENT_CANCELLED');
     if (req.body.status === 'REGISTRATION_OPEN' && event.status !== 'REGISTRATION_OPEN') {
       assert(await require('../models/EventCategory').exists({ eventId: event._id, quotaTotal: { $gt: 0 } }), 409, 'Thêm ít nhất một cự ly có số suất trước khi mở đăng ký.');
     }
@@ -89,7 +92,9 @@ async function saveResult(req, res, next) {
     assert(typeof data.chipTime === 'string' && /^\d{1,3}:[0-5]\d:[0-5]\d$/.test(data.chipTime), 400, 'chipTime must be HHH:MM:SS.');
     if (data.gunTime) assert(/^\d{1,3}:[0-5]\d:[0-5]\d$/.test(data.gunTime), 400, 'Invalid gunTime.');
     const registration = await transaction(async session => {
-    await lockOperationalEvent(req.params.eventId, session);
+    const event = await lockOperationalEvent(req.params.eventId, session);
+    // Giải đã hủy thì không có kết quả để công bố (soát 29-11).
+    assert(event.status !== 'CANCELLED', 409, 'Giải đã hủy. Không nhập kết quả được.', 'EVENT_CANCELLED');
     const registration = await Registration.findOneAndUpdate({ _id: req.params.registrationId, eventId: req.params.eventId, status: { $in: ['CONFIRMED', 'CHECKED_IN', 'KIT_COLLECTED'] } }, { $set: { finishResult: data } }, { session, new: true, runValidators: true });
     assert(registration, 404, 'Eligible registration not found.');
     return registration;

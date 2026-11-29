@@ -20,6 +20,7 @@ const base = process.env.WEB_TEST_URL || 'http://localhost:3000';
       { _id: 'listing-3', listingType: 'BIB_TRANSFER', title: 'Chuyển nhượng BIB full marathon', description: 'Sẵn sàng cho cự ly mới cùng cộng đồng.', price: 850000, originalPrice: 950000, bibNumber: '42K-0046', categoryInfo: 'Full Marathon · 42 km', eventId: { ...race, name: 'Hanoi Autumn Marathon' }, sellerId: { _id: 'seller-3', fullName: 'Phạm Quốc Huy' } }
     ];
     let expired = false, registrationRequests = 0, signupBody, createBody, buyBody, savedBody, profileSaves = 0, holdBody, holdPosts = 0, profileUnavailable = false, marketUnavailable = false;
+    let registrationClosed = false;
     await page.route('**/api/**', async route => {
       const url = new URL(route.request().url()), path = url.pathname.replace(/^\/api/, ''), method = route.request().method();
       const reply = (data, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(data) });
@@ -44,11 +45,15 @@ const base = process.env.WEB_TEST_URL || 'http://localhost:3000';
         return reply({ listings: filtered, pagination: { total: filtered.length, totalPages: filtered.length ? 1 : 0, page: 1 } });
       }
       if (path.endsWith('/buy')) { buyBody = route.request().postDataJSON(); return reply({ message: 'Success' }); }
+      // Trang chi tiết: khung đăng ký mở tới 2030, hoặc đã đóng khi registrationClosed bật.
+      if (path === '/events/dalat-forest') return reply({ event: { ...race, dateInfo: { ...race.dateInfo, registrationStart: '2020-01-01T00:00:00Z', registrationEnd: registrationClosed ? '2021-01-01T00:00:00Z' : '2030-10-01T00:00:00Z' } } });
       if (path === '/events/dalat-forest/categories') return reply({ event: race, categories: [category, { ...category, _id: 'category-2', code: '5K', distance: 5, name: 'Fun run', rules: {} }] });
       if (path === '/bookings/hold' && method === 'POST') {
         holdBody = route.request().postDataJSON(); holdPosts++;
         return reply({ booking: { _id: 'checkout-hold', orderCode: 'RUNTEST', finalAmount: 650000 }, bankInfo: null, vietQrUrl: null, holdSecondsRemaining: 600 }, 201);
       }
+      // Trả bằng ví một đơn được 0 điểm (dưới 50.000đ): API trả pointsAwarded 0.
+      if (path === '/bookings/checkout-hold/confirm' && method === 'POST') return reply({ booking: { _id: 'checkout-hold', status: 'PAID' }, registration: { bibNumber: '21K-0200', qrToken: 'RF-fixture', logistics: { shirtSize: 'M' } }, bibNumber: '21K-0200', pointsAwarded: 0 });
       if (path === '/bookings/checkout-hold') return reply({ booking: { status: 'HOLD' }, holdSecondsRemaining: 600, bankInfo: null, vietQrUrl: null });
       if (path === '/events') return reply({ events: [] });
       return reply({ message: 'Unexpected API ' + path }, 404);
@@ -101,6 +106,18 @@ const base = process.env.WEB_TEST_URL || 'http://localhost:3000';
     await expect(page.getByAltText('Mã QR vé để nhân sự kiểm tra')).toBeVisible();
     assert.match(await page.getByAltText('Mã QR vé để nhân sự kiểm tra').getAttribute('src'), /^data:image\/png;base64,/);
     await page.keyboard.press('Escape');
+    // Giải bị ban tổ chức hủy: vé ghi "Giải đã hủy" và không còn mã QR để vào cổng (soát 29-11).
+    ticket.eventId = { ...race, status: 'CANCELLED' };
+    await page.goto(base + '/account', { waitUntil: 'networkidle' });
+    await expect(page.locator('.runner-ticket .ticket-status')).toHaveText('Giải đã hủy');
+    await page.getByRole('button', { name: 'Xem vé' }).click();
+    await expect(page.getByRole('dialog')).toContainText('giải đã hủy');
+    await expect(page.getByAltText('Mã QR vé để nhân sự kiểm tra')).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'Tải mã QR' })).toHaveCount(0);
+    // Giải đã hủy không còn trang công khai, nên vé không đưa link tới trang 404.
+    await expect(page.getByRole('dialog').getByRole('link', { name: 'Xem thông tin giải' })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    ticket.eventId = race;
     await page.screenshot({ path: 'artifacts/account-desktop.png', fullPage: true });
     await page.getByRole('button', { name: 'Hồ sơ người chạy', exact: true }).click();
     await expect(page.getByLabel('Ngày sinh', { exact: true })).toHaveAttribute('min', '1900-01-01');
@@ -183,6 +200,17 @@ const base = process.env.WEB_TEST_URL || 'http://localhost:3000';
     await expect.poll(() => holdPosts).toBe(1);
     assert.equal(holdBody.runnerInfo.birthday, '2014-10-20');
     assert.equal(holdBody.runnerInfo.nationality, 'Hàn Quốc');
+    // Màn xác nhận không được báo "+10 điểm" khi đơn được 0 điểm (trước đây hiện mặc định 10, soát 29-11).
+    await page.getByRole('button', { name: 'Thanh toán bằng số dư ví' }).click();
+    await expect(page.getByRole('heading', { name: 'Đăng ký thành công' })).toBeVisible();
+    await expect(page.getByText('điểm RunPoints', { exact: false })).toHaveCount(0);
+    // Vào thẳng link đăng ký khi giải đã đóng: báo rõ, không hiện form để khỏi gửi rồi mới nhận lỗi 409.
+    registrationClosed = true;
+    await page.goto(base + '/events/dalat-forest/register', { waitUntil: 'networkidle' });
+    await expect(page.locator('.notice').filter({ hasText: 'Đã đóng đăng ký' })).toBeVisible();
+    await expect(page.locator('form.checkout-layout')).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'Xem thông tin giải' })).toHaveAttribute('href', '/events/dalat-forest');
+    registrationClosed = false;
     await page.goto(base + '/events/dalat-forest/register', { waitUntil: 'networkidle' });
     const values = await page.locator('input').evaluateAll(nodes => nodes.map(node => node.value));
     assert.ok(values.includes('Nguyễn Minh An')); assert.ok(values.includes('0900111222'));
