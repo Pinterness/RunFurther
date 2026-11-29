@@ -43,6 +43,9 @@ async function updateEvent(req, res, next) {
     const event = await lockOperationalEvent(req.params.eventId, session);
     assert(event, 404, 'Event not found.');
     if (changesBank) Object.assign(data, bankSettingsPatch(req.body, event));
+    // Hủy là trạng thái cuối: đổi ngược sẽ gỡ các lệnh chặn check-in, race-kit, kết quả của giải đã hủy.
+    assert(event.status !== 'CANCELLED' || data.status === undefined || data.status === 'CANCELLED', 409,
+      'Giải đã hủy. Không đổi được trạng thái nữa.', 'EVENT_CANCELLED');
     if (req.body.status === 'REGISTRATION_OPEN' && event.status !== 'REGISTRATION_OPEN') {
       assert(await require('../models/EventCategory').exists({ eventId: event._id, quotaTotal: { $gt: 0 } }), 409, 'Thêm ít nhất một cự ly có số suất trước khi mở đăng ký.');
     }

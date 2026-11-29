@@ -24,7 +24,12 @@ describe('registrationPhase', () => {
 
   it('trạng thái mở nhưng chưa tới giờ mở thì là sắp mở', () => {
     assert.equal(phase('REGISTRATION_OPEN', { start: 2 }).key, 'upcoming');
-    assert.equal(phase('PUBLISHED').key, 'upcoming');
+    assert.equal(phase('PUBLISHED', { start: 2 }).key, 'upcoming');
+  });
+
+  it('PUBLISHED mà mốc mở đã qua hay không có thì không gọi là sắp mở (trang không in một giờ mở đã qua)', () => {
+    assert.deepEqual(phase('PUBLISHED'), { key: 'unavailable', label: 'Chưa mở đăng ký', open: false });
+    assert.equal(registrationPhase({ status: 'PUBLISHED', dateInfo: { raceDate: at(20) } }, now).key, 'unavailable');
   });
 
   it('thiếu ngày mở hay ngày đóng thì không cho đăng ký, như backend', () => {
@@ -55,8 +60,15 @@ describe('staleStatusNote', () => {
     assert.match(note('REGISTRATION_CLOSED', { start: -30, end: -5, race: -1 }), /Ngày chạy đã qua/);
   });
   it('trạng thái khớp ngày thật thì không nhắc gì', () => {
-    for (const args of [['REGISTRATION_OPEN'], ['REGISTRATION_CLOSED'], ['COMPLETED', { race: -1 }], ['CANCELLED'], ['DRAFT'], ['PUBLISHED']]) {
+    for (const args of [['REGISTRATION_OPEN'], ['REGISTRATION_CLOSED'], ['COMPLETED', { race: -1 }], ['CANCELLED'], ['DRAFT'], ['PUBLISHED', { start: 2 }]]) {
       assert.equal(note(...args), '', JSON.stringify(args));
     }
+  });
+});
+
+describe('staleStatusNote với giải chưa mở', () => {
+  it('đã tới giờ mở mà giải vẫn PUBLISHED thì nhắc chủ giải mở đăng ký', () => {
+    assert.match(staleStatusNote(event('PUBLISHED'), now), /Đã tới giờ mở đăng ký/);
+    assert.equal(staleStatusNote(event('PUBLISHED', { start: 2 }), now), '');
   });
 });

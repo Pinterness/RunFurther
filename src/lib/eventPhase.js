@@ -24,7 +24,8 @@ export function registrationPhase(event, now = new Date()) {
     return phase('open', 'Đang mở đăng ký', true);
   }
   if (status === 'REGISTRATION_CLOSED') return phase('closed', 'Đã đóng đăng ký');
-  if (status === 'PUBLISHED') return phase('upcoming', 'Sắp mở đăng ký');
+  // Đã công bố mà chưa mở: chỉ gọi là "sắp mở" khi mốc mở còn ở phía trước, để trang không in một giờ mở đã qua.
+  if (status === 'PUBLISHED' && time(registrationStart) > t) return phase('upcoming', 'Sắp mở đăng ký');
   return phase('unavailable', 'Chưa mở đăng ký');
 }
 
@@ -37,6 +38,9 @@ export function staleStatusNote(event, now = new Date()) {
   const phase = registrationPhase(event, now);
   if (phase.key === 'finished' && ['PUBLISHED', 'REGISTRATION_OPEN', 'REGISTRATION_CLOSED'].includes(event?.status)) {
     return 'Ngày chạy đã qua. Hãy chuyển giải sang trạng thái kết thúc.';
+  }
+  if (event?.status === 'PUBLISHED' && phase.key === 'unavailable' && time(event?.dateInfo?.registrationEnd) > now.getTime()) {
+    return 'Đã tới giờ mở đăng ký nhưng giải vẫn ở trạng thái công bố. Hãy chuyển sang Mở đăng ký.';
   }
   if (event?.status === 'REGISTRATION_OPEN' && !phase.open) {
     return phase.key === 'upcoming' ? 'Chưa tới giờ mở đăng ký nên người chạy chưa đăng ký được.' : 'Đã quá hạn đăng ký. Người chạy không đăng ký được nữa; hãy đổi trạng thái hoặc gia hạn.';

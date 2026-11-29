@@ -69,6 +69,7 @@ test('giải đã hủy thì nhân sự không check-in, không phát race-kit �
   assert.equal(checkAfter.body.code, 'EVENT_CANCELLED');
   const kitAfter = await request(path + '/race-kit', { method: 'POST', headers: kit, body: { registrationId: first._id } });
   assert.equal(kitAfter.status, 409);
+  assert.equal(kitAfter.body.code, 'EVENT_CANCELLED');
   // Chủ giải cũng không nhập kết quả cho giải đã hủy.
   const result = await request(`/admin/events/${fixture.event._id}/registrations/${first._id}/result`, { method: 'PUT', as: fixture.owner, body: { chipTime: '0:25:30' } });
   assert.equal(result.status, 409);
@@ -78,4 +79,10 @@ test('giải đã hủy thì nhân sự không check-in, không phát race-kit �
   assert.equal(two.logistics.hasCheckedIn, false);
   assert.equal(one.logistics.raceKitIssued, false);
   assert.equal(one.finishResult?.chipTime ?? null, null);
+
+  // Hủy là trạng thái cuối: chủ giải không đổi ngược để gỡ các lệnh chặn trên (soát 29-11).
+  const reopen = await request(`/admin/events/${fixture.event._id}`, { method: 'PATCH', as: fixture.owner, body: { status: 'REGISTRATION_OPEN' } });
+  assert.equal(reopen.status, 409);
+  assert.equal(reopen.body.code, 'EVENT_CANCELLED');
+  assert.equal((await Event.findById(fixture.event._id).lean()).status, 'CANCELLED');
 });
