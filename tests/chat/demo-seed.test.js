@@ -23,7 +23,7 @@ const { seedDemo, checkAccounts, DEMO_ACCOUNTS } = require('../../scripts/seedDe
 
 const harness = createBackendHarness({ app, dbName: 'runfurther_demo_seed', monitorCommands: true });
 const { member } = createChatFixtures(harness);
-const PASSWORD = 'mat-khau-demo-thu';
+const PASSWORD = 'mat-khau-demo-thu-du-dai';
 const MODELS = [User, RunnerProfile, CommunityProfile, ChatMember, Conversation, Message, Block, Report];
 // Lệnh MongoDB làm thay đổi dữ liệu hay cấu trúc; lần chạy thử không được gửi lệnh nào trong số này.
 const WRITES = new Set(['insert', 'update', 'delete', 'findAndModify', 'create', 'createIndexes', 'drop', 'dropIndexes', 'commitTransaction']);
@@ -102,8 +102,9 @@ test('chỉ nhận email @example.com cho tài khoản demo', () => {
   assert.throws(() => checkAccounts([{ ...DEMO_ACCOUNTS[0], email: 'demo.an@example.com.vn' }]), /example\.com/);
 });
 
-test('thiếu mật khẩu hoặc mật khẩu dưới 8 ký tự thì dừng trước khi ghi bất cứ thứ gì', async () => {
-  for (const password of [undefined, '', '1234567']) {
+test('thiếu mật khẩu hoặc mật khẩu dưới 12 ký tự thì dừng trước khi ghi bất cứ thứ gì', async () => {
+  // Tài khoản demo sống trên production và người thật nhắn được cho chúng, nên mật khẩu phải đủ dài (ít nhất 12).
+  for (const password of [undefined, '', '1234567', '12345678901']) {
     const { outcome, writes } = await writesDuring(() => seedDemo({ apply: true, password }));
     assert.ok(outcome instanceof Error, `mật khẩu ${JSON.stringify(password)} vẫn chạy`);
     assert.match(outcome.message, /DEMO_PASSWORD/);
@@ -158,4 +159,50 @@ test('--reset chỉ xóa cuộc giữa các tài khoản demo; cuộc có ngư�
   const sample = await Conversation.findOne({ participants: { $all: [an._id, binh._id] } }).lean();
   assert.equal(sample.status, 'ACTIVE');
   assert.equal(await Message.countDocuments({ conversationId: sample._id }), sample.lastSeq);
+});
+
+test('--reset không gỡ khóa nhắn tin do Super Admin đặt vì báo cáo của người thật', async () => {
+  await seedDemo({ apply: true, password: PASSWORD });
+  const an = await demoUser('an');
+  const real = await member({ fullName: 'Người Thật Báo Cáo' });
+  const invite = await createInvite(String(an._id), { handle: real.handle, text: 'Tin quấy rối', clientMessageId: '00000000-0000-4000-8000-00000000d001' });
+  const report = await Report.create({ reporterId: real.id, reportedUserId: an._id, conversationId: invite.conversation.id,
+    message: { seq: 1, text: 'Tin quấy rối', sentAt: new Date() }, reason: 'HARASSMENT', status: 'LOCKED' });
+  await ChatMember.updateOne({ userId: an._id }, { $set: { lockedAt: new Date(), lockReportId: report._id } });
+
+  const before = await counts();
+  const { outcome, writes } = await writesDuring(() => seedDemo({ apply: true, reset: true, password: PASSWORD }));
+  assert.ok(outcome instanceof Error, 'phải dừng');
+  assert.match(outcome.message, /khóa/);
+  assert.deepEqual(writes, [], 'dừng trước mọi lệnh ghi');
+  assert.deepEqual(await counts(), before);
+  assert.ok((await ChatMember.findOne({ userId: an._id }).lean()).lockedAt, 'khóa của admin vẫn còn');
+});
+
+test('--reset gỡ khóa sinh ra từ báo cáo giữa các tài khoản demo với nhau (tập demo báo cáo rồi khóa)', async () => {
+  await seedDemo({ apply: true, password: PASSWORD });
+  const [an, binh] = await Promise.all(['an', 'binh'].map(demoUser));
+  const sample = await Conversation.findOne({ participants: { $all: [an._id, binh._id] } }).lean();
+  const report = await Report.create({ reporterId: binh._id, reportedUserId: an._id, conversationId: sample._id,
+    message: { seq: 1, text: 'tin mẫu', sentAt: new Date() }, reason: 'SPAM', status: 'LOCKED' });
+  await ChatMember.updateOne({ userId: an._id }, { $set: { lockedAt: new Date(), lockReportId: report._id } });
+
+  const result = await seedDemo({ apply: true, reset: true, password: PASSWORD });
+  assert.equal(result.reset.unlocked, 1);
+  assert.equal((await ChatMember.findOne({ userId: an._id }).lean()).lockedAt, null);
+  assert.equal(await Report.countDocuments({ _id: report._id }), 0);
+});
+
+test('cuộc mẫu đang bị từ chối thì dừng trước khi ghi, kể cả khi còn thiếu tài khoản demo', async () => {
+  await seedDemo({ apply: true, password: PASSWORD });
+  const chi = await demoUser('chi');
+  await Promise.all([User.deleteOne({ _id: chi._id }), RunnerProfile.deleteOne({ userId: chi._id }),
+    CommunityProfile.deleteOne({ userId: chi._id }), ChatMember.deleteOne({ userId: chi._id })]);
+  await Conversation.updateOne({}, { $set: { status: 'DECLINED' } });
+
+  const { outcome, writes } = await writesDuring(() => seedDemo({ apply: true, password: PASSWORD }));
+  assert.ok(outcome instanceof Error);
+  assert.match(outcome.message, /--reset/);
+  assert.deepEqual(writes, [], 'không tạo lại Chi rồi mới dừng');
+  assert.equal(await User.countDocuments({ email: 'demo.chi@example.com' }), 0);
 });

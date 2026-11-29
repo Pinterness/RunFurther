@@ -9,7 +9,9 @@
 // - Mọi thao tác đi qua service thật (communityService, chatService), nên luật 16 tuổi, đồng ý, pairKey, seq được áp
 //   như khi người dùng bấm trên web.
 // - --reset (để tập demo nhiều lần) chỉ xóa cuộc trò chuyện mà mọi người tham gia đều là tài khoản demo, cùng tin,
-//   báo cáo và lượt chặn giữa họ, rồi bỏ khóa nhắn tin của tài khoản demo.
+//   báo cáo và lượt chặn giữa họ, và chỉ gỡ khóa nhắn tin sinh ra từ chính các báo cáo bị xóa đó. Khóa do Super Admin
+//   đặt vì báo cáo của người thật thì không gỡ: script dừng để người chạy tự quyết.
+// - Mọi kiểm tra (email, handle, khóa, cuộc mẫu bị từ chối hay chặn) chạy xong trước lệnh ghi đầu tiên.
 //
 // Dùng (sao lưu Atlas trước, DEPLOYMENT.md mục 9):
 //   node scripts/seedDemo.js [--apply] [--reset]                              (database dev trong .env)
@@ -33,7 +35,9 @@ const chatService = require('../src/backend/services/chatService');
 const { PROFILE_CONSENT, CHAT_CONSENT } = require('../src/lib/communityConsent.cjs');
 const { describeTarget } = require('./seedSupportKnowledge');
 
-const PASSWORD_MIN_LENGTH = 8; // bằng PASSWORD_MIN_LENGTH của authController (không được export)
+// Dài hơn mức 8 ký tự lúc đăng ký: email demo nằm công khai trong repo, và người thật nhắn được cho tài khoản demo,
+// nên ai đoán được mật khẩu là đọc được tin của họ.
+const PASSWORD_MIN_LENGTH = 12;
 const BCRYPT_ROUNDS = 12; // như lúc đăng ký thật
 const MINUTE = 60 * 1000;
 
@@ -103,6 +107,37 @@ async function preflight(accounts, { apply, password }) {
   return found;
 }
 
+/**
+ * Những gì --reset sẽ đụng tới, chỉ đọc: các cuộc mà mọi người tham gia đều là tài khoản demo, và báo cáo trong đó.
+ * @returns {Promise<{ ids: mongoose.Types.ObjectId[], conversationIds: mongoose.Types.ObjectId[], reportIds: Set<string> }>}
+ */
+async function readDemoScope(userIds) {
+  const ids = userIds.filter(Boolean).map(id => new mongoose.Types.ObjectId(id));
+  const demo = new Set(ids.map(String));
+  const touching = ids.length ? await Conversation.find({ participants: { $in: ids } }).select({ participants: 1 }).lean() : [];
+  const conversationIds = touching.filter(item => item.participants.every(id => demo.has(String(id)))).map(item => item._id);
+  const reports = conversationIds.length ? await Report.find({ conversationId: { $in: conversationIds } }).select({ _id: 1 }).lean() : [];
+  return { ids, conversationIds, reportIds: new Set(reports.map(report => String(report._id))) };
+}
+
+// Kiểm khóa nhắn tin và cuộc mẫu trước khi ghi. Có --reset thì cuộc mẫu sẽ được dọn, nên chỉ cần xét khóa.
+async function checkDemoState(found, scope, { reset }) {
+  for (const member of await ChatMember.find({ userId: { $in: scope.ids }, lockedAt: { $ne: null } }).lean()) {
+    const fromDemoReport = member.lockReportId && scope.reportIds.has(String(member.lockReportId));
+    if (!reset) throw new Error('Có tài khoản demo đang bị khóa nhắn tin. Chạy lại với --reset nếu khóa sinh ra từ buổi tập demo.');
+    if (!fromDemoReport) {
+      throw new Error('Có tài khoản demo bị Super Admin khóa nhắn tin vì báo cáo ngoài các tài khoản demo. Dừng, không gỡ khóa này; xem hàng chờ báo cáo trước.');
+    }
+  }
+  const fromId = found[SAMPLE.from], toId = found[SAMPLE.to];
+  if (reset || !fromId || !toId) return;
+  const sample = await Conversation.findOne({ pairKey: pairKeyOf(fromId, toId) }).select({ status: 1 }).lean();
+  if (sample?.status === 'DECLINED') throw new Error('Cuộc mẫu An–Bình đang ở trạng thái từ chối. Chạy lại với --reset.');
+  if (await Block.exists({ blockerId: { $in: [fromId, toId] }, blockedId: { $in: [fromId, toId] } })) {
+    throw new Error('An hoặc Bình đang chặn người kia. Chạy lại với --reset.');
+  }
+}
+
 async function createUser(account, password) {
   const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
   const profile = profileData({ birthday: account.birthday, gender: account.gender }, { required: true });
@@ -132,7 +167,6 @@ async function ensureProfile(account, userId, { apply }) {
 // Bước đồng ý nhắn tin: chỉ gọi giveConsent khi chưa có đúng phiên bản hiện hành, vì hàm này luôn ghi lại consentAt.
 async function ensureChatConsent(account, userId, { apply }) {
   const member = userId ? await ChatMember.findOne({ userId }).lean() : null;
-  if (member?.lockedAt) throw new Error(`Tài khoản ${account.email} đang bị khóa nhắn tin. Chạy lại với --reset để bỏ khóa.`);
   if (member?.consentVersion === CHAT_CONSENT.version && member.consentAt) return 'có sẵn';
   if (!apply) return 'sẽ tạo';
   await chatService.giveConsent(userId, { consentVersion: CHAT_CONSENT.version });
@@ -150,10 +184,6 @@ async function ensureSample(ids, accounts, { apply, now, sampleGone }) {
   const at = minutes => new Date(now.getTime() - 3 * 60 * MINUTE + minutes * MINUTE);
   const existing = fromId && toId && !sampleGone ? await Conversation.findOne({ pairKey: pairKeyOf(fromId, toId) }).lean() : null;
 
-  if (existing && existing.status === 'DECLINED') throw new Error('Cuộc mẫu An–Bình đang ở trạng thái từ chối. Chạy lại với --reset.');
-  if (existing && fromId && toId && await Block.exists({ blockerId: { $in: [fromId, toId] }, blockedId: { $in: [fromId, toId] } })) {
-    throw new Error('An hoặc Bình đang chặn người kia. Chạy lại với --reset.');
-  }
 
   let conversationId = existing ? String(existing._id) : null;
   if (existing) steps.push({ who: 'An–Bình', step: 'lời mời', result: 'có sẵn' });
@@ -187,29 +217,27 @@ async function ensureSample(ids, accounts, { apply, now, sampleGone }) {
 }
 
 /**
- * --reset: chọn các cuộc mà mọi người tham gia đều là tài khoản demo. Chạy thử thì chỉ đếm.
+ * --reset trên phạm vi đã đọc: xóa cuộc giữa các tài khoản demo cùng tin, báo cáo, lượt chặn giữa họ, và gỡ khóa sinh
+ * ra từ chính các báo cáo đó. Chạy thử thì chỉ đếm.
  * @returns {Promise<{ conversations: number, messages: number, reports: number, blocks: number, unlocked: number }>}
  */
-async function resetDemo(userIds, { apply }) {
-  const ids = userIds.filter(Boolean).map(id => new mongoose.Types.ObjectId(id));
-  const demo = new Set(ids.map(String));
-  const touching = await Conversation.find({ participants: { $in: ids } }).select({ participants: 1 }).lean();
-  const conversationIds = touching.filter(item => item.participants.every(id => demo.has(String(id)))).map(item => item._id);
+async function resetDemo(scope, { apply }) {
+  const { ids, conversationIds } = scope;
   const filters = {
     messages: [Message, { conversationId: { $in: conversationIds } }],
     reports: [Report, { conversationId: { $in: conversationIds } }],
     blocks: [Block, { blockerId: { $in: ids }, blockedId: { $in: ids } }],
   };
-  const locked = { userId: { $in: ids }, lockedAt: { $ne: null } };
+  const locked = { userId: { $in: ids }, lockedAt: { $ne: null }, lockReportId: { $in: [...scope.reportIds].map(id => new mongoose.Types.ObjectId(id)) } };
   const result = { conversations: conversationIds.length };
   for (const [name, [model, filter]] of Object.entries(filters)) result[name] = await model.countDocuments(filter);
   result.unlocked = await ChatMember.countDocuments(locked);
   if (!apply) return result;
 
   await transaction(async session => {
+    await ChatMember.updateMany(locked, { $set: { lockedAt: null, lockedBy: null, lockReportId: null } }, { session });
     for (const [model, filter] of Object.values(filters)) await model.deleteMany(filter, { session });
     await Conversation.deleteMany({ _id: { $in: conversationIds } }, { session });
-    await ChatMember.updateMany(locked, { $set: { lockedAt: null, lockedBy: null, lockReportId: null } }, { session });
   });
   return result;
 }
@@ -227,8 +255,12 @@ async function seedDemo({ apply = false, reset = false, password, now = new Date
     await checkReplicaSet();
   }
   const ids = await preflight(DEMO_ACCOUNTS, { apply, password });
+  const scope = await readDemoScope(Object.values(ids));
+  await checkDemoState(ids, scope, { reset });
+  // Chạy thật mới tạo index (database dev trống chưa có unique index pairKey, clientMessageId…); Atlas đã có sẵn.
+  if (apply) for (const model of [User, RunnerProfile, CommunityProfile, ChatMember, Conversation, Message, Block, Report]) await model.createIndexes();
   const output = { mode: apply ? 'APPLY' : 'DRY_RUN' };
-  if (reset) output.reset = await resetDemo(Object.values(ids), { apply });
+  if (reset) output.reset = await resetDemo(scope, { apply });
 
   const steps = [];
   for (const account of DEMO_ACCOUNTS) {
