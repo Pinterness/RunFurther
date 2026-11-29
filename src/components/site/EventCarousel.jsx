@@ -5,6 +5,8 @@ import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { ArrowLeft, ArrowRight, ArrowUpRight } from 'lucide-react';
 import './event-carousel.css';
+import { registrationPhase } from '../../lib/eventPhase';
+import { formatDate } from '../../lib/format';
 
 const AUTOPLAY_INTERVAL_MS = 2000;
 
@@ -32,8 +34,8 @@ export default function EventCarousel({ events }) {
         const hidden = Math.abs(offset) > 1;
         return <article className={'carousel-slide ' + (current ? 'is-current' : '')} key={event._id || event.slug} style={{ '--slide-offset': offset, '--slide-scale': current ? 1 : .86, '--slide-opacity': hidden ? 0 : current ? 1 : .65, zIndex: current ? 3 : 1, visibility: hidden ? 'hidden' : 'visible' }} role="group" aria-roledescription="slide" aria-label={(itemIndex + 1) + ' / ' + count} aria-hidden={hidden || undefined}>
           <Link className="landing-event-card" href={'/events/' + event.slug} onFocus={() => setActive(itemIndex)}>
-            <div className="landing-event-image"><EventPhoto src={event.bannerUrl || '/assets/figma/event-trail.png'} alt="" loading="lazy" draggable="false" style={{ objectPosition: ['25% center','60% center','85% center'][itemIndex % 3] }} /><span className="event-status">{event.status === 'COMPLETED' || new Date(event.dateInfo?.raceDate).getTime() < Date.now() ? 'Giải đã diễn ra' : event.status === 'REGISTRATION_CLOSED' || new Date(event.dateInfo?.registrationEnd).getTime() < Date.now() ? 'Đóng đăng ký' : event.status === 'REGISTRATION_OPEN' ? 'Mở đăng ký' : 'Khám phá giải'}</span><span className="event-image-arrow" aria-hidden="true"><ArrowUpRight size={18} strokeWidth={1.5} /></span></div>
-            <div className="carousel-card-copy"><div className="landing-event-meta"><span>{event.location?.city}</span><span>{event.dateInfo?.raceDate ? new Date(event.dateInfo.raceDate).toLocaleDateString('vi-VN') : 'Chờ công bố'}</span></div><h3>{event.name}</h3><div className="landing-event-bottom"><span>{(event.categories || []).join(' / ') || 'Xem cự ly'}</span><span>{event.price == null ? 'Xem chi tiết' : 'Từ ' + Number(event.price).toLocaleString('vi-VN') + 'đ'}</span></div></div>
+            <div className="landing-event-image"><EventPhoto src={event.bannerUrl || '/assets/figma/event-trail.png'} alt="" loading="lazy" draggable="false" style={{ objectPosition: ['25% center','60% center','85% center'][itemIndex % 3] }} /><span className="event-status">{registrationPhase(event).label}</span><span className="event-image-arrow" aria-hidden="true"><ArrowUpRight size={18} strokeWidth={1.5} /></span></div>
+            <div className="carousel-card-copy"><div className="landing-event-meta"><span>{event.location?.city}</span><span>{event.dateInfo?.raceDate ? formatDate(event.dateInfo.raceDate) : 'Chờ công bố'}</span></div><h3>{event.name}</h3><div className="landing-event-bottom"><span>{(event.categories || []).join(' / ') || 'Xem cự ly'}</span><span>{event.price == null ? 'Xem chi tiết' : 'Từ ' + Number(event.price).toLocaleString('vi-VN') + 'đ'}</span></div></div>
           </Link>
         </article>;
       })}

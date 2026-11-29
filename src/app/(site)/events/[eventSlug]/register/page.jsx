@@ -11,6 +11,7 @@ import TransferDetails from '../../../../../components/site/TransferDetails';
 import { birthdayError } from '../../../../../lib/runnerValidation.cjs';
 import BirthdayField from '../../../../../components/site/BirthdayField';
 import NationalitySelect from '../../../../../components/site/NationalitySelect';
+import { registrationPhase } from '../../../../../lib/eventPhase';
 
 export default function RegistrationPage({ params }) {
   const unwrappedParams = use(params);
@@ -19,6 +20,8 @@ export default function RegistrationPage({ params }) {
   const [loading, setLoading] = useState(true);
   const [event, setEvent] = useState(null);
   const [categories, setCategories] = useState([]);
+  // Giai đoạn đăng ký khi giải không mở (vào thẳng link của giải đã đóng, đã hủy…): hiện lời báo thay cho form.
+  const [closedPhase, setClosedPhase] = useState(null);
   const [selectedCat, setSelectedCat] = useState(null);
 
   // Runner info form state
@@ -108,7 +111,13 @@ export default function RegistrationPage({ params }) {
     async function loadEventData() {
       try {
         const apiUrl = API_BASE_URL;
-        const res = await fetch(`${apiUrl}/events/${eventSlug}/categories`);
+        // Trang chi tiết có trạng thái và khung giờ đăng ký; lỗi thì không chặn form, backend vẫn kiểm lúc giữ chỗ.
+        const [res, detail] = await Promise.all([
+          fetch(`${apiUrl}/events/${eventSlug}/categories`),
+          fetch(`${apiUrl}/events/${eventSlug}`).then(response => (response.ok ? readApiJson(response) : null)).catch(() => null),
+        ]);
+        const phase = detail?.event ? registrationPhase(detail.event) : null;
+        if (phase && !phase.open) setClosedPhase(phase);
         if (!res.ok) throw new Error('Không tải được thông tin giải chạy.');
         if (res.ok) {
           const data = await readApiJson(res);
@@ -264,7 +273,7 @@ export default function RegistrationPage({ params }) {
         </p>
 
         {/* Stepper */}
-        <div className="checkout-steps" aria-label="Tiến trình đăng ký">
+        {!closedPhase && <div className="checkout-steps" aria-label="Tiến trình đăng ký">
           <span style={{ fontWeight: step >= 1 ? 700 : 400, color: step >= 1 ? 'var(--accent-strong)' : 'var(--muted)' }}>
             1. Thông tin người chạy
           </span>
@@ -276,7 +285,7 @@ export default function RegistrationPage({ params }) {
           <span style={{ fontWeight: step === 3 ? 700 : 400, color: step === 3 ? 'var(--forest)' : 'var(--muted)' }}>
             3. Nhận vé & BIB
           </span>
-        </div>
+        </div>}
       </header>
 
       {errorMessage && (
@@ -286,8 +295,11 @@ export default function RegistrationPage({ params }) {
       )}
 
       {/* STEP 1: RUNNER FORM & OPTIONS */}
-      {step === 1 && <p className="notice">{profileState === 'loaded' ? 'Đã điền thông tin từ hồ sơ của bạn. Bạn có thể chỉnh cho lượt đăng ký này.' : 'Chưa tải được hồ sơ. Bạn có thể nhập thông tin cho lượt đăng ký này.'} <Link href="/account">Xem hồ sơ ↗</Link></p>}
-      {step === 1 && (
+      {step === 1 && closedPhase && <div className="notice">
+        <b>{closedPhase.label}.</b> Giải hiện không nhận đăng ký mới. <Link href={`/events/${eventSlug}`}>Xem thông tin giải</Link>
+      </div>}
+      {step === 1 && !closedPhase && <p className="notice">{profileState === 'loaded' ? 'Đã điền thông tin từ hồ sơ của bạn. Bạn có thể chỉnh cho lượt đăng ký này.' : 'Chưa tải được hồ sơ. Bạn có thể nhập thông tin cho lượt đăng ký này.'} <Link href="/account">Xem hồ sơ ↗</Link></p>}
+      {step === 1 && !closedPhase && (
         <form className="checkout-layout" onSubmit={handleCreateHold}>
           <div>
             {/* Category Selection */}
@@ -625,9 +637,10 @@ export default function RegistrationPage({ params }) {
             </div>
           </div>
 
-          <div style={{ background: 'var(--surface-muted)', color: 'var(--forest)', padding: 14, borderRadius: 'var(--radius-panel)', fontSize: 14, marginBottom: 24 }}>
-            Bạn đã được cộng thêm <b>+{confirmData.pointsAwarded || 10} điểm RunPoints</b> vào tài khoản tích lũy!
-          </div>
+          {/* Chỉ báo khi biết chắc số điểm (trả bằng ví có pointsAwarded; vé 0đ hay đơn dưới 50.000đ được 0 điểm). */}
+          {confirmData.pointsAwarded > 0 && <div style={{ background: 'var(--surface-muted)', color: 'var(--forest)', padding: 14, borderRadius: 'var(--radius-panel)', fontSize: 14, marginBottom: 24 }}>
+            Bạn đã được cộng thêm <b>+{confirmData.pointsAwarded} điểm RunPoints</b> vào tài khoản tích lũy!
+          </div>}
 
           <div style={{ display: 'flex', gap: 12, justifyContent: 'center' }}>
             <Link className="button-primary"

@@ -89,7 +89,9 @@ async function saveResult(req, res, next) {
     assert(typeof data.chipTime === 'string' && /^\d{1,3}:[0-5]\d:[0-5]\d$/.test(data.chipTime), 400, 'chipTime must be HHH:MM:SS.');
     if (data.gunTime) assert(/^\d{1,3}:[0-5]\d:[0-5]\d$/.test(data.gunTime), 400, 'Invalid gunTime.');
     const registration = await transaction(async session => {
-    await lockOperationalEvent(req.params.eventId, session);
+    const event = await lockOperationalEvent(req.params.eventId, session);
+    // Giải đã hủy thì không có kết quả để công bố (soát 29-11).
+    assert(event.status !== 'CANCELLED', 409, 'Giải đã hủy. Không nhập kết quả được.', 'EVENT_CANCELLED');
     const registration = await Registration.findOneAndUpdate({ _id: req.params.registrationId, eventId: req.params.eventId, status: { $in: ['CONFIRMED', 'CHECKED_IN', 'KIT_COLLECTED'] } }, { $set: { finishResult: data } }, { session, new: true, runValidators: true });
     assert(registration, 404, 'Eligible registration not found.');
     return registration;
