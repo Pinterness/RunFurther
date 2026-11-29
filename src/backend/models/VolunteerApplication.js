@@ -38,6 +38,7 @@ const volunteerApplicationSchema = new mongoose.Schema(
       enum: [
         "CHECKIN",
         "RACE_KIT",
+        "CHECKPOINT",
         "MARSHAL",
         "WATER_STATION",
         "TIMING",
@@ -56,6 +57,7 @@ const volunteerApplicationSchema = new mongoose.Schema(
       enum: [
         "CHECKIN",
         "RACE_KIT",
+        "CHECKPOINT",
         "MARSHAL",
         "WATER_STATION",
         "TIMING",

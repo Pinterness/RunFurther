@@ -28,6 +28,10 @@ async function feed(userId, systemRole) {
   for (const h of history) items.push({ key: `moderation:${h._id}`, title: `${h.eventId?.name || 'Giải chạy'}: ${h.action === 'ACTIVE' ? 'đã khôi phục' : h.action === 'HIDDEN' ? 'đã ẩn' : 'đã tạm ngừng'}`, detail: h.reason, href: '/organizer', at: h.createdAt });
   const ownVolunteers = await Volunteer.find({ userId }).populate('eventId', 'name').sort({ updatedAt: -1 }).limit(10).lean();
   for (const a of ownVolunteers) items.push({ key: `volunteer:${a._id}:${a.status}`, title: `Đơn tình nguyện viên ${labels[a.status]}`, detail: [a.eventId?.name || 'Giải chạy', a.reviewNote].filter(Boolean).join(' · '), href: '/account#volunteers', at: a.updatedAt });
+  if (systemRole !== 'SUPER_ADMIN') {
+    const assignments = await EventAccount.find({ userId, accountType: { $ne: 'EVENT_ADMIN' } }).select('eventId status assignment updatedAt').populate('eventId', 'name slug').sort({ updatedAt: -1 }).limit(10).lean();
+    for (const a of assignments) if (a.eventId) items.push({ key: `staff-assignment:${a._id}:${a.updatedAt.toISOString()}`, title: a.status === 'ACTIVE' ? 'Phân công nhân sự đã cập nhật' : 'Quyền nhân sự đã được thu hồi', detail: [a.eventId.name, a.assignment?.locationName].filter(Boolean).join(' · '), href: a.status === 'ACTIVE' ? `/events/${a.eventId.slug}/staff` : '/account#volunteers', at: a.updatedAt });
+  }
   if (systemRole !== 'SUPER_ADMIN' && events.length) {
     const owned = await EventAccount.distinct('eventId', { eventId: { $in: events }, userId, accountType: 'EVENT_ADMIN', status: 'ACTIVE' });
     const pendingVolunteers = await Volunteer.find({ eventId: { $in: owned }, status: 'PENDING' }).populate('eventId', 'name').sort({ createdAt: -1 }).limit(10).lean();

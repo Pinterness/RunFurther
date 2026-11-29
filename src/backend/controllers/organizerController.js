@@ -37,6 +37,7 @@ async function createStaff(req, res, next) {
     }
     const account = await transaction(async session => {
       await lockOperationalEvent(req.params.eventId, session);
+      if (userId) assert(!await EventAccount.exists({ eventId: req.params.eventId, userId, status: 'ACTIVE' }).session(session), 409, 'Tài khoản đã có phân công đang hoạt động trong giải. Hãy chỉnh phân công hiện tại.');
       return (await EventAccount.create([{ eventId: req.params.eventId, employeeName, accountType, userId, assignment: { locationName }, loginCode: crypto.randomBytes(8).toString('hex').toUpperCase(), createdBy: req.userId }], { session }))[0];
     });
     res.status(201).json({ account });
@@ -49,9 +50,14 @@ async function updateStaff(req, res, next) {
     const account = await EventAccount.findOne({ _id: req.params.accountId, eventId: req.params.eventId }).session(session);
     assert(account, 404, 'Không tìm thấy nhân sự trong sự kiện này.');
     assert(account.accountType !== 'EVENT_ADMIN', 403, 'Không thay đổi chủ sự kiện qua phân công nhân sự.');
+    if (req.body.locationName !== undefined) {
+      assert(typeof req.body.locationName === 'string' && req.body.locationName.length <= 150, 400, 'Vị trí tối đa 150 ký tự.');
+      account.assignment = { ...account.assignment?.toObject(), locationName: req.body.locationName.trim() };
+    }
     if (req.body.accountType !== undefined) { assert(roles.includes(req.body.accountType), 400, 'Vai trò không hợp lệ.'); account.accountType = req.body.accountType; }
     if (req.body.status !== undefined) { assert(['ACTIVE', 'INACTIVE'].includes(req.body.status), 400, 'Trạng thái không hợp lệ.'); account.status = req.body.status; }
     if (req.body.rotateCode === true) account.loginCode = crypto.randomBytes(8).toString('hex').toUpperCase();
+    if (account.status === 'ACTIVE' && account.userId) assert(!await EventAccount.exists({ eventId: req.params.eventId, userId: account.userId, status: 'ACTIVE', _id: { $ne: account._id } }).session(session), 409, 'Người này đã có phân công khác đang hoạt động trong giải.');
     await account.save({ session });
     return account;
     });
