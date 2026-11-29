@@ -84,9 +84,14 @@ async function keepAwake({ minutes, intervalMs = KEEP_INTERVAL_MS, log = console
   const end = clock() + minutes * 60 * 1000;
   let rounds = 0;
   for (;;) {
-    const result = await wakeOnce({ ...options, log, clock, sleep });
     rounds += 1;
-    log(`${new Date().toLocaleTimeString('vi-VN')} lượt ${rounds}: API thức (${seconds(result.healthMs)}), ${result.events} giải sắp diễn ra`);
+    // Một lượt lỗi (Render chập chờn quá hạn chờ) không được làm dừng cả buổi bảo vệ: ghi lỗi rồi đợi lượt sau.
+    try {
+      const result = await wakeOnce({ ...options, log, clock, sleep });
+      log(`${new Date().toLocaleTimeString('vi-VN')} lượt ${rounds}: API thức (${seconds(result.healthMs)}), ${result.events} giải sắp diễn ra`);
+    } catch (error) {
+      log(`${new Date().toLocaleTimeString('vi-VN')} lượt ${rounds} lỗi: ${error.message} Sẽ thử lại ở lượt sau.`);
+    }
     if (clock() + intervalMs > end) return rounds;
     await sleep(intervalMs);
   }
@@ -98,12 +103,14 @@ if (require.main === module) {
   (async () => {
     const { keepMinutes } = parseArgs(process.argv.slice(2));
     console.log(`Đánh thức ${api} ...`);
+    if (keepMinutes) {
+      // keepAwake tự đánh thức ngay ở lượt đầu, nên không gọi wakeOnce trước (tránh hai lượt liền nhau).
+      console.log(`Giữ thức ${keepMinutes} phút, mỗi 10 phút gọi một lần. Bấm Ctrl+C để dừng sớm.`);
+      await keepAwake({ api, web, minutes: keepMinutes });
+      return;
+    }
     const result = await wakeOnce({ api, web });
     console.log(`API thức sau ${seconds(result.healthMs)} (${result.attempts} lần gọi /health); danh sách giải ${seconds(result.eventsMs)}, ${result.events} giải sắp diễn ra; web ${result.web}.`);
-    if (keepMinutes) {
-      console.log(`Giữ thức ${keepMinutes} phút, mỗi 10 phút gọi một lần. Bấm Ctrl+C để dừng sớm.`);
-      await keepAwake({ api, minutes: keepMinutes });
-    }
   })().catch(error => { console.error(error.message); process.exitCode = 1; });
 }
 

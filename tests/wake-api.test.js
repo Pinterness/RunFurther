@@ -47,8 +47,12 @@ test('API đang ngủ trả 503 thì gọi lại /health tới khi 200, rồi g�
 test('một lần gọi bị treo thì hết thời gian chờ rồi gọi lại, không kẹt mãi', async () => {
   const server = await fakeApi({ '/health': ['hang', OK_HEALTH], '/api/events': [OK_EVENTS] });
   try {
+    const started = Date.now();
     const result = await wakeOnce({ api: server.api, ...fakeClock(), log: quiet, timeoutMs: 200 });
     assert.equal(result.attempts, 2);
+    // Phải là timeout 200 ms của script cắt lần gọi treo. Thiếu timeout thì Node tự cắt sau 300 giây rồi gọi lại vẫn
+    // thành công, nên chỉ đếm số lần gọi là không đủ (soát 29-11).
+    assert.ok(Date.now() - started < 3000, `chờ ${Date.now() - started} ms`);
   } finally { await server.close(); }
 });
 
@@ -83,5 +87,18 @@ test('--keep=30 gọi lại mỗi 10 phút trong 30 phút: 4 lượt, rồi tự
     assert.equal(rounds, 4);
     assert.equal(server.calls.filter(url => url === '/health').length, 4);
     assert.deepEqual(time.sleeps, [600000, 600000, 600000]);
+  } finally { await server.close(); }
+});
+
+test('giữ thức: một lượt Render chập chờn không làm dừng cả buổi, lượt sau vẫn gọi tiếp', async () => {
+  // Lượt đầu: /health 503 hai lần tới hạn chờ 5 s (giờ giả) thì lỗi; lượt sau 10 phút: 200.
+  const server = await fakeApi({ '/health': [{ status: 503 }, { status: 503 }, OK_HEALTH], '/api/events': [OK_EVENTS] });
+  const lines = [];
+  try {
+    // 11 phút: lượt lỗi đầu tốn 5 giây giả, lượt sau ở phút 10 phút 5 giây vẫn nằm trong khung giữ thức.
+    const rounds = await keepAwake({ api: server.api, ...fakeClock(), log: line => lines.push(line), minutes: 11, retryGapMs: 5000, deadlineMs: 5000 });
+    assert.equal(rounds, 2);
+    assert.ok(lines.some(line => /lỗi/.test(line)), lines.join(String.fromCharCode(10)));
+    assert.ok(lines.some(line => /API thức/.test(line)), lines.join(String.fromCharCode(10)));
   } finally { await server.close(); }
 });
