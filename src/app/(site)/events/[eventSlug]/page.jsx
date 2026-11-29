@@ -3,7 +3,7 @@ import { getEvent } from '../../../../lib/events';
 import VolunteerModal from '../../../../components/events/VolunteerModal';
 import EventPhoto from '../../../../components/site/EventPhoto';
 import { CalendarDays, MapPin } from 'lucide-react';
-import { formatDateTime } from '../../../../lib/format';
+import { formatDateTime, formatPrice } from '../../../../lib/format';
 import { registrationPhase } from '../../../../lib/eventPhase';
 
 export default async function EventPage({ params }) {
@@ -54,7 +54,7 @@ export default async function EventPage({ params }) {
           <h2>Đăng ký tham gia</h2>
           <small>CÁC CỰ LY THI ĐẤU</small>
           {event.categories.map(category => <div className="choice" key={category._id}>
-            <span>{category.name}</span><b>{category.price.toLocaleString('vi-VN')}đ</b>
+            <span>{category.name}</span><b>{formatPrice(category.price)}</b>
           </div>)}
 
           {phase.open

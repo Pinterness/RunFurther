@@ -7,6 +7,15 @@ export function formatVnd(amount) {
   return `${Number(amount).toLocaleString('vi-VN')}đ`;
 }
 
+/**
+ * Giá vé để hiện cho người xem: 0 là "Miễn phí" (giải cộng đồng), còn lại như formatVnd.
+ * @param {number} amount Amount in VND.
+ * @returns {string}
+ */
+export function formatPrice(amount) {
+  return Number(amount) === 0 ? 'Miễn phí' : formatVnd(amount);
+}
+
 // Luôn hiện giờ Việt Nam: trang server của Next trên Vercel chạy giờ UTC, không ghim múi giờ thì lệch 7 tiếng.
 const VIETNAM = { timeZone: 'Asia/Ho_Chi_Minh' };
 

@@ -1,7 +1,7 @@
 // Display formats shared by every screen: one way to show money and dates across the site.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { formatDate, formatDateTime, formatVnd } from '../src/lib/format.js';
+import { formatDate, formatDateTime, formatPrice, formatVnd } from '../src/lib/format.js';
 
 // Giả đúng máy chủ Vercel và runner CI (giờ UTC). Đặt ở đây để test cũng đỏ trên máy dev giờ Việt Nam khi code quên
 // ghim múi giờ (soát 29-11: trước đó test xanh trên máy UTC+7 dù code sai).
@@ -36,5 +36,12 @@ describe('formatDate', () => {
   it('shows the Vietnam calendar day, not the UTC day', () => {
     assert.equal(formatDate('2027-01-16T22:00:00Z'), '17/1/2027');
     assert.equal(formatDate(null), '');
+  });
+});
+
+describe('formatPrice', () => {
+  it('giá 0 là "Miễn phí", không hiện "0đ" (giải cộng đồng, soát 29-11)', () => {
+    assert.equal(formatPrice(0), 'Miễn phí');
+    assert.equal(formatPrice(250_000), '250.000đ');
   });
 });
