@@ -51,3 +51,4 @@ h1.community-missing { font-size: 28px; letter-spacing: -.035em; margin: 0 0 10p
   .community-form { padding: 20px; }
   .community-grid { grid-template-columns: 1fr; gap: 14px; }
 }
+.community-policy-link { font-size: 13px; line-height: 1.6; color: #4c5546; }

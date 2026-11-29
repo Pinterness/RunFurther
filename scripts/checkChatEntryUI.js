@@ -124,6 +124,9 @@ const conversation = (id, status, isRequester, name) => ({ id, status, isRequest
     await page.goto(base + '/account#community');
     const agree = page.getByLabel('Cho phép thành viên gửi lời mời nhắn tin cho tôi');
     await expect(agree).not.toBeChecked();
+    // Văn bản đồng ý nhắn tin có link sang trang chính sách (P15.3).
+    await expect(page.locator('section[aria-labelledby="chat-settings-title"]').getByRole('link', { name: 'Chính sách quyền riêng tư' }))
+      .toHaveAttribute('href', '/chinh-sach-rieng-tu');
     await expect(page.getByRole('button', { name: 'Bật nhắn tin' })).toBeDisabled();
     await agree.check();
     await page.getByRole('button', { name: 'Bật nhắn tin' }).click();

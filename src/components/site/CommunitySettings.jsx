@@ -118,6 +118,7 @@ export default function CommunitySettings({ onOpenRunnerProfile }) {
   else if (!profile) body = <form className="community-form" onSubmit={event => { event.preventDefault(); save({ consentVersion: data.consentText.version, ...form }, 'Đã bật hồ sơ cộng đồng. Các thành viên đã đăng nhập giờ xem được hồ sơ của bạn.'); }}>
     <h3>Bật hồ sơ cộng đồng</h3>
     <p className="community-consent-text">{data.consentText.text}</p>
+    <p className="community-policy-link">Đọc đầy đủ trong <Link href="/chinh-sach-rieng-tu">Chính sách quyền riêng tư</Link>.</p>
     <SettingsFields form={form} setForm={setForm} results={data.results} />
     <label className="community-check community-agree"><input type="checkbox" checked={agreed} onChange={event => setAgreed(event.target.checked)} /><span>Tôi đồng ý công khai hồ sơ theo nội dung trên</span></label>
     <div className="form-bottom"><button className="button-primary" disabled={!agreed || saving}>{saving ? 'Đang bật...' : 'Bật hồ sơ'}</button></div>

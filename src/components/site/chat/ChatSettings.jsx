@@ -51,6 +51,7 @@ export default function ChatSettings() {
   </div>;
   else body = <form className="community-form" onSubmit={event => { event.preventDefault(); if (agreed) enable(); }}>
     <p className="community-consent-text">{me.consentText.text}</p>
+    <p className="community-policy-link">Đọc đầy đủ trong <Link href="/chinh-sach-rieng-tu">Chính sách quyền riêng tư</Link>.</p>
     <label className="community-check community-agree"><input type="checkbox" checked={agreed} onChange={event => setAgreed(event.target.checked)} /><span>Cho phép thành viên gửi lời mời nhắn tin cho tôi</span></label>
     <div className="form-bottom"><button className="button-primary" disabled={!agreed || busy}>{busy ? 'Đang bật…' : 'Bật nhắn tin'}</button></div>
   </form>;
