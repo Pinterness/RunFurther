@@ -4,6 +4,8 @@ const { test, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
+// CI không có .env: test tự đặt khóa ký JWT trước khi nạp server (giống các test chat khác).
+process.env.JWT_SECRET = 'isolated-demo-seed-test-secret';
 const { app } = require('../../src/backend/server');
 const User = require('../../src/backend/models/User');
 const RunnerProfile = require('../../src/backend/models/RunnerProfile');
