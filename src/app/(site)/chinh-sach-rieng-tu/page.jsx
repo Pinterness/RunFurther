@@ -32,7 +32,7 @@ export default function PrivacyPage() {
         <h2 id="ho-so">Hồ sơ cộng đồng</h2>
         <ul className="privacy-list">
           <li>Chỉ thành viên đã đăng nhập xem được hồ sơ. Khách chưa đăng nhập không xem được.</li>
-          <li>Hồ sơ hiện họ tên, màu avatar, tên hồ sơ (handle), lời giới thiệu và tháng bạn tham gia. Câu lạc bộ và thành tích tổng hợp chỉ hiện khi bạn bật từng mục.</li>
+          <li>Hồ sơ hiện họ tên, màu avatar, tên hồ sơ (handle), lời giới thiệu và tháng bạn tạo tài khoản RunFurther. Câu lạc bộ và thành tích tổng hợp chỉ hiện khi bạn bật từng mục.</li>
           <li>Hồ sơ không bao giờ hiện email, số điện thoại, ngày sinh, giấy tờ tùy thân, thông tin sức khỏe, số BIB hay giải bạn sắp chạy.</li>
           <li>Tắt hồ sơ là xóa hẳn hồ sơ cộng đồng. Các cuộc trò chuyện đã có vẫn giữ nguyên.</li>
         </ul>
@@ -41,8 +41,9 @@ export default function PrivacyPage() {
       <section aria-labelledby="tin-nhan">
         <h2 id="tin-nhan">Tin nhắn</h2>
         <ul className="privacy-list">
-          <li>Cuộc trò chuyện chỉ bắt đầu khi người nhận chấp nhận lời mời. Bạn chặn được bất kỳ ai, và người bị chặn không được báo.</li>
-          <li>Tin nhắn được lưu trên máy chủ của RunFurther. Mỗi tin tự xóa 12 tháng sau khi gửi; cuộc trò chuyện tự xóa 12 tháng sau tin cuối cùng.</li>
+          <li>Lời mời nhắn tin mang theo tin đầu tiên, và người nhận đọc được tin này. Chỉ khi người nhận chấp nhận, hai bên mới nhắn tiếp được.</li>
+          <li>Bạn chặn được người đã gửi lời mời hoặc đang nhắn tin với bạn, ngay trong lời mời hay cuộc trò chuyện đó. Người bị chặn không nhận được thông báo nào.</li>
+          <li>Tin nhắn được lưu trong cơ sở dữ liệu MongoDB Atlas đặt tại Hồng Kông, do nhóm RunFurther thuê; máy chủ ứng dụng chạy trên Render tại Singapore. Tin được lưu dạng chữ, không mã hóa đầu cuối. Mỗi tin tự xóa 12 tháng sau khi gửi; cuộc trò chuyện tự xóa 12 tháng sau tin cuối cùng.</li>
           <li>Khi tin hiện ngay trên màn hình người nhận, máy chủ chỉ gửi một tín hiệu báo có tin mới, không gửi kèm nội dung. Sau đó trình duyệt của người nhận tự tải tin về bằng tài khoản đã đăng nhập.</li>
           <li>Hiện bạn chưa tự xóa được từng tin đã gửi.</li>
         </ul>
@@ -50,7 +51,8 @@ export default function PrivacyPage() {
 
       <section aria-labelledby="bao-cao">
         <h2 id="bao-cao">Khi có báo cáo</h2>
-        <p><strong>Super Admin chỉ đọc đúng tin bị báo cáo.</strong> Khi bạn báo cáo một tin, hệ thống lưu bản chụp đúng tin đó trong 12 tháng, kèm lý do bạn chọn và tên hai người trong cuộc. Super Admin không thấy email, không thấy các tin khác trong cuộc, và ngoài trường hợp này không ai trong nhóm RunFurther đọc tin nhắn của bạn.</p>
+        <p><strong>Super Admin chỉ đọc đúng tin bị báo cáo.</strong> Khi bạn báo cáo một tin, hệ thống lưu bản chụp đúng tin đó trong 12 tháng, kèm lý do bạn chọn và ghi chú bạn viết (nếu có). Màn hình xử lý báo cáo hiện bản chụp này cùng tên và màu avatar hiện tại của hai người; màn hình này không hiện email, cũng không hiện các tin khác trong cuộc.</p>
+        <p>Nhóm RunFurther không có màn hình nào khác để đọc tin nhắn, và cam kết không mở cơ sở dữ liệu để đọc tin của bạn.</p>
         <p>Nếu báo cáo đúng, Super Admin có thể khóa quyền nhắn tin của người bị báo cáo. Người bị khóa vẫn đặt vé, dùng ví và đọc lại các cuộc đã có như bình thường.</p>
       </section>
 

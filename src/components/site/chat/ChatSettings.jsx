@@ -57,7 +57,7 @@ export default function ChatSettings() {
   </form>;
 
   return <section className="community-settings chat-settings" aria-labelledby="chat-settings-title">
-    <div className="section-heading"><h2 id="chat-settings-title">Tin nhắn</h2><p>Nhắn tin riêng với những người chạy khác qua lời mời. Bạn chặn được bất kỳ ai, và người bị chặn không được báo.</p></div>
+    <div className="section-heading"><h2 id="chat-settings-title">Tin nhắn</h2><p>Nhắn tin riêng với những người chạy khác qua lời mời. Bạn chặn được người đã mời hoặc đang nhắn với bạn, và người bị chặn không được báo.</p></div>
     {error && me && <p role="alert" className="notice notice-error">{error}</p>}
     {notice && <p role="status" className="notice">{notice}</p>}
     {body}

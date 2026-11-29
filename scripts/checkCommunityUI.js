@@ -299,6 +299,16 @@ async function checkUnslopText(page, path) {
       await expect(entry.getByText(consentVersion.text, { exact: true })).toBeVisible();
     }
     await expect(guest.getByText('Super Admin chỉ đọc đúng tin bị báo cáo', { exact: false })).toBeVisible();
+    // Các câu từng nói quá so với code (soát 29-11): chặn chỉ có trong cuộc/lời mời, dữ liệu nằm ở dịch vụ thuê,
+    // lời mời đã mang tin đầu tiên. Bỏ qua khối phiên bản: văn bản đồng ý đã dùng thì giữ nguyên chữ, không được sửa.
+    const policy = await guest.locator('.privacy-body').evaluate(body => {
+      const copy = body.cloneNode(true);
+      copy.querySelector('.privacy-versions')?.remove();
+      return copy.textContent;
+    });
+    assert.doesNotMatch(policy, /bất kỳ ai|máy chủ của RunFurther|chỉ bắt đầu khi/, 'trang chính sách còn câu nói quá');
+    assert.match(policy, /MongoDB Atlas đặt tại Hồng Kông/);
+    assert.match(policy, /mang theo tin đầu tiên/);
     const erase = guest.locator('#yeu-cau-xoa');
     for (const step of ['Hỗ trợ', 'Nhân viên hỗ trợ', 'Gửi yêu cầu mới']) await expect(erase.getByText(step, { exact: true })).toBeVisible();
     await checkUnslopText(guest, '/chinh-sach-rieng-tu');
