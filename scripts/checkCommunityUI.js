@@ -3,6 +3,7 @@
 const { chromium, expect } = require('@playwright/test');
 const assert = require('node:assert/strict');
 const base = process.env.WEB_TEST_URL || 'http://localhost:3000';
+const { CONSENT_HISTORY } = require('../src/lib/communityConsent.cjs');
 
 const XSS = '<img src=x onerror="window.__communityXss=1">';
 const CONSENT = { version: 'profile-v1', text: 'Văn bản đồng ý mẫu: tắt là xóa hẳn hồ sơ cộng đồng.' };
@@ -98,6 +99,9 @@ async function checkUnslopText(page, path) {
     const consent = page.getByLabel('Tôi đồng ý công khai hồ sơ');
     await expect(consent).not.toBeChecked();
     await expect(page.getByText(CONSENT.text)).toBeVisible();
+    // Ngay dưới văn bản đồng ý có link sang trang chính sách (P15.3), để người dùng đọc đủ trước khi tick.
+    await expect(page.locator('section[aria-labelledby="community-settings-title"]').getByRole('link', { name: 'Chính sách quyền riêng tư' }))
+      .toHaveAttribute('href', '/chinh-sach-rieng-tu');
     await expect(page.getByLabel('Hiện câu lạc bộ')).not.toBeChecked();
     await expect(page.getByLabel('Hiện thành tích')).not.toBeChecked();
     // Chưa có kết quả giải nào thì báo ngay cạnh ô "Hiện thành tích" (spec D1).
@@ -281,7 +285,38 @@ async function checkUnslopText(page, path) {
       await expect(page.getByRole('button', { name: /Nguyễn Hoàng Bảo Ngọc Trâm Anh/ })).toBeVisible();
     }
 
+    // Trang chính sách (P15.3) mở được khi chưa đăng nhập, hiện đủ mọi phiên bản văn bản đồng ý lấy từ đúng module server
+    // dùng, nói rõ Super Admin chỉ đọc tin bị báo cáo và chỉ đường gửi yêu cầu xóa dữ liệu qua "Hỗ trợ".
+    const guest = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    guest.on('pageerror', error => errors.push(error.message));
+    await guest.goto(base + '/chinh-sach-rieng-tu');
+    await expect(guest).toHaveURL(/\/chinh-sach-rieng-tu$/);
+    await expect(guest).toHaveTitle('Chính sách quyền riêng tư | RunFurther');
+    await expect(guest.getByRole('heading', { level: 1, name: 'Chính sách quyền riêng tư' })).toBeVisible();
+    for (const consentVersion of CONSENT_HISTORY) {
+      const entry = guest.locator(`#${consentVersion.version}`);
+      await expect(entry.getByText(consentVersion.version, { exact: true })).toBeVisible();
+      await expect(entry.getByText(consentVersion.text, { exact: true })).toBeVisible();
+    }
+    await expect(guest.getByText('Super Admin chỉ đọc đúng tin bị báo cáo', { exact: false })).toBeVisible();
+    // Các câu từng nói quá so với code (soát 29-11): chặn chỉ có trong cuộc/lời mời, dữ liệu nằm ở dịch vụ thuê,
+    // lời mời đã mang tin đầu tiên. Bỏ qua khối phiên bản: văn bản đồng ý đã dùng thì giữ nguyên chữ, không được sửa.
+    const policy = await guest.locator('.privacy-body').evaluate(body => {
+      const copy = body.cloneNode(true);
+      copy.querySelector('.privacy-versions')?.remove();
+      return copy.textContent;
+    });
+    assert.doesNotMatch(policy, /bất kỳ ai|máy chủ của RunFurther|chỉ bắt đầu khi/, 'trang chính sách còn câu nói quá');
+    assert.match(policy, /MongoDB Atlas đặt tại Hồng Kông/);
+    assert.match(policy, /mang theo tin đầu tiên/);
+    const erase = guest.locator('#yeu-cau-xoa');
+    for (const step of ['Hỗ trợ', 'Nhân viên hỗ trợ', 'Gửi yêu cầu mới']) await expect(erase.getByText(step, { exact: true })).toBeVisible();
+    await checkUnslopText(guest, '/chinh-sach-rieng-tu');
+    await guest.setViewportSize({ width: 400, height: 800 });
+    assert.ok(await guest.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), '/chinh-sach-rieng-tu cuộn ngang ở 400px');
+    await guest.close();
+
     assert.deepEqual(errors, []);
-    console.log('PASS: khách chuyển tới /login, chưa đủ tuổi thấy giải thích, ô đồng ý không tick sẵn và khóa nút bật, PUT gửi profile-v1, focus về dòng thông báo, chỉ gửi handle khi đổi, đổi handle, xem trước thành tích đủ thời gian tốt nhất, hồ sơ đang ẩn khi chủ chưa đủ tuổi, hết phiên trong tab chuyển tới đăng nhập, tắt hồ sơ có hộp xác nhận, lỗi xóa hiện trong hộp và DELETE 204, danh sách trống, phân trang, tìm theo tên và "Thử lại" đúng từ khóa, 401 về muộn không kéo người đã rời trang, tiêu đề trang, HTML trong họ tên hiện là chữ, khối thành tích, 404, 400px không cuộn ngang và tab 2 × 2, header 801–1160px không cuộn ngang với tên dài (API giả).');
+    console.log('PASS: khách chuyển tới /login, chưa đủ tuổi thấy giải thích, ô đồng ý không tick sẵn và khóa nút bật, PUT gửi profile-v1, focus về dòng thông báo, chỉ gửi handle khi đổi, đổi handle, xem trước thành tích đủ thời gian tốt nhất, hồ sơ đang ẩn khi chủ chưa đủ tuổi, hết phiên trong tab chuyển tới đăng nhập, tắt hồ sơ có hộp xác nhận, lỗi xóa hiện trong hộp và DELETE 204, danh sách trống, phân trang, tìm theo tên và "Thử lại" đúng từ khóa, 401 về muộn không kéo người đã rời trang, tiêu đề trang, HTML trong họ tên hiện là chữ, khối thành tích, 404, 400px không cuộn ngang và tab 2 × 2, header 801–1160px không cuộn ngang với tên dài, trang chính sách có đủ phiên bản đồng ý và đường gửi yêu cầu xóa (API giả).');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

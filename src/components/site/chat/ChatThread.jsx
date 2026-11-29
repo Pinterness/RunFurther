@@ -9,6 +9,11 @@ import * as chat from '../../../lib/chatClient';
 const POLL_MS = 5000;
 const POLL_MAX_MS = 60000;
 const TEXT_MAX = 1000; // TEXT_MAX của model Message
+// Chờ quá 1 giờ (giới hạn 500 tin/ngày) thì không đếm ngược: câu của server đã nói "quay lại vào ngày mai".
+const COUNTDOWN_MAX_S = 3600;
+const waitLabel = seconds => (seconds < 60 ? `${seconds} giây` : `${Math.ceil(seconds / 60)} phút`);
+// Chữ đang hiện cho một số giây còn lại; cùng chữ thì không cần render lại (chờ cả ngày không làm khung chat vẽ lại mỗi giây).
+const shownWait = seconds => (seconds >= COUNTDOWN_MAX_S ? '' : waitLabel(seconds));
 const visible = () => typeof document === 'undefined' || document.visibilityState === 'visible';
 // Chữ chỉ dành cho trình đọc màn hình.
 const SR_ONLY = { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' };
@@ -20,6 +25,14 @@ export default function ChatThread({ conversation, onChanged, onBack, onExpired,
   const [loaded, setLoaded] = useState(false), [loadError, setLoadError] = useState(''), [attempt, setAttempt] = useState(0);
   const [draft, setDraft] = useState(''), [sendError, setSendError] = useState(''), [busy, setBusy] = useState(false);
   const [confirmBlock, setConfirmBlock] = useState(false);
+  // Số giây còn phải chờ sau khi gửi bị 429 (0 = gửi được). Mốc hết hạn để trong ref, mỗi giây tính lại từ đồng hồ
+  // thay vì trừ dần, nên tab bị trình duyệt làm chậm timer vẫn mở khóa đúng giờ server báo.
+  const [cooldown, setCooldown] = useState(0);
+  const cooldownUntil = useRef(0);
+  // Câu báo 429 đang hiện: hết giờ chỉ xóa đúng câu này, không xóa một lỗi khác vừa xảy ra (ví dụ chặn bị lỗi).
+  const cooldownError = useRef('');
+  // Câu "gửi tiếp được rồi" cho trình đọc màn hình khi hết giờ chờ.
+  const [sendReady, setSendReady] = useState('');
   // seq của tin đang mở hộp báo cáo (P15.2); chỉ tin của người kia mới có nút báo cáo.
   const [reporting, setReporting] = useState(null);
   // Bản mới nhất của danh sách tin cho polling và các hàm bất đồng bộ (closure của lần render cũ không thấy state mới).
@@ -45,6 +58,20 @@ export default function ChatThread({ conversation, onChanged, onBack, onExpired,
   useEffect(() => { alive.current = true; return () => { alive.current = false; clearTimeout(retryRef.current); }; }, []);
   // Mở cuộc từ danh sách: đưa focus tới tên cuộc, để bàn phím và trình đọc màn hình bắt đầu từ khung chat.
   useEffect(() => { if (focusOnOpen) headingRef.current?.focus(); }, [id]);
+
+  // Đếm ngược khi đang bị giới hạn gửi. Hết giờ thì bỏ câu báo 429 và mở lại nút Gửi.
+  const coolingDown = cooldown > 0;
+  useEffect(() => {
+    if (!coolingDown) return undefined;
+    const timer = setInterval(() => {
+      const left = Math.ceil((cooldownUntil.current - Date.now()) / 1000);
+      if (left > 0) { setCooldown(prev => (shownWait(prev) === shownWait(left) ? prev : left)); return; }
+      setCooldown(0);
+      setSendError(current => (current === cooldownError.current ? '' : current));
+      setSendReady('Bạn gửi tiếp được rồi.');
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [coolingDown]);
 
   // Tải trang tin mới nhất. Gộp với tin đang hiện (không ghi đè), để bong bóng "Chưa gửi được" của một lần gửi sớm
   // không bị xóa. Lỗi thì hiện nút "Thử lại" (attempt tăng sẽ tải lại).
@@ -141,7 +168,7 @@ export default function ChatThread({ conversation, onChanged, onBack, onExpired,
   }, [lastKey, messages.length]);
 
   async function deliver(text, clientMessageId) {
-    sendingRef.current = true; setBusy(true); setSendError('');
+    sendingRef.current = true; setBusy(true); setSendError(''); setSendReady('');
     try {
       const data = await chat.sendMessage(id, text, clientMessageId);
       if (alive.current) apply(chat.mergeMessages(messagesRef.current, [data.message]));
@@ -156,6 +183,12 @@ export default function ChatThread({ conversation, onChanged, onBack, onExpired,
         apply(messagesRef.current.filter(message => message.clientMessageId !== clientMessageId || Number.isInteger(message.seq)));
         setDraft(current => current || text);
         setSendError(error.code === 'CHAT_UNAVAILABLE' ? 'Không gửi được tin.' : error.code === 'CHAT_NOT_ACTIVE' ? 'Cuộc trò chuyện này không còn nhận tin.' : error.message);
+        // 429: khóa gửi đúng số giây server báo trong Retry-After, để không bấm lại rồi bị 429 tiếp.
+        if (error.status === 429 && error.retryAfter) {
+          cooldownUntil.current = Date.now() + error.retryAfter * 1000;
+          cooldownError.current = error.message;
+          setCooldown(error.retryAfter);
+        }
       }
     } finally {
       sendingRef.current = false;
@@ -167,7 +200,7 @@ export default function ChatThread({ conversation, onChanged, onBack, onExpired,
     event.preventDefault();
     const text = draft.trim();
     // sendingRef là lớp chặn thứ hai cho bấm đúp (lớp đầu: nút bị khóa ngay khi ô nhập rỗng hay đang gửi).
-    if (!text || text.length > TEXT_MAX || sendingRef.current || !canWrite) return;
+    if (!text || text.length > TEXT_MAX || sendingRef.current || !canWrite || coolingDown) return;
     const clientMessageId = chat.newClientMessageId();
     apply([...messagesRef.current, { clientMessageId, text, mine: true, pending: true }]);
     setDraft('');
@@ -175,7 +208,7 @@ export default function ChatThread({ conversation, onChanged, onBack, onExpired,
   }
 
   function retry(message) {
-    if (sendingRef.current) return;
+    if (sendingRef.current || coolingDown) return;
     apply(messagesRef.current.map(item => (item === message ? { ...item, failed: false, pending: true } : item)));
     deliver(message.text, message.clientMessageId);
   }
@@ -248,7 +281,7 @@ export default function ChatThread({ conversation, onChanged, onBack, onExpired,
               <span style={SR_ONLY}>{message.mine ? 'Bạn: ' : name + ': '}</span>{message.text}
             </div>
             {message.pending && <div className="chat-meta is-mine" aria-hidden="true">Đang gửi</div>}
-            {message.failed && <div className="chat-meta is-mine is-failed">Chưa gửi được<button type="button" className="chat-link-button" onClick={() => retry(message)}>Gửi lại</button></div>}
+            {message.failed && <div className="chat-meta is-mine is-failed">Chưa gửi được<button type="button" className="chat-link-button" disabled={coolingDown} aria-describedby={coolingDown ? 'chat-send-wait' : undefined} onClick={() => retry(message)}>Gửi lại</button></div>}
             {Number.isInteger(message.seq) && <div className={'chat-meta ' + side}>{chat.shortTime(message.createdAt)}
               {!message.mine && reporting !== message.seq && <button type="button" className="chat-link-button" data-report-seq={message.seq} aria-label={`Báo cáo tin lúc ${chat.shortTime(message.createdAt)}: ${message.text.slice(0, 40)}`} onClick={() => setReporting(message.seq)}>Báo cáo</button>}
             </div>}
@@ -264,9 +297,17 @@ export default function ChatThread({ conversation, onChanged, onBack, onExpired,
         <label htmlFor="chat-input" style={SR_ONLY}>Nội dung tin nhắn</label>
         <textarea id="chat-input" ref={inputRef} rows={1} maxLength={TEXT_MAX} placeholder={canWrite ? 'Nhập tin nhắn…' : ''} value={draft} disabled={!canWrite}
           onChange={event => setDraft(event.target.value)} onKeyDown={onKey} />
-        <button type="submit" className="button-primary" disabled={!canWrite || busy || !draft.trim()}>Gửi</button>
+        <button type="submit" className="button-primary" disabled={!canWrite || busy || coolingDown || !draft.trim()}
+          aria-describedby={coolingDown ? 'chat-send-wait' : undefined}>Gửi</button>
       </div>
       {sendError && <p className="chat-error" role="alert">{sendError}</p>}
+      {/* Không phải vùng live: câu báo lỗi ở trên đã được đọc một lần, đếm ngược đọc mỗi giây sẽ làm phiền. Nút Gửi trỏ
+          tới dòng này (aria-describedby) nên trình đọc màn hình nói lý do nút bị khóa. Chờ tới mai thì không đếm, nút
+          trỏ tới dòng giải thích ẩn. */}
+      {coolingDown && (shownWait(cooldown)
+        ? <p className="chat-cooldown" id="chat-send-wait">Gửi lại được sau {waitLabel(cooldown)}.</p>
+        : <p id="chat-send-wait" style={SR_ONLY}>Bạn đã chạm giới hạn gửi tin, nút Gửi tạm khóa.</p>)}
+      <p role="status" style={SR_ONLY}>{sendReady}</p>
       {canWrite && <div className="chat-compose-hint"><span className="chat-keys">Enter để gửi · Shift + Enter để xuống dòng</span>{remaining < 100 && <span>còn {remaining} ký tự</span>}</div>}
     </form>}
   </section>;

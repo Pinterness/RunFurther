@@ -51,12 +51,13 @@ export default function ChatSettings() {
   </div>;
   else body = <form className="community-form" onSubmit={event => { event.preventDefault(); if (agreed) enable(); }}>
     <p className="community-consent-text">{me.consentText.text}</p>
+    <p className="community-policy-link">Đọc đầy đủ trong <Link href="/chinh-sach-rieng-tu">Chính sách quyền riêng tư</Link>.</p>
     <label className="community-check community-agree"><input type="checkbox" checked={agreed} onChange={event => setAgreed(event.target.checked)} /><span>Cho phép thành viên gửi lời mời nhắn tin cho tôi</span></label>
     <div className="form-bottom"><button className="button-primary" disabled={!agreed || busy}>{busy ? 'Đang bật…' : 'Bật nhắn tin'}</button></div>
   </form>;
 
   return <section className="community-settings chat-settings" aria-labelledby="chat-settings-title">
-    <div className="section-heading"><h2 id="chat-settings-title">Tin nhắn</h2><p>Nhắn tin riêng với những người chạy khác qua lời mời. Bạn chặn được bất kỳ ai, và người bị chặn không được báo.</p></div>
+    <div className="section-heading"><h2 id="chat-settings-title">Tin nhắn</h2><p>Nhắn tin riêng với những người chạy khác qua lời mời. Bạn chặn được người đã mời hoặc đang nhắn với bạn, và người bị chặn không được báo.</p></div>
     {error && me && <p role="alert" className="notice notice-error">{error}</p>}
     {notice && <p role="status" className="notice">{notice}</p>}
     {body}

@@ -10,7 +10,11 @@ export async function api(path, options = {}) {
   if (!response.ok) {
     if (response.status === 401) { localStorage.removeItem('rf_token'); localStorage.removeItem('rf_user'); window.dispatchEvent(new Event('rf-auth')); }
     // `data`: cả body lỗi, cho các lỗi mang thêm thông tin (ví dụ 409 CHAT_CONVERSATION_EXISTS kèm conversationId).
-    throw Object.assign(new Error(data.message || 'Không thể thực hiện yêu cầu.'), { status: response.status, code: data.code, data });
+    // `retryAfter`: số giây phải chờ khi bị 429, đọc từ header Retry-After (server cho đọc qua CORS exposedHeaders).
+    // Header dạng ngày giờ hay thiếu header thì để undefined.
+    const wait = Number(response.headers.get('Retry-After'));
+    const retryAfter = Number.isFinite(wait) && wait > 0 ? Math.ceil(wait) : undefined;
+    throw Object.assign(new Error(data.message || 'Không thể thực hiện yêu cầu.'), { status: response.status, code: data.code, data, retryAfter });
   }
   return data;
 }

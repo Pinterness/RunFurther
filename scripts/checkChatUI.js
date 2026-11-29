@@ -92,6 +92,12 @@ const at = minutes => new Date(Date.UTC(2026, 10, 26, 3, minutes)).toISOString()
           const body = request.postDataJSON(); posts.push(body);
           if (sendMode === 'network') { sendMode = 'ok'; return route.abort('internetdisconnected'); }
           if (sendMode === 'unavailable') return reply({ message: 'Không gửi được tin.', code: 'CHAT_UNAVAILABLE' }, 403);
+          // Như server thật: 429 kèm Retry-After, và CORS cho trình duyệt đọc header này (exposedHeaders ở deployment.js).
+          if (sendMode === 'limited') {
+            return route.fulfill({ status: 429, contentType: 'application/json',
+              headers: { 'Retry-After': '12', 'Access-Control-Allow-Origin': base, 'Access-Control-Expose-Headers': 'Retry-After' },
+              body: JSON.stringify({ message: 'Bạn gửi tin hơi nhanh. Bạn chờ một chút rồi gửi tiếp nhé.', code: 'CHAT_RATE_LIMITED' }) });
+          }
           if (sendMode === 'overlap') {
             sendMode = 'ok'; pollDelivered = false;
             const saved = { seq: messages[id].length + 1, mine: true, text: body.text, createdAt: at(50), clientMessageId: body.clientMessageId };
@@ -236,7 +242,46 @@ const at = minutes => new Date(Date.UTC(2026, 10, 26, 3, minutes)).toISOString()
     const refused = page.locator('.chat-compose [role="alert"]');
     await expect(refused).toHaveText('Không gửi được tin.');
     assert.doesNotMatch(await page.locator('.chat-compose').innerText(), /chặn/i, 'câu báo lỗi không được lộ chuyện bị chặn');
+
+    // 429 kèm Retry-After 12 giây: chữ trả về ô nhập, nút Gửi và nút "Gửi lại" của tin đứt mạng đều khóa, đếm ngược đúng
+    // số giây server báo và được nối vào nút Gửi (aria-describedby); Enter cũng không gửi. Hết giờ thì câu báo 429 biến
+    // mất, có một câu báo cho trình đọc màn hình, gửi lại và gửi tiếp đều tới bình thường.
+    sendMode = 'network';
+    await input.fill('Tin chờ gửi lại');
+    await send.click();
+    const resend = page.getByRole('button', { name: 'Gửi lại' });
+    await expect(resend).toBeVisible();
+    sendMode = 'limited';
+    await input.fill('Tin bị giới hạn');
+    await send.click();
+    await expect(refused).toContainText('Bạn gửi tin hơi nhanh.');
+    const countdown = page.locator('.chat-compose .chat-cooldown');
+    await expect(countdown).toHaveText('Gửi lại được sau 12 giây.');
+    await expect(send).toHaveAttribute('aria-describedby', await countdown.getAttribute('id'));
+    await expect(input).toHaveValue('Tin bị giới hạn');
+    await expect(send).toBeDisabled();
+    await expect(resend).toBeDisabled();
+    const postsWhileLimited = posts.length;
+    await input.press('Enter');
+    await page.clock.runFor(5000);
+    await expect(countdown).toHaveText('Gửi lại được sau 7 giây.');
+    assert.equal(posts.length, postsWhileLimited, 'đang bị giới hạn thì Enter không được gửi');
     sendMode = 'ok';
+    await page.clock.runFor(7000);
+    await expect(countdown).toHaveCount(0);
+    await expect(refused).toHaveCount(0);
+    await expect(page.locator('.chat-compose [role="status"]')).toHaveText('Bạn gửi tiếp được rồi.');
+    await expect(send).toBeEnabled();
+    await resend.click();
+    await page.clock.runFor(700);
+    await expect(page.getByText('Chưa gửi được')).toHaveCount(0);
+    await send.click();
+    await page.clock.runFor(700);
+    // Bong bóng "Đang gửi" cũng mang chữ này, nên chờ nó thành tin thật rồi mới đếm.
+    await expect(page.getByText('Đang gửi')).toHaveCount(0);
+    await expect(log.getByText('Tin chờ gửi lại')).toHaveCount(1);
+    await expect(log.getByText('Tin bị giới hạn')).toHaveCount(1);
+    assert.equal(posts.length, postsWhileLimited + 2);
 
     // Ảnh chụp để người làm tự nhìn giao diện (chỉ khi đặt CHAT_UI_SHOTS=<thư mục>).
     if (process.env.CHAT_UI_SHOTS) {

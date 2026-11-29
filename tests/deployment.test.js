@@ -50,6 +50,23 @@ test('CORS permits configured domains, SSR and auth preflight; per-client limits
   } finally { await new Promise(resolve => server.close(resolve)); }
 });
 
+// Web trên Vercel gọi API trên Render khác origin: trình duyệt chỉ cho JavaScript đọc Retry-After khi CORS liệt kê header
+// này trong Access-Control-Expose-Headers. Thiếu nó thì khung chat không biết phải chờ bao lâu sau 429 (soát 29-11).
+test('phản hồi 429 gửi tới web hợp lệ cho trình duyệt đọc header Retry-After', async () => {
+  const app = express(), config = readHttpConfig({ CLIENT_ORIGIN: 'https://race.vercel.app' });
+  app.use(cors(corsOptions(config)));
+  app.get('/limited', rateLimit(1), (req, res) => res.json({ ok: true }));
+  const server = app.listen(0, '127.0.0.1'); await new Promise(resolve => server.once('listening', resolve));
+  const url = 'http://127.0.0.1:' + server.address().port + '/limited', headers = { Origin: 'https://race.vercel.app' };
+  try {
+    assert.equal((await fetch(url, { headers })).status, 200);
+    const limited = await fetch(url, { headers });
+    assert.equal(limited.status, 429);
+    assert.match(limited.headers.get('retry-after'), /^\d+$/);
+    assert.match(limited.headers.get('access-control-expose-headers') || '', /(^|,\s*)Retry-After(\s*,|$)/i);
+  } finally { await new Promise(resolve => server.close(resolve)); }
+});
+
 test('Deployment env export retains the database, separates secrets and round-trips quoted credentials', async () => {
   const source = { MONGODB_URI: 'mongodb+srv://fixture:p%24ss@cluster.invalid/existing?retryWrites=true&w=majority', OPENAI_API_KEY: 'do-not-copy', GEMINI_API_KEY: 'do-not-copy', SEED_MONGODB_URI: 'do-not-copy' };
   const result = await createEnvironments({ source, apiUrl: 'https://api.example.com/', webUrl: 'https://race.vercel.app/' });
