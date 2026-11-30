@@ -85,9 +85,8 @@ async function login(req, res, next) {
       throw createHttpError(401, 'Invalid email or password.');
     }
 
-    if (user.status !== 'ACTIVE') {
-      throw createHttpError(403, 'This account is not active.');
-    }
+    // Chỉ báo bị khóa khi đã đúng mật khẩu, để người lạ không dò được tài khoản nào đang bị khóa.
+    assert(user.status === 'ACTIVE', 403, 'Tài khoản của bạn đã bị khóa. Liên hệ quản trị viên qua trang Hỗ trợ nếu cần.', errorCodes.AUTH_ACCOUNT_LOCKED);
 
     const token = signAccessToken(user);
     return res.status(200).json({ token, user: serializeUser(user) });

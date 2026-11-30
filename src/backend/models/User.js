@@ -46,6 +46,10 @@ const userSchema = new mongoose.Schema(
     passwordChangedAt: { type: Date, default: null },
     // Super Admin vừa đặt lại mật khẩu tạm: người dùng phải tự đổi mật khẩu mới trước khi dùng tiếp.
     mustChangePassword: { type: Boolean, default: false },
+    // Lần khóa hoặc mở khóa gần nhất do Super Admin làm (trang quản trị, tab Người dùng).
+    statusReason: { type: String, trim: true, maxlength: 1000, default: null },
+    statusChangedAt: { type: Date, default: null },
+    statusChangedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
   },
   { timestamps: true },
 );
