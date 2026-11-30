@@ -4,8 +4,10 @@ const RunnerProfile = require('../models/RunnerProfile');
 const transaction = require('../services/transaction');
 const { profileData, serializeProfile } = require('../services/runnerProfileService');
 const { signAccessToken } = require('../services/authToken');
-
-const PASSWORD_MIN_LENGTH = 8;
+const { PASSWORD_MIN_LENGTH, hashPassword } = require('../services/password');
+const chatNotifier = require('../services/chatNotifier');
+const { assert } = require('../lib/errors');
+const errorCodes = require('../lib/errorCodes');
 
 function createHttpError(statusCode, message) {
   const error = new Error(message);
@@ -23,6 +25,7 @@ function serializeUser(user) {
     walletId: user.walletId,
     systemRole: user.systemRole,
     status: user.status,
+    mustChangePassword: Boolean(user.mustChangePassword),
     createdAt: user.createdAt,
   };
 }
@@ -47,7 +50,7 @@ async function register(req, res, next) {
       throw createHttpError(409, 'An account with this email already exists.');
     }
 
-    const passwordHash = await bcrypt.hash(password, 12);
+    const passwordHash = await hashPassword(password);
     const profile = profileData(req.body.profile, { required: true });
     const user = await transaction(async session => {
       const [user] = await User.create([{ email, passwordHash, fullName, phone }], { session });
@@ -126,4 +129,27 @@ async function updateCurrentUser(req, res, next) {
     res.json(result);
   } catch (error) { next(error); }
 }
-module.exports = { register, login, getCurrentUser, updateCurrentUser };
+/**
+ * Người dùng tự đổi mật khẩu. Sai mật khẩu hiện tại trả 400 chứ không phải 401: client gặp 401 là đăng xuất luôn.
+ * Đổi xong thì mọi token cũ (kể cả ở thiết bị khác) mất hiệu lực, socket chat mở bằng token cũ bị ngắt, và người
+ * dùng nhận token mới để ở lại trang.
+ */
+async function changePassword(req, res, next) {
+  try {
+    const { currentPassword, newPassword } = req.body ?? {};
+    assert(typeof currentPassword === 'string' && currentPassword && typeof newPassword === 'string', 400, 'Vui lòng nhập mật khẩu hiện tại và mật khẩu mới.', errorCodes.AUTH_PASSWORD_INVALID);
+    assert(newPassword.length >= PASSWORD_MIN_LENGTH, 400, `Mật khẩu mới phải có ít nhất ${PASSWORD_MIN_LENGTH} ký tự.`, errorCodes.AUTH_PASSWORD_WEAK);
+    const user = await User.findById(req.userId).select('+passwordHash');
+    assert(user, 404, 'Không tìm thấy tài khoản.');
+    assert(await bcrypt.compare(currentPassword, user.passwordHash), 400, 'Mật khẩu hiện tại không đúng.', errorCodes.AUTH_PASSWORD_WRONG);
+    assert(newPassword !== currentPassword, 400, 'Mật khẩu mới phải khác mật khẩu hiện tại.', errorCodes.AUTH_PASSWORD_UNCHANGED);
+    user.passwordHash = await hashPassword(newPassword);
+    user.passwordChangedAt = new Date();
+    user.mustChangePassword = false;
+    await user.save();
+    chatNotifier.disconnectUser(user._id);
+    return res.json({ token: signAccessToken(user), user: serializeUser(user) });
+  } catch (error) { return next(error); }
+}
+
+module.exports = { register, login, getCurrentUser, updateCurrentUser, changePassword };
