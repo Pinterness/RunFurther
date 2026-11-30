@@ -186,6 +186,28 @@ const POSTS = Object.freeze([
   { runner: 'runner10', text: 'Nhắc nhẹ mọi người: trời lạnh vẫn phải uống nước đủ khi chạy dài. Mình mang theo 2 chai nhỏ cho 15 km.', likes: ['runner08'] },
 ]);
 
+// P27: bình luận dưới bài (post là vị trí trong POSTS), quan hệ theo dõi [người theo dõi, người được theo dõi], và vài bài
+// trong diễn đàn của một giải đang mở đăng ký.
+const COMMENTS = Object.freeze([
+  { post: 0, runner: 'runner01', text: 'Chúc mừng anh! Gió ngược mà vẫn sub 45 thì quá đỉnh.' },
+  { post: 0, runner: 'runner08', text: 'Trạm nước km 6 năm nay làm tốt thật.' },
+  { post: 2, runner: 'runner05', text: 'Bạn thử ăn trước 2 tiếng, và chạy chậm 10 phút đầu xem sao.' },
+  { post: 4, runner: 'runner02', text: 'Mình đi! Hẹn ở cổng Thanh Niên nhé.' },
+  { post: 4, runner: 'runner08', text: 'Pace 6:30 hợp với mình, cho mình đi cùng.' },
+  { post: 5, runner: 'runner10', text: 'Mình thay sau khoảng 700 km, khi đế bắt đầu mòn lệch.' },
+]);
+const FOLLOWS = Object.freeze([
+  ['runner01', 'runner05'], ['runner08', 'runner05'], ['runner02', 'runner01'], ['runner10', 'runner08'], ['runner05', 'runner02'],
+]);
+const FORUM = Object.freeze({
+  event: 'demo-dem-pho-10k-2026',
+  posts: [
+    { runner: 'runner02', text: 'Ai ở Quận 7 đi chung Grab tới Sala không? Mình định tới sớm 45 phút để khởi động.' },
+    { runner: 'runner05', text: 'Lần đầu chạy đêm: nhớ mang đèn đeo trán nhỏ, đoạn ven sông khá tối.' },
+    { runner: 'runner10', text: 'Mình chưa có vé, ai không đi được thì nhượng lại qua mục chuyển nhượng vé trên web giúp mình với.' },
+  ],
+});
+
 const TICKETS = Object.freeze([
   { owner: 'runner01', subject: 'Đổi cự ly từ 3K sang 10K được không?', message: 'Mình lỡ đăng ký 3K ở giải Sương Sớm Hà Nội, giờ muốn chạy 10K thì làm thế nào ạ?', status: 'OPEN' },
   { owner: 'runner02', subject: 'Chưa nhận được email xác nhận vé', message: 'Mình đăng ký giải Nhịp Cầu Trường Tiền nhưng chưa thấy email nào gửi về.', status: 'CLOSED',
@@ -201,6 +223,10 @@ function checkFixtures() {
     }
     if (item.text.length > 500) throw new Error(`Bài của ${item.runner} dài quá 500 ký tự.`);
   }
+  const used = [...COMMENTS.map(item => item.runner), ...FOLLOWS.flat(), ...FORUM.posts.map(item => item.runner)];
+  for (const key of used) if (!withProfile.has(key)) throw new Error(`Dữ liệu cộng đồng dùng ${key}, người chưa có trong COMMUNITY.`);
+  for (const item of COMMENTS) if (!POSTS[item.post]) throw new Error(`Bình luận trỏ tới bài số ${item.post} không có.`);
+  if (!EVENTS.some(item => item.slug === FORUM.event)) throw new Error(`Diễn đàn dùng giải ${FORUM.event} không có trong EVENTS.`);
   for (const { email } of ACCOUNTS) if (!/^[a-z0-9.]+@example\.com$/.test(email)) throw new Error(`Tài khoản demo phải dùng email @example.com: ${email}`);
   for (const item of [...EVENTS, ...ORGS]) if (!item.slug.startsWith('demo-')) throw new Error(`Slug demo phải bắt đầu bằng demo-: ${item.slug}`);
   // Mỗi giải có ảnh bìa trong scripts/demo-assets và có dòng ghi nguồn ở src/lib/imageCredits.cjs (trang /nguon-anh).
@@ -316,6 +342,9 @@ async function seedDemoPlatform({ apply = false, base, password, adminEmail, adm
     for (const item of TICKETS) record(fixture(item.owner).fullName, 'phiếu hỗ trợ', 'sẽ tạo');
     for (const item of COMMUNITY) record(fixture(item.runner).fullName, 'hồ sơ cộng đồng', 'sẽ tạo');
     for (const item of POSTS) record(fixture(item.runner).fullName, 'bài cộng đồng', 'sẽ tạo');
+    for (const item of COMMENTS) record(fixture(item.runner).fullName, 'bình luận', 'sẽ tạo');
+    for (const [from] of FOLLOWS) record(fixture(from).fullName, 'theo dõi', 'sẽ tạo');
+    for (const item of FORUM.posts) record(fixture(item.runner).fullName, 'bài diễn đàn giải', 'sẽ tạo');
     return { mode: 'DRY_RUN', steps };
   }
 
@@ -528,7 +557,7 @@ async function seedDemoPlatform({ apply = false, base, password, adminEmail, adm
   const PostReport = require('../src/backend/models/PostReport');
   for (const item of POSTS) {
     const who = fixture(item.runner).fullName;
-    let post = await Post.findOne({ authorId: users[item.runner], text: item.text }).select({ _id: 1, hiddenAt: 1 }).lean();
+    let post = await Post.findOne({ authorId: users[item.runner], text: item.text, eventId: null }).select({ _id: 1, hiddenAt: 1 }).lean();
     // Super Admin đã ẩn bài (ví dụ trong buổi demo) thì tôn trọng quyết định đó: không thích, không báo cáo, không bỏ ẩn.
     if (post?.hiddenAt) { record(who, 'bài cộng đồng', 'bị ẩn, bỏ qua'); continue; }
     let changed = false;
@@ -550,6 +579,32 @@ async function seedDemoPlatform({ apply = false, base, password, adminEmail, adm
       changed = true;
     }
     record(who, 'bài cộng đồng', changed ? 'tạo mới' : 'có sẵn');
+  }
+  // ---- P27: bình luận, theo dõi, diễn đàn giải; cùng cách "đã có thì bỏ qua", mọi lệnh ghi qua API ----
+  const PostComment = require('../src/backend/models/PostComment');
+  const Follow = require('../src/backend/models/Follow');
+  for (const item of COMMENTS) {
+    const who = fixture(item.runner).fullName;
+    const target = POSTS[item.post];
+    const post = await Post.findOne({ authorId: users[target.runner], text: target.text, eventId: null }).select({ _id: 1, hiddenAt: 1 }).lean();
+    if (!post || post.hiddenAt) { record(who, 'bình luận', 'bài bị ẩn hay không còn, bỏ qua'); continue; }
+    if (await PostComment.exists({ postId: post._id, authorId: users[item.runner], text: item.text })) { record(who, 'bình luận', 'có sẵn'); continue; }
+    await call(`/posts/${post._id}/comments`, { method: 'POST', token: await tokenOf(item.runner), body: { text: item.text } });
+    record(who, 'bình luận', 'tạo mới');
+  }
+  for (const [from, to] of FOLLOWS) {
+    const who = fixture(from).fullName;
+    if (await Follow.exists({ followerId: users[from], followeeId: users[to] })) { record(who, 'theo dõi', 'có sẵn'); continue; }
+    const target = await CommunityProfile.findOne({ userId: users[to] }).select({ handle: 1 }).lean();
+    await call(`/posts/follows/${target.handle}`, { method: 'PUT', token: await tokenOf(from) });
+    record(who, 'theo dõi', 'tạo mới');
+  }
+  const forumEvent = await Event.findOne({ slug: FORUM.event }).select({ _id: 1 }).lean();
+  for (const item of FORUM.posts) {
+    const who = fixture(item.runner).fullName;
+    if (await Post.exists({ authorId: users[item.runner], text: item.text, eventId: forumEvent._id })) { record(who, 'bài diễn đàn giải', 'có sẵn'); continue; }
+    await call('/posts', { method: 'POST', token: await tokenOf(item.runner), body: { text: item.text, eventId: String(forumEvent._id) } });
+    record(who, 'bài diễn đàn giải', 'tạo mới');
   }
   return { mode: 'APPLY', steps };
 }
@@ -579,4 +634,4 @@ if (require.main === module) {
     .finally(async () => { if (server) await new Promise(resolve => server.close(resolve)); await mongoose.disconnect(); });
 }
 
-module.exports = { seedDemoPlatform, ACCOUNTS, EVENTS, ORGS, APPLICATIONS, COMMUNITY, POSTS, vnAt };
+module.exports = { seedDemoPlatform, ACCOUNTS, EVENTS, ORGS, APPLICATIONS, COMMUNITY, POSTS, COMMENTS, FOLLOWS, FORUM, vnAt };
