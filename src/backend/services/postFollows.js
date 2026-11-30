@@ -59,6 +59,8 @@ async function follow(viewerId, rawHandle, { now = new Date() } = {}) {
         if ((await Follow.countDocuments({ followerId: viewerId }).session(session)) >= MAX_FOLLOWING) {
           throw httpError(400, `Bạn đang theo dõi tối đa ${MAX_FOLLOWING} người. Bỏ theo dõi bớt rồi thử lại nhé.`, errorCodes.POST_FOLLOW_LIMIT);
         }
+        const { matchedCount } = await CommunityProfile.updateOne({ userId: profile.userId }, { $set: { followedAt: now } }, { session });
+        if (!matchedCount) throw notFound();
         await Follow.create([{ followerId: viewerId, followeeId: profile.userId }], { session });
       });
     } catch (error) {
@@ -78,7 +80,8 @@ async function unfollow(viewerId, rawHandle) {
   const profile = HANDLE_PATTERN.test(handle) ? await CommunityProfile.findOne({ handle }).select({ userId: 1 }).lean() : null;
   if (!profile) throw notFound();
   await Follow.deleteOne({ followerId: viewerId, followeeId: profile.userId });
-  return summary(viewerId, profile.userId);
+  // Chỉ trả số đếm khi còn xem được hồ sơ; không thì 200 giống nhau, không lộ số liệu của người đã chặn mình.
+  return (await canSeeProfile(viewerId, profile)) ? summary(viewerId, profile.userId) : { following: false };
 }
 
 /**

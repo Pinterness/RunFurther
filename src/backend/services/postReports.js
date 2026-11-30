@@ -11,7 +11,9 @@ const PostReport = require('../models/PostReport');
 const { STATUSES } = require('../models/PostReport');
 const { REASONS, NOTE_MAX } = require('../models/Report');
 const ChatMember = require('../models/ChatMember');
-const { findVisiblePost } = require('./postService');
+const { findVisiblePost, takeDailySlot } = require('./postService');
+const { encodeCursor, decodeCursor, cursorFilter } = require('./postCursor');
+const ReportDailyCount = require('../models/ReportDailyCount');
 const { findVisibleComment } = require('./postComments');
 const PostComment = require('../models/PostComment');
 const { loadPeople } = require('./chatService');
@@ -23,6 +25,7 @@ const errorCodes = require('../lib/errorCodes');
 
 const OBJECT_ID = /^[0-9a-f]{24}$/i;
 const LIST_LIMIT = 50;
+const REPORTS_PER_DAY = 20;
 const ACTIONS = { DISMISS: 'DISMISSED', HIDE: 'HIDDEN', LOCK: 'LOCKED' };
 const invalid = message => httpError(400, message, errorCodes.POST_REPORT_INVALID);
 const missing = () => httpError(404, 'Không tìm thấy báo cáo.', errorCodes.POST_REPORT_NOT_FOUND);
@@ -37,10 +40,12 @@ function readReason(body) {
   return { reason, note: note.trim() };
 }
 
-// Tạo báo cáo cho một thứ (bài hay một bình luận của bài) trong transaction; trùng thì trả báo cáo cũ (200).
-async function saveReport(key, fields, bump) {
+// Tạo báo cáo cho một thứ (bài hay một bình luận của bài) trong transaction; trùng thì trả báo cáo cũ (200). Mỗi người
+// gửi tối đa 20 báo cáo mỗi ngày; báo cáo trùng không tốn lượt vì transaction hủy cả lượt đã lấy.
+async function saveReport(key, fields, bump, now = new Date()) {
   try {
     const created = await transaction(async session => {
+      await takeDailySlot(key.reporterId, now, session, { Counter: ReportDailyCount, perDay: REPORTS_PER_DAY, what: 'báo cáo' });
       const [report] = await PostReport.create([{ ...key, ...fields }], { session });
       await bump(session);
       return report;
@@ -102,9 +107,12 @@ async function createCommentReport(userId, rawPostId, rawCommentId, body, { now 
  * cho biết người bị báo cáo còn đang bị khóa bởi chính báo cáo này không (để hiện nút "Bỏ khóa").
  * @returns {Promise<{ reports: object[] }>}
  */
-async function listReports({ status = 'OPEN' } = {}) {
+async function listReports({ status = 'OPEN', cursor: rawCursor } = {}) {
   if (!STATUSES.includes(status)) throw httpError(400, 'status không hợp lệ.', errorCodes.INVALID_QUERY);
-  const rows = await PostReport.find({ status }).sort({ createdAt: -1 }).limit(LIST_LIMIT).lean();
+  // Phân trang bằng cursor (soát chuyên gia 30-11): báo cáo cũ không bị báo cáo mới đẩy mất khỏi hàng chờ.
+  const cursor = decodeCursor(rawCursor);
+  const page = await PostReport.find({ status, ...cursorFilter(cursor) }).sort({ createdAt: -1, _id: -1 }).limit(LIST_LIMIT + 1).lean();
+  const rows = page.slice(0, LIST_LIMIT);
   const userIds = [...new Set(rows.flatMap(row => [String(row.reporterId), String(row.reportedUserId)]))];
   const commentIds = rows.map(row => row.commentId).filter(Boolean);
   const [people, posts, comments, locks] = await Promise.all([
@@ -139,6 +147,7 @@ async function listReports({ status = 'OPEN' } = {}) {
         reported: { ...person(row.reportedUserId), locked: lockedBy.has(String(row._id)) },
       };
     }),
+    nextCursor: page.length > LIST_LIMIT ? encodeCursor(rows[rows.length - 1]) : null,
   };
 }
 

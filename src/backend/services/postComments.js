@@ -72,7 +72,7 @@ async function listComments(viewerId, rawPostId, { cursor: rawCursor, now = new 
 async function createComment(userId, rawPostId, body, { now = new Date() } = {}) {
   const text = readText(body?.text);
   const eligible = await assertEligible(userId, now);
-  const post = await findVisiblePost(userId, rawPostId, now);
+  const post = await findVisiblePost(userId, rawPostId, now, { write: true });
   const comment = await transaction(async session => {
     await touchProfile(userId, now, session);
     await takeDailySlot(userId, now, session, { Counter: CommentDailyCount, perDay: PER_DAY, what: 'bình luận' });

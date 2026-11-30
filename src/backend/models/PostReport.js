@@ -32,7 +32,7 @@ const postReportSchema = new mongoose.Schema(
 // chặn việc báo cáo bình luận của bài mình đã báo cáo, nên server gỡ nó lúc khởi động (dropLegacyIndexes).
 postReportSchema.index({ reporterId: 1, postId: 1, commentId: 1 }, { unique: true, name: 'reporter_target_unique' });
 // Hàng chờ của Super Admin: theo trạng thái, mới nhất trước.
-postReportSchema.index({ status: 1, createdAt: -1 });
+postReportSchema.index({ status: 1, createdAt: -1, _id: -1 });
 // Xử lý một báo cáo thì đóng luôn các báo cáo đang mở khác của cùng bài.
 postReportSchema.index({ postId: 1, status: 1 });
 postReportSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });

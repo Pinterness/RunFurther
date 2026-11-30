@@ -25,6 +25,7 @@ const { createBackendHarness } = require('./helpers/backendHarness');
 const { seedDemoPlatform, ACCOUNTS, EVENTS, COMMUNITY, POSTS, COMMENTS, FOLLOWS, FORUM, vnAt } = require('../scripts/seedDemoPlatform');
 const PostComment = require('../src/backend/models/PostComment');
 const Follow = require('../src/backend/models/Follow');
+const ChatMember = require('../src/backend/models/ChatMember');
 const Post = require('../src/backend/models/Post');
 const PostLike = require('../src/backend/models/PostLike');
 const PostReport = require('../src/backend/models/PostReport');
@@ -221,6 +222,14 @@ test('chạy lại sau buổi demo: bài đã bị Super Admin ẩn thì bỏ qu
   assert.ok(step, JSON.stringify(again.steps.filter(item => item.step === 'bài cộng đồng')));
   assert.ok((await Post.findById(post._id).lean()).hiddenAt, 'seed không được bỏ ẩn bài');
   assert.equal(await PostLike.exists({ postId: post._id, userId: liker._id }), null);
+
+  // Sau buổi demo: runner02 bị Super Admin khóa, runner01 tắt hồ sơ (mất mọi quan hệ theo dõi). Chạy lại seed không được
+  // dừng giữa chừng khi gặp lệnh bị từ chối; lệnh nào không làm được thì ghi "bỏ qua" (soát chuyên gia 30-11).
+  const locked = await demoUser('runner02');
+  await ChatMember.updateOne({ userId: locked._id }, { $set: { lockedAt: new Date() } }, { upsert: true });
+  await require('../src/backend/services/communityService').deleteMine((await demoUser('runner01'))._id);
+  const third = await seedDemoPlatform(options({ apply: true }));
+  assert.ok(third.steps.some(item => item.step === 'theo dõi' && item.result.includes('bỏ qua')), JSON.stringify(third.steps.filter(item => item.step === 'theo dõi')));
 });
 
 test('lịch đúng thứ tự và đúng thứ trong tuần dù seed vào bất kỳ ngày nào', () => {

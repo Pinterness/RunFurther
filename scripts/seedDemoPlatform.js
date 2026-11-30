@@ -583,28 +583,35 @@ async function seedDemoPlatform({ apply = false, base, password, adminEmail, adm
   // ---- P27: bình luận, theo dõi, diễn đàn giải; cùng cách "đã có thì bỏ qua", mọi lệnh ghi qua API ----
   const PostComment = require('../src/backend/models/PostComment');
   const Follow = require('../src/backend/models/Follow');
+  // Sau buổi demo, người demo có thể đã bị khóa, đã tắt hồ sơ hay giải đã bị ẩn: API từ chối (403, 404). Bỏ qua lệnh đó và
+  // chạy tiếp, không dừng cả lượt seed (soát chuyên gia 30-11). Trả true khi lệnh thành công.
+  const tolerated = promise => promise.then(() => true, error => {
+    if (error.status === 403 || error.status === 404) return false;
+    throw error;
+  });
   for (const item of COMMENTS) {
     const who = fixture(item.runner).fullName;
     const target = POSTS[item.post];
     const post = await Post.findOne({ authorId: users[target.runner], text: target.text, eventId: null }).select({ _id: 1, hiddenAt: 1 }).lean();
     if (!post || post.hiddenAt) { record(who, 'bình luận', 'bài bị ẩn hay không còn, bỏ qua'); continue; }
     if (await PostComment.exists({ postId: post._id, authorId: users[item.runner], text: item.text })) { record(who, 'bình luận', 'có sẵn'); continue; }
-    await call(`/posts/${post._id}/comments`, { method: 'POST', token: await tokenOf(item.runner), body: { text: item.text } });
-    record(who, 'bình luận', 'tạo mới');
+    const done = await tolerated(call(`/posts/${post._id}/comments`, { method: 'POST', token: await tokenOf(item.runner), body: { text: item.text } }));
+    record(who, 'bình luận', done ? 'tạo mới' : 'bị từ chối, bỏ qua');
   }
   for (const [from, to] of FOLLOWS) {
     const who = fixture(from).fullName;
     if (await Follow.exists({ followerId: users[from], followeeId: users[to] })) { record(who, 'theo dõi', 'có sẵn'); continue; }
     const target = await CommunityProfile.findOne({ userId: users[to] }).select({ handle: 1 }).lean();
-    await call(`/posts/follows/${target.handle}`, { method: 'PUT', token: await tokenOf(from) });
-    record(who, 'theo dõi', 'tạo mới');
+    if (!target) { record(who, 'theo dõi', 'người kia không còn hồ sơ, bỏ qua'); continue; }
+    const done = await tolerated(call(`/posts/follows/${target.handle}`, { method: 'PUT', token: await tokenOf(from) }));
+    record(who, 'theo dõi', done ? 'tạo mới' : 'bị từ chối, bỏ qua');
   }
   const forumEvent = await Event.findOne({ slug: FORUM.event }).select({ _id: 1 }).lean();
   for (const item of FORUM.posts) {
     const who = fixture(item.runner).fullName;
     if (await Post.exists({ authorId: users[item.runner], text: item.text, eventId: forumEvent._id })) { record(who, 'bài diễn đàn giải', 'có sẵn'); continue; }
-    await call('/posts', { method: 'POST', token: await tokenOf(item.runner), body: { text: item.text, eventId: String(forumEvent._id) } });
-    record(who, 'bài diễn đàn giải', 'tạo mới');
+    const done = await tolerated(call('/posts', { method: 'POST', token: await tokenOf(item.runner), body: { text: item.text, eventId: String(forumEvent._id) } }));
+    record(who, 'bài diễn đàn giải', done ? 'tạo mới' : 'bị từ chối, bỏ qua');
   }
   return { mode: 'APPLY', steps };
 }

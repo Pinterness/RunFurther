@@ -82,10 +82,16 @@ function readPostId(raw) {
  * Bài mà người xem đang thấy được: chưa bị ẩn, tác giả còn xem được, không có Block chiều nào.
  * @returns {Promise<object>} Bài (lean). Không thấy thì ném 404.
  */
-async function findVisiblePost(viewerId, rawId, now) {
+// write: thao tác ghi (thích, bình luận). Bài diễn đàn của giải bị ẩn, tạm ngừng hay còn nháp thì không thấy; giải đã hủy
+// thì vẫn đọc được nhưng không nhận thích hay bình luận mới (cùng luật với đăng bài vào diễn đàn).
+async function findVisiblePost(viewerId, rawId, now, { write = false } = {}) {
   const id = readPostId(rawId);
   const [row] = await Post.aggregate(visiblePostsPipeline({ _id: new mongoose.Types.ObjectId(id), hiddenAt: null }, now, 1));
   if (!row || (await blockedBetween(viewerId, row.authorId))) throw postNotFound();
+  if (row.eventId) {
+    const status = write ? { $nin: ['DRAFT', 'CANCELLED'] } : { $ne: 'DRAFT' };
+    if (!(await Event.exists({ _id: row.eventId, status, 'moderation.state': 'ACTIVE' }))) throw postNotFound();
+  }
   return row;
 }
 
@@ -99,7 +105,7 @@ const currentLikeCount = async id => (await Post.findById(id).select({ likeCount
  */
 async function likePost(userId, rawId, { now = new Date() } = {}) {
   await assertEligible(userId, now);
-  const post = await findVisiblePost(userId, rawId, now);
+  const post = await findVisiblePost(userId, rawId, now, { write: true });
   try {
     await transaction(async session => {
       await touchProfile(userId, now, session);
@@ -118,13 +124,15 @@ async function likePost(userId, rawId, { now = new Date() } = {}) {
  * bị ẩn. Chưa thích thì không đổi gì; likeCount chỉ giảm khi thật sự xóa được một lượt thích và không bao giờ âm.
  * @returns {Promise<{ liked: false, likeCount: number }>}
  */
-async function unlikePost(userId, rawId) {
+async function unlikePost(userId, rawId, { now = new Date() } = {}) {
   const id = readPostId(rawId);
   await transaction(async session => {
     const { deletedCount } = await PostLike.deleteOne({ postId: id, userId }, { session });
     if (deletedCount) await Post.updateOne({ _id: id, likeCount: { $gt: 0 } }, { $inc: { likeCount: -1 } }, { session });
   });
-  return { liked: false, likeCount: await currentLikeCount(id) };
+  // Bài không còn thấy được (bị ẩn, có Block…) thì vẫn bỏ thích được nhưng không trả số lượt thích của bài đó.
+  const visible = await findVisiblePost(userId, rawId, now).then(() => true, () => false);
+  return visible ? { liked: false, likeCount: await currentLikeCount(id) } : { liked: false };
 }
 
 /**

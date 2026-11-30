@@ -78,7 +78,7 @@ exports.reportComment = handle(async (req, res) => {
 });
 
 exports.adminReports = handle(async (req, res) => {
-  res.json(await reports.listReports({ status: req.query.status }));
+  res.json(await reports.listReports({ status: req.query.status, cursor: req.query.cursor }));
 });
 
 exports.resolveReport = handle(async (req, res) => {
