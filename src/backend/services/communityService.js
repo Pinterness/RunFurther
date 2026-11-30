@@ -261,8 +261,18 @@ function visibleProfilesPipeline(now) {
     { $lookup: { from: User.collection.name, localField: 'userId', foreignField: '_id', as: 'user', pipeline: [{ $project: USER_FIELDS }] } },
     { $lookup: { from: RunnerProfile.collection.name, localField: 'userId', foreignField: 'userId', as: 'runner', pipeline: [{ $project: RUNNER_FIELDS }] } },
     { $set: { user: { $first: '$user' }, runner: { $first: '$runner' } } },
-    { $match: { 'user.status': 'ACTIVE', 'runner.dob': { $lt: new Date(latestBirthday(MIN_AGE, now).getTime() + DAY_MS) } } },
+    { $match: visibleOwnerMatch(now) },
   ];
+}
+
+/**
+ * Điều kiện "chủ hồ sơ xem được" (ACTIVE, đủ 16 tuổi) viết thành $match, cho các pipeline đã nối sẵn `user` và
+ * `runner`. Hồ sơ cộng đồng và bài đăng (postService) dùng chung một chỗ để hai bên không lệch luật.
+ * @param {Date} now Thời điểm tính tuổi.
+ * @returns {object}
+ */
+function visibleOwnerMatch(now) {
+  return { 'user.status': 'ACTIVE', 'runner.dob': { $lt: new Date(latestBirthday(MIN_AGE, now).getTime() + DAY_MS) } };
 }
 
 /**
@@ -314,4 +324,7 @@ async function messageable(viewerId, handle, profile, now) {
   return self.ok && target !== null;
 }
 
-module.exports = { MIN_AGE, canSeeProfile, presentProfile, getMine, saveMine, deleteMine, listProfiles, getProfile, visibleProfilesPipeline };
+module.exports = {
+  MIN_AGE, canSeeProfile, blockedWith, presentProfile, getMine, saveMine, deleteMine, listProfiles, getProfile,
+  visibleProfilesPipeline, visibleOwnerMatch,
+};
