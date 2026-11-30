@@ -1,6 +1,8 @@
 // Super Admin quản lý tài khoản người dùng: tìm, khóa và mở khóa (P19). Route nằm ở adminRoutes.js, đã qua
 // verifyUserToken và requireSuperAdmin.
 const User = require('../models/User');
+const PasswordResetRequest = require('../models/PasswordResetRequest');
+const transaction = require('../services/transaction');
 const chatNotifier = require('../services/chatNotifier');
 const { hashPassword, generateTemporaryPassword } = require('../services/password');
 const { assert, escapeRegex } = require('../lib/errors');
@@ -80,13 +82,52 @@ async function resetUserPassword(req, res, next) {
   try {
     await assertManageable(req, req.params.id);
     const temporaryPassword = generateTemporaryPassword();
-    const update = { passwordHash: await hashPassword(temporaryPassword), mustChangePassword: true, passwordChangedAt: new Date() };
-    const user = await User.findOneAndUpdate(manageableFilter(req.params.id), { $set: update }, { new: true }).select(LIST_FIELDS).lean();
-    assert(user, 409, 'Tài khoản vừa thay đổi, vui lòng tải lại danh sách.', errorCodes.USER_ADMIN_FORBIDDEN);
+    const now = new Date();
+    const update = { passwordHash: await hashPassword(temporaryPassword), mustChangePassword: true, passwordChangedAt: now };
+    // Cùng một transaction: đổi mật khẩu và đóng yêu cầu quên mật khẩu đang mở của người này (nếu có).
+    const user = await transaction(async session => {
+      const updated = await User.findOneAndUpdate(manageableFilter(req.params.id), { $set: update }, { new: true, session }).select(LIST_FIELDS).lean();
+      assert(updated, 409, 'Tài khoản vừa thay đổi, vui lòng tải lại danh sách.', errorCodes.USER_ADMIN_FORBIDDEN);
+      await PasswordResetRequest.updateMany({ userId: updated._id, status: 'OPEN' }, { $set: { status: 'DONE', handledBy: req.userId, handledAt: now } }, { session });
+      return updated;
+    });
     chatNotifier.disconnectUser(user._id);
     res.set('Cache-Control', 'no-store');
     res.json({ temporaryPassword, user: serializeUser(user) });
   } catch (error) { next(error); }
 }
 
-module.exports = { listUsers, setUserStatus, resetUserPassword };
+/** GET /api/admin/platform/password-requests: yêu cầu quên mật khẩu đang mở, mới cập nhật trước, tối đa 50. */
+async function listPasswordRequests(req, res, next) {
+  try {
+    const items = await PasswordResetRequest.find({ status: 'OPEN' }).sort({ updatedAt: -1 }).limit(50)
+      .populate('userId', 'fullName phone status systemRole').lean();
+    res.json({
+      requests: items.map(item => ({
+        id: String(item._id),
+        email: item.email,
+        note: item.note,
+        requestCount: item.requestCount,
+        createdAt: item.createdAt,
+        updatedAt: item.updatedAt,
+        // Thông tin để Super Admin xác minh người gửi trước khi đặt lại mật khẩu.
+        user: item.userId ? { id: String(item.userId._id), fullName: item.userId.fullName, phone: item.userId.phone ?? null, status: item.userId.status, systemRole: item.userId.systemRole } : null,
+      })),
+    });
+  } catch (error) { next(error); }
+}
+
+/** POST /api/admin/platform/password-requests/:id/dismiss: bỏ qua yêu cầu (ví dụ không xác minh được người gửi). */
+async function dismissPasswordRequest(req, res, next) {
+  try {
+    const item = await PasswordResetRequest.findOneAndUpdate(
+      { _id: req.params.id, status: 'OPEN' },
+      { $set: { status: 'DISMISSED', handledBy: req.userId, handledAt: new Date() } },
+      { new: true },
+    ).lean();
+    assert(item, 404, 'Không tìm thấy yêu cầu đang mở.', errorCodes.PASSWORD_REQUEST_NOT_FOUND);
+    res.json({ request: { id: String(item._id), status: item.status } });
+  } catch (error) { next(error); }
+}
+
+module.exports = { listUsers, setUserStatus, resetUserPassword, listPasswordRequests, dismissPasswordRequest };

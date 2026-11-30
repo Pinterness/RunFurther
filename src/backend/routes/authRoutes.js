@@ -1,5 +1,6 @@
 const express = require('express');
-const { register, login, getCurrentUser, updateCurrentUser, changePassword } = require('../controllers/authController');
+const { register, login, getCurrentUser, updateCurrentUser, changePassword, requestPasswordReset } = require('../controllers/authController');
+const rateLimit = require('../middlewares/rateLimit');
 const { verifyUserToken } = require('../middlewares/authMiddleware');
 
 const router = express.Router();
@@ -9,5 +10,7 @@ router.post('/login', login);
 router.get('/me', verifyUserToken, getCurrentUser);
 router.patch('/me', verifyUserToken, updateCurrentUser);
 router.patch('/password', verifyUserToken, changePassword);
+// Công khai nên chặn chặt hơn mức chung 30 lượt/phút của /api/auth: 5 lượt mỗi 15 phút mỗi IP.
+router.post('/forgot-password', rateLimit(5, 15 * 60 * 1000), requestPasswordReset);
 
 module.exports = router;

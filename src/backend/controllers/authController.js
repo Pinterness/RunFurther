@@ -1,6 +1,7 @@
 const bcrypt = require('bcryptjs');
 const User = require('../models/User');
 const RunnerProfile = require('../models/RunnerProfile');
+const PasswordResetRequest = require('../models/PasswordResetRequest');
 const transaction = require('../services/transaction');
 const { profileData, serializeProfile } = require('../services/runnerProfileService');
 const { signAccessToken } = require('../services/authToken');
@@ -151,4 +152,34 @@ async function changePassword(req, res, next) {
   } catch (error) { return next(error); }
 }
 
-module.exports = { register, login, getCurrentUser, updateCurrentUser, changePassword };
+const EMAIL_PATTERN = /^\S+@\S+\.\S+$/;
+const RESET_REQUEST_REPLY = 'Đã ghi nhận yêu cầu. Nếu email này có tài khoản, quản trị viên sẽ xác minh và liên hệ với bạn để đặt lại mật khẩu.';
+
+/**
+ * Khách quên mật khẩu gửi yêu cầu cho Super Admin (không gửi mail). Phản hồi luôn như nhau dù email có tài khoản hay
+ * không, để không ai dò được email nào đã đăng ký. Chỉ lưu khi email có tài khoản; mỗi tài khoản một yêu cầu đang mở.
+ */
+async function requestPasswordReset(req, res, next) {
+  try {
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const note = req.body?.note ?? '';
+    assert(email.length <= 254 && EMAIL_PATTERN.test(email), 400, 'Vui lòng nhập đúng email đã đăng ký.', errorCodes.PASSWORD_REQUEST_INVALID);
+    assert(typeof note === 'string' && note.length <= 500, 400, 'Ghi chú tối đa 500 ký tự.', errorCodes.PASSWORD_REQUEST_INVALID);
+    const user = await User.findOne({ email }).select('_id').lean();
+    if (user) {
+      try {
+        await PasswordResetRequest.findOneAndUpdate(
+          { userId: user._id, status: 'OPEN' },
+          { $set: { email, note: note.trim() }, $inc: { requestCount: 1 } },
+          { upsert: true, runValidators: true },
+        );
+      } catch (error) {
+        // Hai lượt gửi cùng lúc: lượt kia đã tạo yêu cầu đang mở, nên lượt này coi như xong.
+        if (error.code !== 11000) throw error;
+      }
+    }
+    return res.status(202).json({ message: RESET_REQUEST_REPLY });
+  } catch (error) { return next(error); }
+}
+
+module.exports = { register, login, getCurrentUser, updateCurrentUser, changePassword, requestPasswordReset };
