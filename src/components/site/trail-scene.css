@@ -1,10 +1,9 @@
 /* Progressive enhancement: readable HTML first, WebGL and scroll timeline when supported. */
 .landing-hero.immersive-journey { --scene-header:88px; --journey-progress:0; --finish-light:0; position:relative; display:block; min-height:0; margin:0; padding:0; border-radius:0; overflow:clip; isolation:isolate; color:#fff8e9; background:#233b2e; }
 .immersive-stage { position:relative; isolation:isolate; }
-.immersive-canvas,.immersive-fallback-photo,.immersive-vignette,.immersive-light-flash { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+.immersive-canvas,.immersive-vignette,.immersive-light-flash { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
 .immersive-canvas { z-index:-4; display:none; background:#b9c4ac; }
 .immersive-canvas canvas { display:block; width:100%; height:100%; }
-.immersive-fallback-photo { z-index:-3; object-fit:cover; object-position:center; opacity:.38; }
 .immersive-vignette { z-index:-2; background:linear-gradient(90deg,#10281df2 0%,#142d23c4 24%,#16302555 48%,transparent 73%),linear-gradient(0deg,#12281d99,transparent 24%); }
 .immersive-journey .hero-scroll-mist { z-index:-1; inset:0; pointer-events:none; }
 .immersive-light-flash { z-index:2; background:#fff4d6; opacity:var(--finish-light); pointer-events:none; }
@@ -34,7 +33,6 @@
 .immersive-journey[data-enhanced="true"] { overflow:visible; }
 .immersive-journey[data-enhanced="true"] .immersive-stage { position:relative; height:calc(100svh - var(--scene-header)); min-height:480px; overflow:clip; }
 .immersive-journey[data-enhanced="true"] .immersive-canvas { display:block; }
-.immersive-journey[data-enhanced="true"] .immersive-fallback-photo { display:none; }
 .immersive-journey[data-enhanced="true"] .immersive-chapter { position:absolute; inset:0; min-height:0; padding-top:60px; padding-bottom:115px; border:0; opacity:1; visibility:visible; transform:translateY(0); transition:opacity .45s,transform .65s,visibility .45s; }
 .immersive-journey[data-enhanced="true"] .immersive-chapter[inert] { opacity:0; visibility:hidden; transform:translateY(24px); pointer-events:none; }
 .immersive-journey[data-enhanced="true"] .immersive-controls { position:absolute; bottom:0; left:0; right:0; background:linear-gradient(0deg,#10291ee8,#10291e77,transparent); }
@@ -181,4 +179,35 @@
   .immersive-copy .hero-eyebrow { margin-bottom:8px; }
   .immersive-description { margin-top:8px; font-size:13px; }
   .immersive-copy .hero-actions { margin-top:12px; }
+}
+
+/* Không có cảnh 3D (ít chuyển động, WebGL lỗi, màn hình thấp, tắt JavaScript): mỗi trạm một ảnh tĩnh chụp từ cảnh 3D.
+   Trạm 01 là hero đầy màn hình; trạm 02–05 thành lưới thẻ, để không còn 5 khối giống hệt nhau xếp chồng trên một tấm
+   ảnh bị kéo giãn. Không parallax, không tự chạy hiệu ứng. */
+.immersive-journey:not([data-enhanced="true"]) { --still-gutter:max(24px,calc((100vw - 1232px) / 2)); }
+.immersive-journey:not([data-enhanced="true"]) .immersive-stage { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); column-gap:24px; row-gap:24px; }
+.immersive-journey:not([data-enhanced="true"]) .immersive-stage > * { grid-column:1 / -1; }
+.immersive-journey:not([data-enhanced="true"]) :is(.immersive-vignette,.immersive-chapter-number,.immersive-step-controls) { display:none; }
+/* Bảo hiểm: controller gắn data-enhanced="true" thẳng vào DOM trước khi React gỡ ảnh tĩnh, nên ẩn ngay khung hình đó. */
+.immersive-journey[data-enhanced="true"] .immersive-chapter-photo { display:none; }
+.immersive-chapter-photo img { display:block; width:100%; height:100%; object-fit:cover; }
+.immersive-journey:not([data-enhanced="true"]) .immersive-chapter-0 { min-height:max(560px,calc(100svh - var(--scene-header))); overflow:hidden; border:0; }
+.immersive-journey:not([data-enhanced="true"]) .immersive-chapter-0 .immersive-chapter-photo { position:absolute; inset:0; z-index:0; }
+.immersive-journey:not([data-enhanced="true"]) .immersive-chapter-0::before { content:''; position:absolute; inset:0; z-index:1; background:linear-gradient(90deg,#10281df0 0%,#142d23c2 30%,#1630253d 62%,transparent 82%); }
+.immersive-journey:not([data-enhanced="true"]) .immersive-chapter:not(.immersive-chapter-0) { grid-column:auto; display:flex; flex-direction:column; align-items:stretch; min-height:0; padding:0; border:1px solid #e8f2d526; border-radius:12px; overflow:hidden; background:#183125; }
+.immersive-journey:not([data-enhanced="true"]) :is(.immersive-chapter-1,.immersive-chapter-3) { margin-left:var(--still-gutter); }
+.immersive-journey:not([data-enhanced="true"]) :is(.immersive-chapter-2,.immersive-chapter-4) { margin-right:var(--still-gutter); }
+.immersive-journey:not([data-enhanced="true"]) .immersive-chapter:not(.immersive-chapter-0) .immersive-chapter-photo { aspect-ratio:16 / 9; }
+.immersive-journey:not([data-enhanced="true"]) .immersive-chapter:not(.immersive-chapter-0) .immersive-copy { width:auto; max-width:none; padding:24px 28px 28px; }
+.immersive-journey:not([data-enhanced="true"]) .immersive-chapter:not(.immersive-chapter-0) h2 { font-size:clamp(26px,2.6vw,36px); line-height:1.15; }
+.immersive-journey:not([data-enhanced="true"]) .immersive-chapter:not(.immersive-chapter-0) .hero-eyebrow { margin-bottom:12px; }
+.immersive-journey:not([data-enhanced="true"]) .immersive-chapter:not(.immersive-chapter-0) .immersive-description { margin-top:12px; max-width:none; }
+.immersive-journey:not([data-enhanced="true"]) .immersive-chapter:not(.immersive-chapter-0) .hero-actions { margin-top:18px; }
+.immersive-journey:not([data-enhanced="true"]) .immersive-controls { margin-top:8px; }
+@media(max-width:700px) {
+  .immersive-journey:not([data-enhanced="true"]) .immersive-stage { grid-template-columns:minmax(0,1fr); row-gap:16px; }
+  .immersive-journey:not([data-enhanced="true"]) .immersive-chapter-0 { min-height:600px; align-items:flex-end; }
+  .immersive-journey:not([data-enhanced="true"]) .immersive-chapter-0::before { background:linear-gradient(0deg,#10281d 0%,#10281de6 34%,#142d2366 60%,transparent 84%); }
+  .immersive-journey:not([data-enhanced="true"]) .immersive-chapter:not(.immersive-chapter-0) { margin:0 20px; }
+  .immersive-journey:not([data-enhanced="true"]) .immersive-chapter:not(.immersive-chapter-0) .immersive-copy { padding:20px; }
 }
