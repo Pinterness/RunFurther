@@ -194,7 +194,12 @@ async function changePassword(page, current, next, confirm = next) {
     await dialog.getByRole('button', { name: 'Khóa tài khoản' }).click();
     await expect(row).toContainText('Đã khóa');
     await expect(row).toContainText('Đăng tin bán BIB lừa đảo');
+    const lockedResponse = main.waitForResponse(response => response.url().endsWith('/api/auth/me'));
     await main.goto(base + '/account', { waitUntil: 'networkidle' });
+    const locked = await lockedResponse;
+    // Body của phản hồi này không đọc được vì trang đã chuyển sang /login; câu "bị khóa" ở màn đăng nhập là message server
+    // trả kèm mã AUTH_ACCOUNT_LOCKED (lib/clientApi.js chuyển nó sang).
+    assert.equal(locked.status(), 401, 'request kế tiếp của người bị khóa phải bị 401');
     await expect(main).toHaveURL(/\/login\?next=%2Faccount/);
     await expect(main.locator(STATUS)).toContainText('bị khóa');
     await login(main, runner.email, PASSWORD_3);
