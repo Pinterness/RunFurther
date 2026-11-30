@@ -1,6 +1,7 @@
 // Route /api/posts chỉ đọc request và trả kết quả; mọi luật nằm trong postService.
 const { handle } = require('../lib/asyncHandler');
 const posts = require('../services/postService');
+const reports = require('../services/postReports');
 
 exports.feed = handle(async (req, res) => {
   res.json(await posts.listFeed(req.userId, { cursor: req.query.cursor }));
@@ -25,6 +26,24 @@ exports.like = handle(async (req, res) => {
 
 exports.unlike = handle(async (req, res) => {
   res.json(await posts.unlikePost(req.userId, req.params.id));
+});
+
+exports.report = handle(async (req, res) => {
+  const { status, report } = await reports.createReport(req.userId, req.params.id, req.body);
+  res.status(status).json({ report });
+});
+
+exports.adminReports = handle(async (req, res) => {
+  res.json(await reports.listReports({ status: req.query.status }));
+});
+
+exports.resolveReport = handle(async (req, res) => {
+  res.json(await reports.resolveReport(req.userId, req.params.id, req.body));
+});
+
+exports.unlock = handle(async (req, res) => {
+  await reports.unlockFromReport(req.params.id);
+  res.status(204).end();
 });
 
 // Giới hạn ngày trả 429 kèm số giây tới 0 giờ hôm sau; phần còn lại để error handler chung xử lý.
