@@ -3,9 +3,28 @@ const { handle } = require('../lib/asyncHandler');
 const posts = require('../services/postService');
 const reports = require('../services/postReports');
 const comments = require('../services/postComments');
+const follows = require('../services/postFollows');
+const { httpError } = require('../lib/errors');
+const errorCodes = require('../lib/errorCodes');
 
+// ?feed=following: chỉ bài của người mình theo dõi (P27); không có ?feed là bảng tin chung.
 exports.feed = handle(async (req, res) => {
-  res.json(await posts.listFeed(req.userId, { cursor: req.query.cursor }));
+  const { feed } = req.query;
+  if (feed !== undefined && feed !== 'following') throw httpError(400, 'Bảng tin không hợp lệ.', errorCodes.POST_INVALID);
+  const authors = feed === 'following' ? await follows.followeesOf(req.userId) : undefined;
+  res.json(await posts.listFeed(req.userId, { cursor: req.query.cursor, authors }));
+});
+
+exports.followState = handle(async (req, res) => {
+  res.json(await follows.followState(req.userId, req.params.handle));
+});
+
+exports.follow = handle(async (req, res) => {
+  res.json(await follows.follow(req.userId, req.params.handle));
+});
+
+exports.unfollow = handle(async (req, res) => {
+  res.json(await follows.unfollow(req.userId, req.params.handle));
 });
 
 exports.byHandle = handle(async (req, res) => {

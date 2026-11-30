@@ -6,6 +6,7 @@ const mongoose = require('mongoose');
 const Post = require('../models/Post');
 const PostLike = require('../models/PostLike');
 const PostComment = require('../models/PostComment');
+const Follow = require('../models/Follow');
 
 /**
  * @param {unknown} userId Người tắt hồ sơ.
@@ -29,6 +30,8 @@ async function removeCommunityContent(userId, session) {
     await Post.bulkWrite(counted.map(({ _id, n }) => ({ updateOne: { filter: { _id }, update: [{ $set: { commentCount: { $max: [0, { $subtract: ['$commentCount', n] }] } } }] } })), { session });
   }
   await PostComment.deleteMany({ authorId: userId }, { session });
+  // Quan hệ theo dõi cả hai chiều (P27).
+  await Follow.deleteMany({ $or: [{ followerId: userId }, { followeeId: userId }] }, { session });
 
   // Mỗi người chỉ có một lượt thích cho mỗi bài (index unique), nên trừ 1 cho mỗi bài là đúng số đã thích.
   const likedPostIds = await PostLike.find({ userId }).session(session).distinct('postId');

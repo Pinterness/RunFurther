@@ -241,9 +241,11 @@ async function listPage(viewerId, match, rawCursor, now) {
  * Bảng tin chung (GET /api/posts): bài không gắn giải, bỏ người có Block với người xem.
  * @returns {Promise<{ posts: object[], nextCursor: string | null }>}
  */
-async function listFeed(viewerId, { cursor, now = new Date() } = {}) {
+async function listFeed(viewerId, { cursor, authors, now = new Date() } = {}) {
   const hidden = await blockedWith(viewerId);
-  const match = { hiddenAt: null, eventId: null, ...(hidden.length ? { authorId: { $nin: hidden } } : {}) };
+  // authors: chỉ lấy bài của những người này (bảng tin "Đang theo dõi", P27); không có là bảng tin chung.
+  const author = { ...(authors ? { $in: authors } : {}), ...(hidden.length ? { $nin: hidden } : {}) };
+  const match = { hiddenAt: null, eventId: null, ...(Object.keys(author).length ? { authorId: author } : {}) };
   return listPage(viewerId, match, cursor, now);
 }
 

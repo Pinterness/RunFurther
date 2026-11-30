@@ -14,6 +14,10 @@ router.use(verifyUserToken);
 router.get('/', posts.feed);
 router.post('/', writes, posts.create);
 router.get('/by/:handle', posts.byHandle);
+// Theo dõi người chạy (P27).
+router.get('/follows/:handle', posts.followState);
+router.put('/follows/:handle', writes, posts.follow);
+router.delete('/follows/:handle', writes, posts.unfollow);
 router.delete('/:id', writes, posts.remove);
 router.put('/:id/like', writes, posts.like);
 router.delete('/:id/like', writes, posts.unlike);
