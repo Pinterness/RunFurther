@@ -1,0 +1,43 @@
+'use client';
+// Danh sách bài (P21): bảng tin chung khi không có `handle`, bài của một hồ sơ khi có. Tải 20 bài mỗi lần theo cursor của
+// API; bài mới đăng (từ ô viết bài) chèn lên đầu và không bị lặp khi tải thêm. Lần tải cũ về muộn thì bỏ qua.
+import { useEffect, useRef, useState } from 'react';
+import PostCard from './PostCard';
+import { feed, postsBy } from '../../../lib/postClient';
+import '../chat/chat.css';
+import './posts.css';
+
+export default function PostFeed({ handle, composer, onExpired, emptyText = 'Chưa có bài nào. Bạn viết bài đầu tiên nhé.' }) {
+  const [posts, setPosts] = useState([]), [cursor, setCursor] = useState(null), [loading, setLoading] = useState(true), [error, setError] = useState('');
+  const latest = useRef(0);
+
+  async function load(next) {
+    const ticket = ++latest.current;
+    setLoading(true); setError('');
+    try {
+      const data = await (handle ? postsBy(handle, next) : feed(next));
+      if (ticket !== latest.current) return;
+      setPosts(current => (next ? [...current, ...data.posts.filter(item => !current.some(shown => shown.id === item.id))] : data.posts));
+      setCursor(data.nextCursor);
+    } catch (failure) {
+      if (ticket !== latest.current) return;
+      if (failure.status === 401) onExpired(); else setError(failure.message);
+    } finally { if (ticket === latest.current) setLoading(false); }
+  }
+  useEffect(() => { load(null); return () => { latest.current += 1; }; }, [handle]);
+
+  const change = updated => setPosts(current => current.map(item => (item.id === updated.id ? updated : item)));
+  const remove = id => setPosts(current => current.filter(item => item.id !== id));
+  const added = post => setPosts(current => [post, ...current.filter(item => item.id !== post.id)]);
+
+  return <div className="post-feed-wrap">
+    {composer?.(added)}
+    {error && <div role="alert" className="notice notice-error">{error} <button type="button" className="text-action" onClick={() => load(posts.length ? cursor : null)}>Thử lại</button></div>}
+    {loading && !posts.length && <p className="post-state" role="status">Đang tải bài viết…</p>}
+    {!loading && !error && !posts.length && <p className="post-state">{emptyText}</p>}
+    {posts.length > 0 && <div role="feed" aria-busy={loading} className="post-feed">
+      {posts.map(post => <PostCard key={post.id} post={post} onChange={change} onRemove={remove} onExpired={onExpired} />)}
+    </div>}
+    {cursor && <div className="community-more"><button type="button" className="quiet-button" onClick={() => load(cursor)} disabled={loading}>{loading ? 'Đang tải…' : 'Xem thêm bài'}</button></div>}
+  </div>;
+}

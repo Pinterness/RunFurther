@@ -10,6 +10,7 @@ import { api } from '../../../../lib/clientApi';
 import InviteComposer from '../../../../components/site/chat/InviteComposer';
 import { chatMe } from '../../../../lib/chatClient';
 import { bestTimeEntries, loginHref, memberSinceLabel } from '../../../../lib/communityClient';
+import PostFeed from '../../../../components/site/posts/PostFeed';
 import '../../../../components/site/community.css';
 
 export default function CommunityProfilePage({ params }) {
@@ -77,6 +78,10 @@ export default function CommunityProfilePage({ params }) {
       <div><dt>Giới thiệu</dt><dd>{profile.bio || 'Người chạy này chưa viết lời giới thiệu.'}</dd></div>
       {profile.club && <div><dt>Câu lạc bộ</dt><dd>{profile.club}</dd></div>}
     </dl>
+    <section className="post-section" aria-labelledby="profile-posts-title">
+      <h2 id="profile-posts-title">Bài viết</h2>
+      <PostFeed handle={profile.handle} onExpired={() => router.replace(loginHref('/community/' + handle))} emptyText="Người chạy này chưa đăng bài nào." />
+    </section>
   </>;
 
   return <div className="runner-shell community-shell">

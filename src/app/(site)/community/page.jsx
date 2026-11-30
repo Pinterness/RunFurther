@@ -1,17 +1,21 @@
 'use client';
-// /community (spec 4.6): lưới hồ sơ cộng đồng mới nhất, tìm được theo tên, chỉ cho thành viên đã đăng nhập.
-// Client component vì cần token.
+// /community (spec 4.6, P21): hai tab "Bảng tin" (mặc định, bài đăng cộng đồng) và "Người chạy" (lưới hồ sơ mới nhất, tìm
+// được theo tên). Tab đang mở giữ trên đường dẫn (?tab=nguoi-chay) để gửi link hay tải lại vẫn đúng tab. Chỉ cho thành
+// viên đã đăng nhập; client component vì cần token.
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import RunnerAvatar from '../../../components/site/RunnerAvatar';
 import { api } from '../../../lib/clientApi';
 import { loginHref, memberSinceLabel } from '../../../lib/communityClient';
+import PostFeed from '../../../components/site/posts/PostFeed';
+import PostComposer from '../../../components/site/posts/PostComposer';
 import '../../../components/site/community.css';
+import '../../../components/site/chat/chat.css';
 
 const QUERY_MAX = 60;
 
-export default function CommunityPage() {
+function PeopleDirectory() {
   const router = useRouter();
   const [profiles, setProfiles] = useState([]), [page, setPage] = useState(0), [hasMore, setHasMore] = useState(false);
   const [query, setQuery] = useState(''), [draft, setDraft] = useState('');
@@ -69,9 +73,7 @@ export default function CommunityPage() {
     </li>)}
   </ul>;
 
-  return <div className="runner-shell community-shell">
-    <div className="runner-page-heading"><div><p className="section-index">Cộng đồng RunFurther</p><h1>Những người chạy cùng bạn.</h1></div><Link className="text-action" href="/account#community">Hồ sơ cộng đồng của bạn</Link></div>
-    <p className="community-lead">Chỉ thành viên đã đăng nhập mới xem được trang này. Mỗi người tự bật hồ sơ của mình, tự chọn có hiện câu lạc bộ và thành tích hay không, và tắt lúc nào cũng được.</p>
+  return <>
     <form className="community-search" role="search" onSubmit={event => { event.preventDefault(); load(1, draft.trim()); }}>
       <label htmlFor="community-q">Tìm theo tên</label>
       <input id="community-q" type="search" maxLength={QUERY_MAX} placeholder="Ví dụ: Nguyễn Văn An" value={draft} onChange={event => setDraft(event.target.value)} />
@@ -81,5 +83,51 @@ export default function CommunityPage() {
     {error && <div role="alert" className="notice notice-error">{error} <button type="button" className="text-action" onClick={() => load(lastAttempt.current.next, lastAttempt.current.q)}>Thử lại</button></div>}
     {content}
     {hasMore && <div className="community-more"><button type="button" className="quiet-button" onClick={() => load(page + 1, query)} disabled={loading}>{loading ? 'Đang tải...' : 'Xem thêm'}</button></div>}
+  </>;
+}
+
+const TABS = [['feed', 'Bảng tin'], ['people', 'Người chạy']];
+
+// Tab Bảng tin: ô viết bài khi đã bật hồ sơ cộng đồng, lời mời bật hồ sơ khi chưa, rồi danh sách bài.
+function Feed({ onExpired }) {
+  const [hasProfile, setHasProfile] = useState(null);
+  useEffect(() => {
+    let live = true;
+    api('/community/me').then(data => { if (live) setHasProfile(Boolean(data.profile)); }).catch(failure => {
+      if (!live) return;
+      if (failure.status === 401) onExpired(); else setHasProfile(false);
+    });
+    return () => { live = false; };
+  }, []);
+  const composer = added => {
+    if (hasProfile === null) return null;
+    if (!hasProfile) return <p className="post-invite">Bạn cần bật hồ sơ cộng đồng để viết bài, thích và báo cáo bài. <Link href="/account#community">Bật hồ sơ cộng đồng</Link></p>;
+    return <PostComposer onPosted={added} onExpired={onExpired} />;
+  };
+  return <PostFeed composer={composer} onExpired={onExpired} />;
+}
+
+export default function CommunityPage() {
+  const router = useRouter();
+  const [tab, setTab] = useState(null);
+  const expired = () => router.replace(loginHref('/community'));
+  useEffect(() => {
+    if (!localStorage.getItem('rf_token')) { expired(); return; }
+    setTab(new URLSearchParams(window.location.search).get('tab') === 'nguoi-chay' ? 'people' : 'feed');
+  }, []);
+  function choose(next) {
+    setTab(next);
+    window.history.replaceState(null, '', next === 'people' ? '/community?tab=nguoi-chay' : '/community');
+  }
+
+  return <div className="runner-shell community-shell">
+    <div className="runner-page-heading"><div><p className="section-index">Cộng đồng RunFurther</p><h1>Những người chạy cùng bạn.</h1></div><Link className="text-action" href="/account#community">Hồ sơ cộng đồng của bạn</Link></div>
+    <p className="community-lead">Chỉ thành viên đã đăng nhập mới xem được trang này. Mỗi người tự bật hồ sơ của mình, tự chọn có hiện câu lạc bộ và thành tích hay không, và tắt lúc nào cũng được.</p>
+    <div className="chat-tabs community-switch" role="tablist" aria-label="Nội dung cộng đồng">
+      {TABS.map(([key, label]) => <button key={key} id={'community-tab-' + key} type="button" role="tab" className="chat-tab" aria-selected={tab === key} aria-controls="community-panel" onClick={() => choose(key)}>{label}</button>)}
+    </div>
+    {tab && <div id="community-panel" role="tabpanel" aria-labelledby={'community-tab-' + tab}>
+      {tab === 'feed' ? <Feed onExpired={expired} /> : <PeopleDirectory />}
+    </div>}
   </div>;
 }

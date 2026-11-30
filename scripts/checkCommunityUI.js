@@ -179,13 +179,13 @@ async function checkUnslopText(page, path) {
     await page.evaluate(() => localStorage.setItem('rf_token', 'community-fixture-only'));
 
     // Danh sách trống có lời mời bật hồ sơ.
-    await page.goto(base + '/community');
+    await page.goto(base + '/community?tab=nguoi-chay');
     await expect(page.getByText('Chưa có ai bật hồ sơ cộng đồng')).toBeVisible();
     await expect(page.getByRole('link', { name: 'Bật hồ sơ của bạn' })).toHaveAttribute('href', '/account#community');
 
     // Danh sách có người: họ tên và lời giới thiệu chứa HTML hiện ra là chữ; "Xem thêm" nối trang 2.
     pages = { 1: { profiles: [card('nguoi-xss', XSS, XSS)], page: 1, hasMore: true }, 2: { profiles: [card('le-van-c', 'Lê Văn C')], page: 2, hasMore: false } };
-    await page.goto(base + '/community');
+    await page.goto(base + '/community?tab=nguoi-chay');
     await expect(page.getByRole('link', { name: new RegExp(XSS.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) })).toHaveAttribute('href', '/community/nguoi-xss');
     await page.getByRole('button', { name: 'Xem thêm' }).click();
     await expect(page.getByRole('link', { name: /Lê Văn C/ })).toHaveAttribute('href', '/community/le-van-c');
@@ -221,7 +221,7 @@ async function checkUnslopText(page, path) {
 
     // Phản hồi 401 về muộn sau khi người dùng đã sang trang khác: không bị kéo về trang đăng nhập.
     slowExpired = true;
-    await page.goto(base + '/community');
+    await page.goto(base + '/community?tab=nguoi-chay');
     await page.getByRole('navigation', { name: 'Điều hướng chính' }).getByRole('link', { name: 'Tra cứu', exact: true }).click();
     await expect(page).toHaveURL(/\/lookup$/);
     await page.waitForTimeout(2500);
@@ -270,7 +270,7 @@ async function checkUnslopText(page, path) {
 
     // Header có thêm mục "Cộng đồng": với tên người dùng dài, các bề rộng quanh 800px vẫn không cuộn ngang.
     await page.evaluate(() => localStorage.setItem('rf_user', JSON.stringify({ fullName: 'Nguyễn Hoàng Bảo Ngọc Trâm Anh', systemRole: 'RUNNER' })));
-    await page.goto(base + '/community');
+    await page.goto(base + '/community?tab=nguoi-chay');
     await page.setViewportSize({ width: 801, height: 800 });
     // Đợi header hiện tên người dùng rồi mới đo; quét từng pixel quanh 800px vì chỗ tràn chỉ rộng chừng 10px.
     await expect(page.locator('.account-name')).toHaveText('Nguyễn Hoàng Bảo Ngọc Trâm Anh');
