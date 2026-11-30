@@ -75,7 +75,7 @@ export default async function EventPage({ params }) {
         </aside>
       </div>
       {/* Thảo luận của riêng giải này (P27, cộng đồng). Client component, chỉ gọi API khi đã đăng nhập. */}
-      <div className="runner-shell event-forum-shell"><EventForum eventId={String(event._id)} eventSlug={event.slug} /></div>
+      <div className="runner-shell event-forum-shell"><EventForum eventId={String(event._id)} eventSlug={event.slug} open={!['DRAFT', 'CANCELLED'].includes(event.status)} /></div>
       {/* Điện thoại: thẻ đăng ký nằm cuối trang, nên giữ một thanh đăng ký ở đáy màn hình. Chỉ khi đang mở đăng ký:
           giải đã hủy, đã chạy hay chưa mở thì thanh không có nút nào, chỉ chiếm chỗ (soát chuyên gia 30-11). */}
       {phase.open && <aside className="event-mobile-cta" aria-label="Đăng ký nhanh">

@@ -28,7 +28,7 @@ export default function PostCard({ post, onChange, onRemove, onExpired }) {
     onChange({ ...post, likedByMe: liked, likeCount: Math.max(0, post.likeCount + (liked ? 1 : -1)) });
     try {
       const result = await (liked ? likePost(post.id) : unlikePost(post.id));
-      onChange({ ...post, likedByMe: result.liked, likeCount: result.likeCount });
+      onChange(current => ({ ...current, likedByMe: result.liked, likeCount: result.likeCount }));
     } catch (failure) { onChange(before); fail(failure); }
     finally { setBusy(false); }
   }
@@ -67,7 +67,7 @@ export default function PostCard({ post, onChange, onRemove, onExpired }) {
     </div>}
     {mode === 'report' && <PostReportForm post={post} onClose={() => setMode(null)} onExpired={onExpired} />}
     {showComments && <div id={'comments-' + post.id}>
-      <CommentSection post={post} onExpired={onExpired} onCount={delta => onChange({ ...post, commentCount: Math.max(0, commentCount + delta) })} />
+      <CommentSection post={post} onExpired={onExpired} onCount={delta => onChange(current => ({ ...current, commentCount: Math.max(0, (current.commentCount ?? 0) + delta) }))} />
     </div>}
   </article>;
 }

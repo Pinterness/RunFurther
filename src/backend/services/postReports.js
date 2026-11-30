@@ -48,7 +48,10 @@ async function saveReport(key, fields, bump) {
     return { status: 201, report: present(created) };
   } catch (error) {
     if (error?.code !== 11000) throw error;
-    return { status: 200, report: present(await PostReport.findOne(key).lean()) };
+    const existing = await PostReport.findOne(key).lean();
+    // Trùng ở index cũ { reporterId, postId } còn sót (server chưa gỡ được) thì không có báo cáo nào khớp đúng key.
+    if (!existing) throw httpError(409, 'Chưa gửi được báo cáo này. Bạn thử lại sau nhé.', errorCodes.POST_REPORT_HANDLED);
+    return { status: 200, report: present(existing) };
   }
 }
 
@@ -171,8 +174,10 @@ async function resolveReport(adminId, rawId, body) {
       } else {
         await Post.updateOne({ _id: report.postId, hiddenAt: null }, { $set: { hiddenAt: now, hiddenBy: admin } }, { session });
       }
+      // Ẩn một bình luận chỉ đóng báo cáo về bình luận đó; ẩn cả bài thì đóng mọi báo cáo đang mở của bài, kể cả báo
+      // cáo bình luận, vì không ai còn thấy những bình luận đó nữa.
       await PostReport.updateMany(
-        { postId: report.postId, commentId: report.commentId ?? null, status: 'OPEN', _id: { $ne: report._id } },
+        { postId: report.postId, ...(report.commentId ? { commentId: report.commentId } : {}), status: 'OPEN', _id: { $ne: report._id } },
         { $set: { status: 'HIDDEN', handledBy: admin, handledAt: now } },
         { session },
       );

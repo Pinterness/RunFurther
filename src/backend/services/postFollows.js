@@ -50,13 +50,15 @@ async function follow(viewerId, rawHandle, { now = new Date() } = {}) {
   const profile = await visibleProfile(viewerId, rawHandle, now);
   if (String(profile.userId) === String(viewerId)) throw httpError(400, 'Bạn không tự theo dõi mình được.', errorCodes.POST_INVALID);
   if (!(await Follow.exists({ followerId: viewerId, followeeId: profile.userId }))) {
-    if ((await Follow.countDocuments({ followerId: viewerId })) >= MAX_FOLLOWING) {
-      throw httpError(400, `Bạn đang theo dõi tối đa ${MAX_FOLLOWING} người. Bỏ theo dõi bớt rồi thử lại nhé.`, errorCodes.POST_FOLLOW_LIMIT);
-    }
     try {
-      // Ghi lên hồ sơ của người theo dõi trong cùng transaction, để tắt hồ sơ cùng lúc không để sót quan hệ theo dõi.
+      // Ghi lên hồ sơ của người theo dõi trước trong cùng transaction: tắt hồ sơ cùng lúc không để sót quan hệ theo dõi,
+      // và các lệnh theo dõi song song của cùng một người đụng nhau ở tài liệu hồ sơ nên chạy lần lượt, nhờ vậy phép đếm
+      // ngay sau đó luôn thấy đủ các quan hệ vừa tạo và trần 500 không bị vượt.
       await transaction(async session => {
         await touchProfile(viewerId, now, session);
+        if ((await Follow.countDocuments({ followerId: viewerId }).session(session)) >= MAX_FOLLOWING) {
+          throw httpError(400, `Bạn đang theo dõi tối đa ${MAX_FOLLOWING} người. Bỏ theo dõi bớt rồi thử lại nhé.`, errorCodes.POST_FOLLOW_LIMIT);
+        }
         await Follow.create([{ followerId: viewerId, followeeId: profile.userId }], { session });
       });
     } catch (error) {
@@ -70,8 +72,11 @@ async function follow(viewerId, rawHandle, { now = new Date() } = {}) {
  * Bỏ theo dõi (DELETE /api/posts/follows/:handle). Ai cũng bỏ được, kể cả khi đã bị khóa hay đã tắt hồ sơ.
  * @returns {Promise<{ following: false, followers: number, followingCount: number }>}
  */
-async function unfollow(viewerId, rawHandle, { now = new Date() } = {}) {
-  const profile = await visibleProfile(viewerId, rawHandle, now);
+async function unfollow(viewerId, rawHandle) {
+  // Không cần xem được hồ sơ: người kia đã chặn mình hay tài khoản bị khóa thì vẫn phải gỡ được suất theo dõi.
+  const handle = String(rawHandle).toLowerCase();
+  const profile = HANDLE_PATTERN.test(handle) ? await CommunityProfile.findOne({ handle }).select({ userId: 1 }).lean() : null;
+  if (!profile) throw notFound();
   await Follow.deleteOne({ followerId: viewerId, followeeId: profile.userId });
   return summary(viewerId, profile.userId);
 }

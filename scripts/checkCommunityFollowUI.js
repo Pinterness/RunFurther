@@ -29,6 +29,7 @@ const makeComment = (who, text) => ({ id: id(), text, createdAt: new Date().toIS
       followingPosts: [],
       forum: [], forumPosted: null,
       commentReports: [],
+      slowComment: 0, followProfileMissing: false,
     };
 
     await page.route('**/api/**', async route => {
@@ -53,7 +54,17 @@ const makeComment = (who, text) => ({ id: id(), text, createdAt: new Date().toIS
         return reply({ post: created }, 201);
       }
       if (/^\/posts\/by\//.test(path)) return reply({ posts: state.posts.filter(p => p.author.handle === decodeURIComponent(path.split('/').pop())), nextCursor: null });
+      const like = /^\/posts\/([0-9]+)\/like$/.exec(path);
+      if (like) {
+        const found = state.posts.find(p => p.id === like[1]);
+        const liked = method === 'PUT';
+        if (liked !== found.likedByMe) { found.likedByMe = liked; found.likeCount += liked ? 1 : -1; }
+        return reply({ liked, likeCount: found.likeCount });
+      }
       const follows = /^\/posts\/follows\/([^/]+)$/.exec(path);
+      if (follows && method === 'PUT' && state.followProfileMissing) {
+        return reply({ message: 'Bạn cần bật hồ sơ cộng đồng trong tab Cộng đồng trước khi đăng bài.', code: 'POST_PROFILE_REQUIRED' }, 403);
+      }
       if (follows) {
         if (method === 'PUT' && !state.following) { state.following = true; state.followers += 1; }
         if (method === 'DELETE' && state.following) { state.following = false; state.followers -= 1; }
@@ -62,6 +73,7 @@ const makeComment = (who, text) => ({ id: id(), text, createdAt: new Date().toIS
       const comments = /^\/posts\/([0-9]+)\/comments$/.exec(path);
       if (comments && method === 'GET') return reply({ comments: state.comments[comments[1]] ?? [], nextCursor: null });
       if (comments && method === 'POST') {
+        if (state.slowComment) { const ms = state.slowComment; state.slowComment = 0; await new Promise(resolve => setTimeout(resolve, ms)); }
         const created = makeComment(ME, request.postDataJSON().text.trim());
         (state.comments[comments[1]] ||= []).push(created);
         return reply({ comment: created }, 201);
@@ -101,6 +113,17 @@ const makeComment = (who, text) => ({ id: id(), text, createdAt: new Date().toIS
     await expect(lanComment.getByRole('status')).toContainText('Đã gửi báo cáo');
     assert.equal(state.commentReports.at(-1).reason, 'SPAM');
 
+    // Gửi bình luận chậm mà bấm Thích trong lúc chờ: bình luận về sau không được ghi đè lượt thích vừa bấm.
+    state.slowComment = 2000;
+    await card.getByLabel('Viết bình luận').fill('Bình luận gửi chậm');
+    await card.getByRole('button', { name: 'Gửi bình luận' }).click();
+    const likeButton = card.getByRole('button', { name: /Thích/ });
+    await likeButton.click();
+    await expect(likeButton).toHaveAttribute('aria-pressed', 'true');
+    await expect(card.getByText('Bình luận gửi chậm')).toBeVisible();
+    await expect(likeButton).toHaveAttribute('aria-pressed', 'true');
+    await expect(card.getByRole('button', { name: /Bình luận \(2\)/ })).toBeVisible();
+
     // Tab "Đang theo dõi": chưa theo dõi ai thì có câu hướng dẫn; tab giữ trên đường dẫn.
     await page.getByRole('tab', { name: 'Đang theo dõi' }).click();
     await expect(page).toHaveURL(/\?tab=dang-theo-doi/);
@@ -120,6 +143,14 @@ const makeComment = (who, text) => ({ id: id(), text, createdAt: new Date().toIS
     await expect(page.getByText('4 người theo dõi')).toBeVisible();
     await following.click();
     await expect(page.getByRole('button', { name: 'Theo dõi', exact: true })).toHaveAttribute('aria-pressed', 'false');
+    // Chưa bật hồ sơ mà bấm Theo dõi: câu nói về theo dõi (không phải đăng bài) kèm link bật hồ sơ.
+    state.followProfileMissing = true;
+    await page.goto(base + '/community/' + LAN.handle);
+    await page.getByRole('button', { name: 'Theo dõi', exact: true }).click();
+    const followError = page.getByRole('alert').filter({ hasText: 'theo dõi' });
+    await expect(followError).toContainText('bật hồ sơ cộng đồng để theo dõi');
+    await expect(followError.getByRole('link', { name: 'Bật hồ sơ cộng đồng' })).toHaveAttribute('href', '/account#community');
+    state.followProfileMissing = false;
     await page.goto(base + '/community/' + ME.handle);
     await expect(page.getByText('người theo dõi', { exact: false })).toBeVisible();
     await expect(page.getByRole('button', { name: /^(Theo dõi|Đang theo dõi)$/ })).toHaveCount(0);

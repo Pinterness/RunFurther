@@ -207,7 +207,9 @@ async function createPost(userId, body, { now = new Date() } = {}) {
     const [created] = await Post.create([{ authorId: userId, text, eventId }], { session });
     return created;
   });
-  return { post: presentPost({ post, user: eligible.user, profile: eligible.profile, viewerId: userId, liked: false }) };
+  const shown = presentPost({ post, user: eligible.user, profile: eligible.profile, viewerId: userId, liked: false });
+  if (!eventId) return { post: shown };
+  return { post: { ...shown, registered: Boolean(await Registration.exists({ eventId, userId, status: { $in: HOLDING } })) } };
 }
 
 /**
@@ -248,6 +250,9 @@ function readEventId(raw) {
   return new mongoose.Types.ObjectId(raw);
 }
 
+// Vé còn giữ: đã chuyển nhượng (TRANSFERRED) hay đã hủy thì không còn là người của giải đó.
+const HOLDING = ['CONFIRMED', 'CHECKED_IN', 'KIT_COLLECTED', 'PENDING_TRANSFER'];
+
 // Diễn đàn chỉ nhận bài khi giải đang công bố: không nháp, không bị hủy, không bị Super Admin ẩn hay tạm ngừng.
 async function assertForumOpen(eventId) {
   const open = await Event.exists({ _id: eventId, status: { $nin: ['DRAFT', 'CANCELLED'] }, 'moderation.state': 'ACTIVE' });
@@ -261,11 +266,13 @@ async function assertForumOpen(eventId) {
  */
 async function listForum(viewerId, rawEventId, { cursor, now = new Date() } = {}) {
   const eventId = readEventId(rawEventId);
+  const readable = await Event.exists({ _id: eventId, status: { $ne: 'DRAFT' }, 'moderation.state': 'ACTIVE' });
+  if (!readable) throw httpError(404, 'Không tìm thấy giải.', errorCodes.POST_NOT_FOUND);
   const hidden = await blockedWith(viewerId);
   const match = { eventId, hiddenAt: null, ...(hidden.length ? { authorId: { $nin: hidden } } : {}) };
   return listPage(viewerId, match, cursor, now, async rows => {
     const holders = rows.length
-      ? await Registration.find({ eventId, userId: { $in: rows.map(row => row.authorId) }, status: { $ne: 'CANCELLED' } }).distinct('userId')
+      ? await Registration.find({ eventId, userId: { $in: rows.map(row => row.authorId) }, status: { $in: HOLDING } }).distinct('userId')
       : [];
     const registered = new Set(holders.map(String));
     return row => ({ registered: registered.has(String(row.authorId)) });
