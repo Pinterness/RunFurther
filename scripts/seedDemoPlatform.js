@@ -1,6 +1,7 @@
 // Bộ dữ liệu sống cho cả nền tảng (P16 giai đoạn 2): hai ban tổ chức, tám giải ở đủ các trạng thái (đang mở có cự ly
 // kín suất, đã đóng có check-in và phát kit, đã chạy xong có kết quả, sắp mở, nháp, đã hủy, bị Super Admin ẩn), người
-// chạy có vé, tình nguyện viên, đơn xin làm ban tổ chức đang chờ và bị từ chối, phiếu hỗ trợ.
+// chạy có vé, tình nguyện viên, đơn xin làm ban tổ chức đang chờ và bị từ chối, phiếu hỗ trợ, hồ sơ cộng đồng và bài
+// đăng trên bảng tin (có lượt thích và một báo cáo đang chờ Super Admin xử lý).
 //
 // Cách làm, rút từ lý do bộ seed cũ phải dọn (ghi thẳng model, quotaSold không khớp vé, mật khẩu công khai):
 // - Mọi thao tác ghi đi qua REST API thật của app (đăng ký, giữ chỗ, xác nhận, duyệt đơn…), nên số suất, BIB, quyền
@@ -170,6 +171,21 @@ const COMMUNITY = Object.freeze([
   { runner: 'runner10', bio: 'Chạy để giữ sức khỏe, thỉnh thoảng làm tình nguyện viên.' },
 ]);
 
+// Bài trên bảng tin cộng đồng (P21), chỉ của người đã bật hồ sơ ở COMMUNITY. `likes`: ai thích bài; `report`: một người
+// báo cáo bài này, để hàng chờ /admin/posts có việc khi demo. Bài viết theo thứ tự cũ đến mới.
+const POSTS = Object.freeze([
+  { runner: 'runner05', text: 'Vừa về đích 10K ở Quy Nhơn với 44:58. Gió biển ngược chiều ở km 7 mà vẫn kịp tăng tốc cuối. Cảm ơn các bạn tình nguyện viên trạm nước!', likes: ['runner01', 'runner02', 'runner08'] },
+  { runner: 'runner01', text: 'Tuần này tập 4 buổi: 2 buổi chạy nhẹ 6 km, 1 buổi tempo 8 km, chủ nhật chạy dài 16 km. Còn 6 tuần nữa tới bán marathon đầu tiên.', likes: ['runner05', 'runner10'] },
+  { runner: 'runner08', text: 'Người mới hỏi chút: chạy dài cuối tuần thì nên ăn sáng trước bao lâu ạ? Mình hay bị đau hông sườn ở km 5.', likes: ['runner02'] },
+  { runner: 'runner02', text: 'Trả lời bạn hỏi đau hông sườn: mình ăn nhẹ trước 1,5–2 tiếng và chạy chậm 10 phút đầu thì đỡ hẳn. Thở đều bằng bụng cũng giúp nhiều.', likes: ['runner08', 'runner01'] },
+  { runner: 'runner10', text: 'Sáng chủ nhật ai ở Hà Nội chạy cùng vòng hồ không? Xuất phát 5 giờ 30, pace 6:30, chạy 10 km rồi đi ăn phở.', likes: ['runner01'] },
+  { runner: 'runner01', text: 'Đổi giày mới sau 600 km, chân nhẹ hẳn. Mọi người thường dùng một đôi bao nhiêu km thì thay?', likes: [] },
+  { runner: 'runner05', text: 'Bài tập yêu thích trước giải: 6 × 400 m nhanh, nghỉ 200 m chạy bộ. Làm 10 ngày trước giải rồi giảm dần khối lượng.', likes: ['runner10'] },
+  { runner: 'runner02', text: 'Cần nhượng gấp 2 vé 21K, giá rẻ hơn ban tổ chức, ai cần nhắn riêng mình, chuyển khoản trước giữ vé nhé.', likes: [], report: { by: 'runner05', reason: 'SCAM', note: 'Đòi chuyển khoản trước, không qua mục chuyển nhượng vé của web.' } },
+  { runner: 'runner08', text: 'Lần đầu làm tình nguyện viên phát race kit, vui hơn mình tưởng. Ai cũng cười khi nhận áo.', likes: ['runner10', 'runner05', 'runner02'] },
+  { runner: 'runner10', text: 'Nhắc nhẹ mọi người: trời lạnh vẫn phải uống nước đủ khi chạy dài. Mình mang theo 2 chai nhỏ cho 15 km.', likes: ['runner08'] },
+]);
+
 const TICKETS = Object.freeze([
   { owner: 'runner01', subject: 'Đổi cự ly từ 3K sang 10K được không?', message: 'Mình lỡ đăng ký 3K ở giải Sương Sớm Hà Nội, giờ muốn chạy 10K thì làm thế nào ạ?', status: 'OPEN' },
   { owner: 'runner02', subject: 'Chưa nhận được email xác nhận vé', message: 'Mình đăng ký giải Nhịp Cầu Trường Tiền nhưng chưa thấy email nào gửi về.', status: 'CLOSED',
@@ -178,6 +194,13 @@ const TICKETS = Object.freeze([
 
 /** Ném lỗi nếu tài khoản demo không dùng tên miền example.com, hay giải và tổ chức demo không có slug demo-. */
 function checkFixtures() {
+  const withProfile = new Set(COMMUNITY.map(item => item.runner));
+  for (const item of POSTS) {
+    for (const key of [item.runner, ...(item.likes ?? []), ...(item.report ? [item.report.by] : [])]) {
+      if (!withProfile.has(key)) throw new Error(`Bài cộng đồng dùng ${key}, người chưa có trong COMMUNITY.`);
+    }
+    if (item.text.length > 500) throw new Error(`Bài của ${item.runner} dài quá 500 ký tự.`);
+  }
   for (const { email } of ACCOUNTS) if (!/^[a-z0-9.]+@example\.com$/.test(email)) throw new Error(`Tài khoản demo phải dùng email @example.com: ${email}`);
   for (const item of [...EVENTS, ...ORGS]) if (!item.slug.startsWith('demo-')) throw new Error(`Slug demo phải bắt đầu bằng demo-: ${item.slug}`);
   // Mỗi giải có ảnh bìa trong scripts/demo-assets và có dòng ghi nguồn ở src/lib/imageCredits.cjs (trang /nguon-anh).
@@ -292,6 +315,7 @@ async function seedDemoPlatform({ apply = false, base, password, adminEmail, adm
     for (const item of EVENTS) record(item.name, 'giải', (await Event.exists({ slug: item.slug })) ? 'có sẵn' : 'sẽ tạo');
     for (const item of TICKETS) record(fixture(item.owner).fullName, 'phiếu hỗ trợ', 'sẽ tạo');
     for (const item of COMMUNITY) record(fixture(item.runner).fullName, 'hồ sơ cộng đồng', 'sẽ tạo');
+    for (const item of POSTS) record(fixture(item.runner).fullName, 'bài cộng đồng', 'sẽ tạo');
     return { mode: 'DRY_RUN', steps };
   }
 
@@ -498,6 +522,35 @@ async function seedDemoPlatform({ apply = false, base, password, adminEmail, adm
     } });
     record(who, 'hồ sơ cộng đồng', 'tạo mới');
   }
+  // ---- Bài đăng cộng đồng: đăng, thích, báo cáo đều qua API; thích và báo cáo lại cùng bài thì API không tạo thêm ----
+  const Post = require('../src/backend/models/Post');
+  const PostLike = require('../src/backend/models/PostLike');
+  const PostReport = require('../src/backend/models/PostReport');
+  for (const item of POSTS) {
+    const who = fixture(item.runner).fullName;
+    let post = await Post.findOne({ authorId: users[item.runner], text: item.text }).select({ _id: 1, hiddenAt: 1 }).lean();
+    // Super Admin đã ẩn bài (ví dụ trong buổi demo) thì tôn trọng quyết định đó: không thích, không báo cáo, không bỏ ẩn.
+    if (post?.hiddenAt) { record(who, 'bài cộng đồng', 'bị ẩn, bỏ qua'); continue; }
+    let changed = false;
+    if (!post) {
+      post = { _id: (await call('/posts', { method: 'POST', token: await tokenOf(item.runner), body: { text: item.text } })).post.id };
+      changed = true;
+    }
+    for (const liker of item.likes ?? []) {
+      if (await PostLike.exists({ postId: post._id, userId: users[liker] })) continue;
+      // Người thích đã bị khóa hay đã tắt hồ sơ sau buổi demo thì API từ chối (403); bỏ qua lượt đó, seed chạy tiếp.
+      const done = await call(`/posts/${post._id}/like`, { method: 'PUT', token: await tokenOf(liker) }).catch(error => {
+        if (error.status === 403) return null;
+        throw error;
+      });
+      if (done) changed = true;
+    }
+    if (item.report && !(await PostReport.exists({ postId: post._id, reporterId: users[item.report.by] }))) {
+      await call(`/posts/${post._id}/report`, { method: 'POST', token: await tokenOf(item.report.by), body: { reason: item.report.reason, note: item.report.note } });
+      changed = true;
+    }
+    record(who, 'bài cộng đồng', changed ? 'tạo mới' : 'có sẵn');
+  }
   return { mode: 'APPLY', steps };
 }
 
@@ -526,4 +579,4 @@ if (require.main === module) {
     .finally(async () => { if (server) await new Promise(resolve => server.close(resolve)); await mongoose.disconnect(); });
 }
 
-module.exports = { seedDemoPlatform, ACCOUNTS, EVENTS, ORGS, APPLICATIONS, COMMUNITY, vnAt };
+module.exports = { seedDemoPlatform, ACCOUNTS, EVENTS, ORGS, APPLICATIONS, COMMUNITY, POSTS, vnAt };

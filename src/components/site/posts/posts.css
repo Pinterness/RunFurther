@@ -1,0 +1,32 @@
+/* Bài đăng cộng đồng (P21): bảng tin trên /community, mục "Bài viết" trên hồ sơ, trang /admin/posts.
+   Cùng bảng màu với community.css và chat.css; thẻ không dịch chuyển khi rê chuột (Unslop U12). */
+.post-feed-wrap { display: grid; gap: 16px; max-width: 720px; }
+.post-feed { display: grid; gap: 14px; }
+.post-state { padding: 20px 0; font-size: 13px; color: var(--muted); }
+.post-composer { display: grid; gap: 10px; padding: 20px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-panel); }
+.post-composer label { font-size: 13px; font-weight: 650; }
+.post-composer textarea { width: 100%; box-sizing: border-box; min-height: 88px; resize: vertical; font: inherit; }
+.post-composer-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.post-count { font-size: 12px; color: var(--muted); }
+.post-invite { padding: 20px; background: var(--surface); border: 1px dashed #cdd1c1; border-radius: var(--radius-panel); font-size: 13px; line-height: 1.8; }
+.post-invite a { font-weight: 650; text-decoration: underline; }
+.post-card { display: grid; gap: 12px; padding: 18px 20px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-panel); min-width: 0; }
+.post-head { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.post-head > div { min-width: 0; }
+.post-author { font-weight: 650; font-size: 15px; overflow-wrap: anywhere; }
+.post-author:hover { text-decoration: underline; }
+.post-meta { font-size: 12px; color: #6b7166; margin-top: 2px; overflow-wrap: anywhere; }
+.post-text { margin: 0; font-size: 15px; line-height: 1.75; white-space: pre-line; overflow-wrap: anywhere; }
+.post-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.post-action { min-height: 44px; padding: 10px 14px; border: 1px solid var(--border); border-radius: var(--radius-control); background: transparent; font: inherit; font-size: 13px; cursor: pointer; }
+.post-action[aria-pressed="true"] { border-color: #6a8554; color: #263426; font-weight: 650; }
+.post-action:focus-visible { outline: 2px solid #263426; outline-offset: 2px; }
+.post-action:disabled { opacity: .6; cursor: default; }
+.post-section { margin-top: 36px; max-width: 720px; }
+.post-section h2 { font-size: 20px; letter-spacing: -.02em; margin: 0 0 16px; }
+.community-switch { margin-bottom: 24px; max-width: 420px; }
+.post-admin-state { display: flex; flex-wrap: wrap; gap: 6px; }
+.post-admin-tag { font-size: 11px; font-weight: 650; padding: 2px 8px; border-radius: 999px; background: #f1f2e9; color: #4c5546; }
+@media (max-width: 520px) {
+  .post-card, .post-composer { padding: 16px; }
+}

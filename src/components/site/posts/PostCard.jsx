@@ -1,0 +1,65 @@
+'use client';
+// Một bài trên bảng tin (P21). Mọi chữ hiện qua JSX nên HTML trong bài chỉ là chữ. Nút thích đổi ngay trên màn hình
+// (cập nhật lạc quan) rồi lấy số đúng từ server; lỗi thì trả lại như cũ. Bài của mình có "Xóa" kèm bước xác nhận, bài của
+// người khác có "Báo cáo".
+import { useState } from 'react';
+import Link from 'next/link';
+import RunnerAvatar from '../RunnerAvatar';
+import PostReportForm from './PostReportForm';
+import { deletePost, likePost, timeAgo, unlikePost } from '../../../lib/postClient';
+
+export default function PostCard({ post, onChange, onRemove, onExpired }) {
+  const [mode, setMode] = useState(null), [busy, setBusy] = useState(false), [error, setError] = useState('');
+  // 404: bài đã bị xóa ở tab khác hay vừa bị Super Admin ẩn, nên bỏ thẻ khỏi danh sách thay vì để nút bấm lỗi mãi.
+  const fail = failure => {
+    if (failure.status === 401) onExpired();
+    else if (failure.status === 404) onRemove(post.id);
+    else setError(failure.message);
+  };
+
+  async function toggleLike() {
+    if (busy) return;
+    const before = post, liked = !post.likedByMe;
+    setBusy(true); setError('');
+    onChange({ ...post, likedByMe: liked, likeCount: Math.max(0, post.likeCount + (liked ? 1 : -1)) });
+    try {
+      const result = await (liked ? likePost(post.id) : unlikePost(post.id));
+      onChange({ ...post, likedByMe: result.liked, likeCount: result.likeCount });
+    } catch (failure) { onChange(before); fail(failure); }
+    finally { setBusy(false); }
+  }
+
+  async function remove() {
+    setBusy(true); setError('');
+    try { await deletePost(post.id); onRemove(post.id); }
+    catch (failure) { fail(failure); setBusy(false); }
+  }
+
+  const name = post.author.displayName;
+  return <article className="post-card" aria-labelledby={'post-by-' + post.id}>
+    <header className="post-head">
+      <span aria-hidden="true"><RunnerAvatar name={name} theme={post.author.avatarTheme} /></span>
+      <div>
+        <Link id={'post-by-' + post.id} className="post-author" href={'/community/' + post.author.handle}>{name}</Link>
+        <p className="post-meta">@{post.author.handle} · <time dateTime={post.createdAt}>{timeAgo(post.createdAt)}</time></p>
+      </div>
+    </header>
+    <p className="post-text">{post.text}</p>
+    <div className="post-actions">
+      <button type="button" className="post-action" aria-pressed={post.likedByMe} aria-label={`Thích bài của ${name}, ${post.likeCount} lượt thích`} disabled={busy} onClick={toggleLike}>
+        <span aria-hidden="true">{post.likedByMe ? '♥' : '♡'}</span> Thích · {post.likeCount}
+      </button>
+      {!post.mine && <button type="button" className="post-action" aria-expanded={mode === 'report'} onClick={() => setMode(mode === 'report' ? null : 'report')}>Báo cáo</button>}
+      {post.mine && <button type="button" className="post-action" onClick={() => setMode('delete')} disabled={busy}>Xóa</button>}
+    </div>
+    {error && <p className="chat-error" role="alert">{error}</p>}
+    {mode === 'delete' && <div className="chat-confirm" role="group" aria-label="Xác nhận xóa bài">
+      <p>Xóa bài này? Bài và các lượt thích sẽ mất hẳn.</p>
+      <div className="chat-invite-actions">
+        <button type="button" className="chat-button-danger" disabled={busy} onClick={remove}>Xóa bài</button>
+        <button type="button" className="chat-button-ghost" disabled={busy} onClick={() => setMode(null)}>Giữ lại</button>
+      </div>
+    </div>}
+    {mode === 'report' && <PostReportForm post={post} onClose={() => setMode(null)} onExpired={onExpired} />}
+  </article>;
+}
