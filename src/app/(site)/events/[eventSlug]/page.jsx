@@ -6,6 +6,7 @@ import { CalendarDays, MapPin } from 'lucide-react';
 import { formatDate, formatDateTime, formatPrice } from '../../../../lib/format';
 import { registrationPhase } from '../../../../lib/eventPhase';
 import { bannerCaption } from '../../../../lib/imageCredits.cjs';
+import EventForum from '../../../../components/site/posts/EventForum';
 
 export default async function EventPage({ params }) {
   const { eventSlug } = await params;
@@ -73,6 +74,8 @@ export default async function EventPage({ params }) {
           <p className="staff-entry-note">Bạn là nhân sự của giải? <Link href={`/events/${event.slug}/staff-login`} className="staff-entry-link">Vào cổng nhân sự</Link></p>
         </aside>
       </div>
+      {/* Thảo luận của riêng giải này (P27, cộng đồng). Client component, chỉ gọi API khi đã đăng nhập. */}
+      <div className="runner-shell event-forum-shell"><EventForum eventId={String(event._id)} eventSlug={event.slug} open={!['DRAFT', 'CANCELLED'].includes(event.status)} /></div>
       {/* Điện thoại: thẻ đăng ký nằm cuối trang, nên giữ một thanh đăng ký ở đáy màn hình. Chỉ khi đang mở đăng ký:
           giải đã hủy, đã chạy hay chưa mở thì thanh không có nút nào, chỉ chiếm chỗ (soát chuyên gia 30-11). */}
       {phase.open && <aside className="event-mobile-cta" aria-label="Đăng ký nhanh">

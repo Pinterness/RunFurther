@@ -87,7 +87,9 @@ function PeopleDirectory() {
   </>;
 }
 
-const TABS = [['feed', 'Bảng tin'], ['people', 'Người chạy']];
+const TABS = [['feed', 'Bảng tin'], ['following', 'Đang theo dõi'], ['people', 'Người chạy']];
+// Tab nào giữ trên đường dẫn bằng ?tab= nào (tab mặc định Bảng tin không cần).
+const TAB_QUERY = { people: 'nguoi-chay', following: 'dang-theo-doi' };
 
 // Tab Bảng tin: ô viết bài khi đã bật hồ sơ cộng đồng; chưa bật thì lời mời bật hồ sơ, chưa đủ 16 tuổi thì câu giải thích
 // về tuổi. Hỏi hồ sơ lỗi (ví dụ Render đang thức dậy) thì báo lỗi kèm "Thử lại", không coi là chưa bật hồ sơ.
@@ -108,8 +110,8 @@ function Feed({ onExpired }) {
   const composer = added => {
     if (error) return <div role="alert" className="notice notice-error">{error} <button type="button" className="text-action" onClick={loadMe}>Thử lại</button></div>;
     if (!me) return null;
-    if (!me.hasProfile && !me.eligible) return <p className="post-invite">Bạn cần đủ 16 tuổi và có ngày sinh trong hồ sơ người chạy để viết bài và thích bài trên bảng tin.</p>;
-    if (!me.hasProfile) return <p className="post-invite">Bạn cần bật hồ sơ cộng đồng để viết bài và thích bài. <Link href="/account#community">Bật hồ sơ cộng đồng</Link></p>;
+    if (!me.hasProfile && !me.eligible) return <p className="post-invite">Bạn cần đủ 16 tuổi và có ngày sinh trong hồ sơ người chạy để viết bài, bình luận, thích bài và theo dõi người chạy khác.</p>;
+    if (!me.hasProfile) return <p className="post-invite">Bạn cần bật hồ sơ cộng đồng để viết bài, bình luận, thích bài và theo dõi người chạy khác. <Link href="/account#community">Bật hồ sơ cộng đồng</Link></p>;
     return <PostComposer onPosted={added} onExpired={onExpired} />;
   };
   return <PostFeed composer={composer} onExpired={onExpired} />;
@@ -122,11 +124,12 @@ export default function CommunityPage() {
   const expired = () => router.replace(loginHref(window.location.pathname + window.location.search));
   useEffect(() => {
     if (!localStorage.getItem('rf_token')) { expired(); return; }
-    setTab(new URLSearchParams(window.location.search).get('tab') === 'nguoi-chay' ? 'people' : 'feed');
+    const query = new URLSearchParams(window.location.search).get('tab');
+    setTab(Object.keys(TAB_QUERY).find(key => TAB_QUERY[key] === query) ?? 'feed');
   }, []);
   function choose(next) {
     setTab(next);
-    window.history.replaceState(null, '', next === 'people' ? '/community?tab=nguoi-chay' : '/community');
+    window.history.replaceState(null, '', TAB_QUERY[next] ? '/community?tab=' + TAB_QUERY[next] : '/community');
   }
 
   return <div className="runner-shell community-shell">
@@ -136,7 +139,9 @@ export default function CommunityPage() {
       {TABS.map(([key, label]) => <button key={key} id={'community-tab-' + key} data-tab={key} type="button" role="tab" className="chat-tab" aria-selected={tab === key} tabIndex={tab === key ? 0 : -1} aria-controls={tab ? 'community-panel' : undefined} onClick={() => choose(key)}>{label}</button>)}
     </div>
     {tab && <div id="community-panel" role="tabpanel" aria-labelledby={'community-tab-' + tab}>
-      {tab === 'feed' ? <Feed onExpired={expired} /> : <PeopleDirectory />}
+      {tab === 'feed' && <Feed onExpired={expired} />}
+      {tab === 'following' && <PostFeed following onExpired={expired} emptyText="Bạn chưa theo dõi ai, hoặc người bạn theo dõi chưa đăng bài. Mở hồ sơ một người chạy ở tab Người chạy rồi bấm Theo dõi." />}
+      {tab === 'people' && <PeopleDirectory />}
     </div>}
   </div>;
 }

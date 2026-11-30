@@ -8,6 +8,7 @@ const CommunityProfile = require('../models/CommunityProfile');
 const Conversation = require('../models/Conversation');
 const Message = require('../models/Message');
 const Block = require('../models/Block');
+const Follow = require('../models/Follow');
 const { pairKeyOf, LAST_TEXT_MAX } = require('../models/Conversation');
 const { TEXT_MAX } = require('../models/Message');
 const { CHAT_CONSENT } = require('../../lib/communityConsent.cjs');
@@ -529,6 +530,9 @@ async function blockConversation(userId, rawId) {
   } catch (error) {
     if (!isDuplicateOf(error, 'blockerId')) throw error; // đã chặn từ trước
   }
+  // Chặn gỡ luôn quan hệ theo dõi hai chiều (P27): người bị chặn không còn trong "Đang theo dõi" hay số người theo dõi.
+  const otherId = otherOf(conversation, userId);
+  await Follow.deleteMany({ $or: [{ followerId: userId, followeeId: otherId }, { followerId: otherId, followeeId: userId }] });
   await Conversation.updateOne({ _id: conversation._id, participants: userId }, { $pull: { unreadBy: userId } });
   // Người nhận chặn ngay từ hộp Lời mời: coi như từ chối luôn, để lời mời rời hộp (nếu không, nó nằm đó mà bấm Chấp
   // nhận thì bị cổng chặn). Bỏ chặn rồi vẫn chấp nhận lại được như mọi lời mời đã từ chối (T14).

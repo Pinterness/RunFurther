@@ -12,6 +12,9 @@ const CommunityProfile = require('../models/CommunityProfile');
 const ChatMember = require('../models/ChatMember');
 const Post = require('../models/Post');
 const PostLike = require('../models/PostLike');
+const PostComment = require('../models/PostComment');
+const Event = require('../models/Event');
+const Registration = require('../models/Registration');
 const { TEXT_MAX } = require('../models/Post');
 const { HANDLE_PATTERN } = require('../models/CommunityProfile');
 const { MIN_AGE, canSeeProfile, blockedWith, visibleOwnerMatch } = require('./communityService');
@@ -79,10 +82,16 @@ function readPostId(raw) {
  * Bài mà người xem đang thấy được: chưa bị ẩn, tác giả còn xem được, không có Block chiều nào.
  * @returns {Promise<object>} Bài (lean). Không thấy thì ném 404.
  */
-async function findVisiblePost(viewerId, rawId, now) {
+// write: thao tác ghi (thích, bình luận). Bài diễn đàn của giải bị ẩn, tạm ngừng hay còn nháp thì không thấy; giải đã hủy
+// thì vẫn đọc được nhưng không nhận thích hay bình luận mới (cùng luật với đăng bài vào diễn đàn).
+async function findVisiblePost(viewerId, rawId, now, { write = false } = {}) {
   const id = readPostId(rawId);
   const [row] = await Post.aggregate(visiblePostsPipeline({ _id: new mongoose.Types.ObjectId(id), hiddenAt: null }, now, 1));
   if (!row || (await blockedBetween(viewerId, row.authorId))) throw postNotFound();
+  if (row.eventId) {
+    const status = write ? { $nin: ['DRAFT', 'CANCELLED'] } : { $ne: 'DRAFT' };
+    if (!(await Event.exists({ _id: row.eventId, status, 'moderation.state': 'ACTIVE' }))) throw postNotFound();
+  }
   return row;
 }
 
@@ -96,7 +105,7 @@ const currentLikeCount = async id => (await Post.findById(id).select({ likeCount
  */
 async function likePost(userId, rawId, { now = new Date() } = {}) {
   await assertEligible(userId, now);
-  const post = await findVisiblePost(userId, rawId, now);
+  const post = await findVisiblePost(userId, rawId, now, { write: true });
   try {
     await transaction(async session => {
       await touchProfile(userId, now, session);
@@ -115,13 +124,15 @@ async function likePost(userId, rawId, { now = new Date() } = {}) {
  * bị ẩn. Chưa thích thì không đổi gì; likeCount chỉ giảm khi thật sự xóa được một lượt thích và không bao giờ âm.
  * @returns {Promise<{ liked: false, likeCount: number }>}
  */
-async function unlikePost(userId, rawId) {
+async function unlikePost(userId, rawId, { now = new Date() } = {}) {
   const id = readPostId(rawId);
   await transaction(async session => {
     const { deletedCount } = await PostLike.deleteOne({ postId: id, userId }, { session });
     if (deletedCount) await Post.updateOne({ _id: id, likeCount: { $gt: 0 } }, { $inc: { likeCount: -1 } }, { session });
   });
-  return { liked: false, likeCount: await currentLikeCount(id) };
+  // Bài không còn thấy được (bị ẩn, có Block…) thì vẫn bỏ thích được nhưng không trả số lượt thích của bài đó.
+  const visible = await findVisiblePost(userId, rawId, now).then(() => true, () => false);
+  return visible ? { liked: false, likeCount: await currentLikeCount(id) } : { liked: false };
 }
 
 /**
@@ -135,6 +146,7 @@ async function deletePost(userId, rawId) {
     const deleted = await Post.findOneAndDelete({ _id: id, authorId: userId }, { session });
     if (!deleted) throw postNotFound();
     await PostLike.deleteMany({ postId: id }, { session });
+    await PostComment.deleteMany({ postId: id }, { session });
   });
 }
 
@@ -152,13 +164,13 @@ const vnDay = now => new Date(vnDayStart(now).getTime() + VN_OFFSET_MS).toISOStr
  * thì bộ lọc không khớp, upsert tạo tài liệu trùng (userId, day) và index unique từ chối, nên đó là hết lượt. Đếm trong
  * MongoDB chứ không trong RAM, để Render ngủ dậy vẫn đúng; xóa bài không trả lại lượt.
  */
-async function takeDailySlot(userId, now, session) {
+async function takeDailySlot(userId, now, session, { Counter = PostDailyCount, perDay = PER_DAY, what = 'bài' } = {}) {
   try {
-    await PostDailyCount.updateOne({ userId, day: vnDay(now), count: { $lt: PER_DAY } }, { $inc: { count: 1 } }, { upsert: true, session });
+    await Counter.updateOne({ userId, day: vnDay(now), count: { $lt: perDay } }, { $inc: { count: 1 } }, { upsert: true, session });
   } catch (error) {
     if (error?.code !== 11000) throw error;
     throw Object.assign(
-      httpError(429, `Bạn đã đăng ${PER_DAY} bài hôm nay. Bạn quay lại vào ngày mai nhé.`, errorCodes.POST_DAILY_LIMIT),
+      httpError(429, `Bạn đã viết ${perDay} ${what} hôm nay. Bạn quay lại vào ngày mai nhé.`, errorCodes.POST_DAILY_LIMIT),
       { retryAfter: secondsToNextDay(now) },
     );
   }
@@ -181,6 +193,7 @@ function presentPost({ post, user, profile, viewerId, liked }) {
     text: post.text,
     createdAt: post.createdAt,
     likeCount: post.likeCount ?? 0,
+    commentCount: post.commentCount ?? 0,
     likedByMe: Boolean(liked),
     mine: String(post.authorId) === String(viewerId),
     author: { handle: profile.handle, displayName: user.fullName, avatarTheme: user.avatarTheme ?? 'forest' },
@@ -193,14 +206,18 @@ function presentPost({ post, user, profile, viewerId, liked }) {
  */
 async function createPost(userId, body, { now = new Date() } = {}) {
   const text = readText(body?.text);
+  const eventId = body?.eventId === undefined || body?.eventId === null ? null : readEventId(body.eventId);
   const eligible = await assertEligible(userId, now);
+  if (eventId) await assertForumOpen(eventId);
   const post = await transaction(async session => {
     await touchProfile(userId, now, session);
     await takeDailySlot(userId, now, session);
-    const [created] = await Post.create([{ authorId: userId, text }], { session });
+    const [created] = await Post.create([{ authorId: userId, text, eventId }], { session });
     return created;
   });
-  return { post: presentPost({ post, user: eligible.user, profile: eligible.profile, viewerId: userId, liked: false }) };
+  const shown = presentPost({ post, user: eligible.user, profile: eligible.profile, viewerId: userId, liked: false });
+  if (!eventId) return { post: shown };
+  return { post: { ...shown, registered: Boolean(await Registration.exists({ eventId, userId, status: { $in: HOLDING } })) } };
 }
 
 /**
@@ -220,27 +237,65 @@ function visiblePostsPipeline(match, now, limit) {
   ];
 }
 
-async function listPage(viewerId, match, rawCursor, now) {
+// decorate (tùy chọn): nhận các bài của trang, trả hàm thêm trường cho từng bài (ví dụ "registered" của diễn đàn).
+async function listPage(viewerId, match, rawCursor, now, decorate) {
   const cursor = decodeCursor(rawCursor);
   const rows = await Post.aggregate(visiblePostsPipeline({ ...match, ...cursorFilter(cursor) }, now, PAGE_SIZE + 1));
   const shown = rows.slice(0, PAGE_SIZE);
-  const likes = shown.length
-    ? await PostLike.find({ userId: viewerId, postId: { $in: shown.map(row => row._id) } }).select({ postId: 1 }).lean()
-    : [];
+  const [likes, extra] = await Promise.all([
+    shown.length ? PostLike.find({ userId: viewerId, postId: { $in: shown.map(row => row._id) } }).select({ postId: 1 }).lean() : [],
+    decorate ? decorate(shown) : () => ({}),
+  ]);
   const liked = new Set(likes.map(like => String(like.postId)));
   return {
-    posts: shown.map(row => presentPost({ post: row, user: row.user, profile: row.profile, viewerId, liked: liked.has(String(row._id)) })),
+    posts: shown.map(row => ({ ...presentPost({ post: row, user: row.user, profile: row.profile, viewerId, liked: liked.has(String(row._id)) }), ...extra(row) })),
     nextCursor: rows.length > PAGE_SIZE ? encodeCursor(shown[shown.length - 1]) : null,
   };
+}
+
+function readEventId(raw) {
+  if (typeof raw !== 'string' || !OBJECT_ID.test(raw)) throw httpError(400, 'Giải không hợp lệ.', errorCodes.POST_INVALID);
+  return new mongoose.Types.ObjectId(raw);
+}
+
+// Vé còn giữ: đã chuyển nhượng (TRANSFERRED) hay đã hủy thì không còn là người của giải đó.
+const HOLDING = ['CONFIRMED', 'CHECKED_IN', 'KIT_COLLECTED', 'PENDING_TRANSFER'];
+
+// Diễn đàn chỉ nhận bài khi giải đang công bố: không nháp, không bị hủy, không bị Super Admin ẩn hay tạm ngừng.
+async function assertForumOpen(eventId) {
+  const open = await Event.exists({ _id: eventId, status: { $nin: ['DRAFT', 'CANCELLED'] }, 'moderation.state': 'ACTIVE' });
+  if (!open) throw httpError(404, 'Không tìm thấy giải, hoặc giải không còn nhận thảo luận.', errorCodes.POST_NOT_FOUND);
+}
+
+/**
+ * Diễn đàn của một giải (GET /api/posts?eventId=, P27): bài gắn giải đó, bỏ người có Block với người xem. Mỗi bài có
+ * `registered`: tác giả đang có vé (chưa hủy) của giải này.
+ * @returns {Promise<{ posts: object[], nextCursor: string | null }>}
+ */
+async function listForum(viewerId, rawEventId, { cursor, now = new Date() } = {}) {
+  const eventId = readEventId(rawEventId);
+  const readable = await Event.exists({ _id: eventId, status: { $ne: 'DRAFT' }, 'moderation.state': 'ACTIVE' });
+  if (!readable) throw httpError(404, 'Không tìm thấy giải.', errorCodes.POST_NOT_FOUND);
+  const hidden = await blockedWith(viewerId);
+  const match = { eventId, hiddenAt: null, ...(hidden.length ? { authorId: { $nin: hidden } } : {}) };
+  return listPage(viewerId, match, cursor, now, async rows => {
+    const holders = rows.length
+      ? await Registration.find({ eventId, userId: { $in: rows.map(row => row.authorId) }, status: { $in: HOLDING } }).distinct('userId')
+      : [];
+    const registered = new Set(holders.map(String));
+    return row => ({ registered: registered.has(String(row.authorId)) });
+  });
 }
 
 /**
  * Bảng tin chung (GET /api/posts): bài không gắn giải, bỏ người có Block với người xem.
  * @returns {Promise<{ posts: object[], nextCursor: string | null }>}
  */
-async function listFeed(viewerId, { cursor, now = new Date() } = {}) {
+async function listFeed(viewerId, { cursor, authors, now = new Date() } = {}) {
   const hidden = await blockedWith(viewerId);
-  const match = { hiddenAt: null, eventId: null, ...(hidden.length ? { authorId: { $nin: hidden } } : {}) };
+  // authors: chỉ lấy bài của những người này (bảng tin "Đang theo dõi", P27); không có là bảng tin chung.
+  const author = { ...(authors ? { $in: authors } : {}), ...(hidden.length ? { $nin: hidden } : {}) };
+  const match = { hiddenAt: null, eventId: null, ...(Object.keys(author).length ? { authorId: author } : {}) };
   return listPage(viewerId, match, cursor, now);
 }
 
@@ -258,5 +313,5 @@ async function listByHandle(viewerId, rawHandle, { cursor, now = new Date() } = 
 
 module.exports = {
   PAGE_SIZE, PER_DAY, postEligible, createPost, listFeed, listByHandle, likePost, unlikePost, deletePost, presentPost, visiblePostsPipeline,
-  findVisiblePost,
+  listForum, findVisiblePost, assertEligible, touchProfile, takeDailySlot, readPostId, postNotFound,
 };

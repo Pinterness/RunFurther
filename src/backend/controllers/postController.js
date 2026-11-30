@@ -2,9 +2,35 @@
 const { handle } = require('../lib/asyncHandler');
 const posts = require('../services/postService');
 const reports = require('../services/postReports');
+const comments = require('../services/postComments');
+const follows = require('../services/postFollows');
+const { httpError } = require('../lib/errors');
+const errorCodes = require('../lib/errorCodes');
 
+// ?feed=following: chỉ bài của người mình theo dõi (P27); không có ?feed là bảng tin chung.
 exports.feed = handle(async (req, res) => {
-  res.json(await posts.listFeed(req.userId, { cursor: req.query.cursor }));
+  const { feed, eventId } = req.query;
+  if (feed !== undefined && feed !== 'following') throw httpError(400, 'Bảng tin không hợp lệ.', errorCodes.POST_INVALID);
+  // ?eventId=: diễn đàn của một giải (P27); không đi cùng feed=following.
+  if (eventId !== undefined) {
+    if (feed !== undefined) throw httpError(400, 'Không xem diễn đàn giải cùng bảng tin đang theo dõi được.', errorCodes.POST_INVALID);
+    res.json(await posts.listForum(req.userId, eventId, { cursor: req.query.cursor }));
+    return;
+  }
+  const authors = feed === 'following' ? await follows.followeesOf(req.userId) : undefined;
+  res.json(await posts.listFeed(req.userId, { cursor: req.query.cursor, authors }));
+});
+
+exports.followState = handle(async (req, res) => {
+  res.json(await follows.followState(req.userId, req.params.handle));
+});
+
+exports.follow = handle(async (req, res) => {
+  res.json(await follows.follow(req.userId, req.params.handle));
+});
+
+exports.unfollow = handle(async (req, res) => {
+  res.json(await follows.unfollow(req.userId, req.params.handle));
 });
 
 exports.byHandle = handle(async (req, res) => {
@@ -33,8 +59,26 @@ exports.report = handle(async (req, res) => {
   res.status(status).json({ report });
 });
 
+exports.comments = handle(async (req, res) => {
+  res.json(await comments.listComments(req.userId, req.params.id, { cursor: req.query.cursor }));
+});
+
+exports.comment = handle(async (req, res) => {
+  res.status(201).json(await comments.createComment(req.userId, req.params.id, req.body));
+});
+
+exports.removeComment = handle(async (req, res) => {
+  await comments.deleteComment(req.userId, req.params.id, req.params.cid);
+  res.status(204).end();
+});
+
+exports.reportComment = handle(async (req, res) => {
+  const { status, report } = await reports.createCommentReport(req.userId, req.params.id, req.params.cid, req.body);
+  res.status(status).json({ report });
+});
+
 exports.adminReports = handle(async (req, res) => {
-  res.json(await reports.listReports({ status: req.query.status }));
+  res.json(await reports.listReports({ status: req.query.status, cursor: req.query.cursor }));
 });
 
 exports.resolveReport = handle(async (req, res) => {

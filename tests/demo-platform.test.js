@@ -22,7 +22,10 @@ const CommunityProfile = require('../src/backend/models/CommunityProfile');
 const EventImage = require('../src/backend/models/EventImage');
 const { DEMO_BANNERS, bannerCaption } = require('../src/lib/imageCredits.cjs');
 const { createBackendHarness } = require('./helpers/backendHarness');
-const { seedDemoPlatform, ACCOUNTS, EVENTS, COMMUNITY, POSTS, vnAt } = require('../scripts/seedDemoPlatform');
+const { seedDemoPlatform, ACCOUNTS, EVENTS, COMMUNITY, POSTS, COMMENTS, FOLLOWS, FORUM, vnAt } = require('../scripts/seedDemoPlatform');
+const PostComment = require('../src/backend/models/PostComment');
+const Follow = require('../src/backend/models/Follow');
+const ChatMember = require('../src/backend/models/ChatMember');
 const Post = require('../src/backend/models/Post');
 const PostLike = require('../src/backend/models/PostLike');
 const PostReport = require('../src/backend/models/PostReport');
@@ -59,7 +62,7 @@ async function writesDuring(action) {
   return { outcome, writes: names.filter(name => WRITES.has(name)) };
 }
 async function counts() {
-  const models = [User, Organization, OrganizerApplication, Event, EventCategory, EventAccount, Registration, Booking, VolunteerApplication, SupportTicket, CommunityProfile, EventImage, Post, PostLike, PostReport];
+  const models = [User, Organization, OrganizerApplication, Event, EventCategory, EventAccount, Registration, Booking, VolunteerApplication, SupportTicket, CommunityProfile, EventImage, Post, PostLike, PostReport, PostComment, Follow];
   return Object.fromEntries(await Promise.all(models.map(async model => [model.modelName, await model.countDocuments()])));
 }
 
@@ -68,7 +71,7 @@ test('chạy thử chỉ đọc: báo sẽ tạo gì, không gửi lệnh ghi n�
   assert.equal(outcome instanceof Error, false, String(outcome?.message));
   assert.deepEqual(writes, []);
   assert.equal(outcome.mode, 'DRY_RUN');
-  assert.ok(outcome.steps.length >= ACCOUNTS.length + EVENTS.length + COMMUNITY.length + POSTS.length);
+  assert.ok(outcome.steps.length >= ACCOUNTS.length + EVENTS.length + COMMUNITY.length + POSTS.length + COMMENTS.length + FOLLOWS.length + FORUM.posts.length);
   assert.ok(outcome.steps.every(step => step.result === 'sẽ tạo'), JSON.stringify(outcome.steps.filter(step => step.result !== 'sẽ tạo')));
 });
 
@@ -180,7 +183,14 @@ test('chạy thật dựng đủ các trạng thái; chạy lại không tạo t
   assert.deepEqual(tickets.map(item => item.status).sort(), ['CLOSED', 'OPEN']);
   assert.equal(await CommunityProfile.countDocuments({ userId: { $in: users.map(user => user._id) } }), COMMUNITY.length);
   // Bảng tin có bài thật của người đã bật hồ sơ, có lượt thích, và một báo cáo đang chờ trong hàng chờ /admin/posts.
-  assert.equal(await Post.countDocuments({ authorId: { $in: users.map(user => user._id) } }), POSTS.length);
+  assert.equal(await Post.countDocuments({ authorId: { $in: users.map(user => user._id) }, eventId: null }), POSTS.length);
+  // P27: bình luận dưới bài, quan hệ theo dõi, và diễn đàn của một giải đang mở.
+  assert.equal(await PostComment.countDocuments(), COMMENTS.length);
+  const commentTotal = (await Post.find().select({ commentCount: 1 }).lean()).reduce((sum, item) => sum + item.commentCount, 0);
+  assert.equal(commentTotal, COMMENTS.length);
+  assert.equal(await Follow.countDocuments(), FOLLOWS.length);
+  const forumEvent = await event(FORUM.event);
+  assert.equal(await Post.countDocuments({ eventId: forumEvent._id }), FORUM.posts.length);
   assert.equal(await PostLike.countDocuments(), POSTS.reduce((sum, item) => sum + (item.likes?.length ?? 0), 0));
   const likeTotal = (await Post.find().select({ likeCount: 1 }).lean()).reduce((sum, item) => sum + item.likeCount, 0);
   assert.equal(likeTotal, await PostLike.countDocuments());
@@ -212,6 +222,14 @@ test('chạy lại sau buổi demo: bài đã bị Super Admin ẩn thì bỏ qu
   assert.ok(step, JSON.stringify(again.steps.filter(item => item.step === 'bài cộng đồng')));
   assert.ok((await Post.findById(post._id).lean()).hiddenAt, 'seed không được bỏ ẩn bài');
   assert.equal(await PostLike.exists({ postId: post._id, userId: liker._id }), null);
+
+  // Sau buổi demo: runner02 bị Super Admin khóa, runner01 tắt hồ sơ (mất mọi quan hệ theo dõi). Chạy lại seed không được
+  // dừng giữa chừng khi gặp lệnh bị từ chối; lệnh nào không làm được thì ghi "bỏ qua" (soát chuyên gia 30-11).
+  const locked = await demoUser('runner02');
+  await ChatMember.updateOne({ userId: locked._id }, { $set: { lockedAt: new Date() } }, { upsert: true });
+  await require('../src/backend/services/communityService').deleteMine((await demoUser('runner01'))._id);
+  const third = await seedDemoPlatform(options({ apply: true }));
+  assert.ok(third.steps.some(item => item.step === 'theo dõi' && item.result.includes('bỏ qua')), JSON.stringify(third.steps.filter(item => item.step === 'theo dõi')));
 });
 
 test('lịch đúng thứ tự và đúng thứ trong tuần dù seed vào bất kỳ ngày nào', () => {

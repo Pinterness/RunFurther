@@ -18,10 +18,12 @@ function createChatRateLimit({ max = DEFAULTS.max, windowMs = DEFAULTS.windowMs 
     for (const [key, value] of buckets) if (value.until <= now) buckets.delete(key);
   }, windowMs);
   timer.unref();
-  // Băm token để Map không giữ token gốc trong RAM.
+  // Băm token để Map không giữ token gốc trong RAM. Lấy token giống hệt cách authMiddleware đọc ("Bearer " rồi trim), để
+  // thêm khoảng trắng vào header không tạo ra bộ đếm mới cho cùng một token (soát chuyên gia 30-11).
   const keyOf = req => {
     const auth = req.headers.authorization;
-    return auth ? 'u:' + crypto.createHash('sha256').update(auth).digest('base64url') : 'ip:' + req.ip;
+    const token = typeof auth === 'string' && auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+    return token ? 'u:' + crypto.createHash('sha256').update(token).digest('base64url') : 'ip:' + req.ip;
   };
   return function chatRateLimit(req, res, next) {
     const key = keyOf(req), now = Date.now();

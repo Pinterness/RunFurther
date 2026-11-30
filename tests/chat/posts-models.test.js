@@ -53,6 +53,14 @@ test('một người báo cáo cùng một bài hai lần thì chỉ có một b
   assert.ok(saved.expiresAt > new Date(Date.now() + 360 * 24 * 60 * 60 * 1000), 'báo cáo tự xóa sau khoảng 12 tháng');
 });
 
+test('gỡ index unique cũ { reporterId, postId } của báo cáo bài; gọi lại không làm gì', async () => {
+  await PostReport.collection.createIndex({ reporterId: 1, postId: 1 }, { unique: true });
+  assert.equal(await PostReport.dropLegacyIndexes(), true);
+  assert.equal(await PostReport.dropLegacyIndexes(), false);
+  const names = (await PostReport.collection.indexes()).map(index => index.name);
+  assert.ok(!names.includes('reporterId_1_postId_1') && names.includes('reporter_target_unique'), names.join());
+});
+
 test('bảng tin đọc theo index, không quét cả collection', async () => {
   const indexes = await Post.collection.indexes();
   const keys = indexes.map(index => JSON.stringify(index.key));
