@@ -199,6 +199,21 @@ test('chạy thật dựng đủ các trạng thái; chạy lại không tạo t
   assert.ok(second.steps.every(step => step.result === 'có sẵn'), JSON.stringify(second.steps.filter(step => step.result !== 'có sẵn')));
 });
 
+test('chạy lại sau buổi demo: bài đã bị Super Admin ẩn thì bỏ qua, không dừng giữa chừng, không bỏ ẩn', async () => {
+  // Chạy sau test dựng dữ liệu ở trên. Bài đầu tiên có lượt thích; giả lập buổi demo: admin ẩn bài, một người bỏ thích.
+  const first = POSTS[0];
+  const post = await Post.findOne({ text: first.text }).lean();
+  await Post.updateOne({ _id: post._id }, { $set: { hiddenAt: new Date() } });
+  const liker = await demoUser(first.likes[0]);
+  await PostLike.deleteOne({ postId: post._id, userId: liker._id });
+
+  const again = await seedDemoPlatform(options({ apply: true }));
+  const step = again.steps.find(item => item.step === 'bài cộng đồng' && item.result === 'bị ẩn, bỏ qua');
+  assert.ok(step, JSON.stringify(again.steps.filter(item => item.step === 'bài cộng đồng')));
+  assert.ok((await Post.findById(post._id).lean()).hiddenAt, 'seed không được bỏ ẩn bài');
+  assert.equal(await PostLike.exists({ postId: post._id, userId: liker._id }), null);
+});
+
 test('lịch đúng thứ tự và đúng thứ trong tuần dù seed vào bất kỳ ngày nào', () => {
   for (let day = 0; day < 7; day++) {
     for (const hour of [1, 16]) {

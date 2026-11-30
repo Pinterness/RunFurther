@@ -10,6 +10,9 @@ import './posts.css';
 export default function PostFeed({ handle, composer, onExpired, emptyText = 'Chưa có bài nào. Bạn viết bài đầu tiên nhé.' }) {
   const [posts, setPosts] = useState([]), [cursor, setCursor] = useState(null), [loading, setLoading] = useState(true), [error, setError] = useState('');
   const latest = useRef(0);
+  // Bài vừa đăng ở trang này. Trang đầu có thể về sau lúc đăng nhưng được dựng trước đó, nên khi thay danh sách vẫn giữ
+  // các bài này ở đầu thay vì để danh sách cũ đè mất.
+  const addedIds = useRef(new Set());
 
   async function load(next) {
     const ticket = ++latest.current;
@@ -17,18 +20,21 @@ export default function PostFeed({ handle, composer, onExpired, emptyText = 'Ch�
     try {
       const data = await (handle ? postsBy(handle, next) : feed(next));
       if (ticket !== latest.current) return;
-      setPosts(current => (next ? [...current, ...data.posts.filter(item => !current.some(shown => shown.id === item.id))] : data.posts));
+      const fresh = item => !data.posts.some(shown => shown.id === item.id);
+      setPosts(current => (next
+        ? [...current, ...data.posts.filter(item => !current.some(shown => shown.id === item.id))]
+        : [...current.filter(item => addedIds.current.has(item.id) && fresh(item)), ...data.posts]));
       setCursor(data.nextCursor);
     } catch (failure) {
       if (ticket !== latest.current) return;
       if (failure.status === 401) onExpired(); else setError(failure.message);
     } finally { if (ticket === latest.current) setLoading(false); }
   }
-  useEffect(() => { load(null); return () => { latest.current += 1; }; }, [handle]);
+  useEffect(() => { addedIds.current = new Set(); load(null); return () => { latest.current += 1; }; }, [handle]);
 
   const change = updated => setPosts(current => current.map(item => (item.id === updated.id ? updated : item)));
   const remove = id => setPosts(current => current.filter(item => item.id !== id));
-  const added = post => setPosts(current => [post, ...current.filter(item => item.id !== post.id)]);
+  const added = post => { addedIds.current.add(post.id); setPosts(current => [post, ...current.filter(item => item.id !== post.id)]); };
 
   return <div className="post-feed-wrap">
     {composer?.(added)}

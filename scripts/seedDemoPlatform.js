@@ -528,7 +528,9 @@ async function seedDemoPlatform({ apply = false, base, password, adminEmail, adm
   const PostReport = require('../src/backend/models/PostReport');
   for (const item of POSTS) {
     const who = fixture(item.runner).fullName;
-    let post = await Post.findOne({ authorId: users[item.runner], text: item.text }).select({ _id: 1 }).lean();
+    let post = await Post.findOne({ authorId: users[item.runner], text: item.text }).select({ _id: 1, hiddenAt: 1 }).lean();
+    // Super Admin đã ẩn bài (ví dụ trong buổi demo) thì tôn trọng quyết định đó: không thích, không báo cáo, không bỏ ẩn.
+    if (post?.hiddenAt) { record(who, 'bài cộng đồng', 'bị ẩn, bỏ qua'); continue; }
     let changed = false;
     if (!post) {
       post = { _id: (await call('/posts', { method: 'POST', token: await tokenOf(item.runner), body: { text: item.text } })).post.id };
@@ -536,8 +538,12 @@ async function seedDemoPlatform({ apply = false, base, password, adminEmail, adm
     }
     for (const liker of item.likes ?? []) {
       if (await PostLike.exists({ postId: post._id, userId: users[liker] })) continue;
-      await call(`/posts/${post._id}/like`, { method: 'PUT', token: await tokenOf(liker) });
-      changed = true;
+      // Người thích đã bị khóa hay đã tắt hồ sơ sau buổi demo thì API từ chối (403); bỏ qua lượt đó, seed chạy tiếp.
+      const done = await call(`/posts/${post._id}/like`, { method: 'PUT', token: await tokenOf(liker) }).catch(error => {
+        if (error.status === 403) return null;
+        throw error;
+      });
+      if (done) changed = true;
     }
     if (item.report && !(await PostReport.exists({ postId: post._id, reporterId: users[item.report.by] }))) {
       await call(`/posts/${post._id}/report`, { method: 'POST', token: await tokenOf(item.report.by), body: { reason: item.report.reason, note: item.report.note } });

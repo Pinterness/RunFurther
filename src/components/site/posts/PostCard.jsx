@@ -10,7 +10,12 @@ import { deletePost, likePost, timeAgo, unlikePost } from '../../../lib/postClie
 
 export default function PostCard({ post, onChange, onRemove, onExpired }) {
   const [mode, setMode] = useState(null), [busy, setBusy] = useState(false), [error, setError] = useState('');
-  const fail = failure => { if (failure.status === 401) onExpired(); else setError(failure.message); };
+  // 404: bài đã bị xóa ở tab khác hay vừa bị Super Admin ẩn, nên bỏ thẻ khỏi danh sách thay vì để nút bấm lỗi mãi.
+  const fail = failure => {
+    if (failure.status === 401) onExpired();
+    else if (failure.status === 404) onRemove(post.id);
+    else setError(failure.message);
+  };
 
   async function toggleLike() {
     if (busy) return;

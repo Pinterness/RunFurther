@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 import RunnerAvatar from '../RunnerAvatar';
 import { REPORT_REASONS } from '../../../lib/chatClient';
 import * as posts from '../../../lib/postClient';
+import { handleTabKeys } from '../../../lib/tabKeys';
 import '../chat/chat.css';
 import './posts.css';
 
@@ -40,9 +41,18 @@ export default function PostAdmin({ onExpired, onForbidden }) {
     setBusy(true); setError(''); setNotice('');
     // Nút vừa bấm biến mất cùng báo cáo, nên đưa focus về khung danh sách thay vì để rơi về đầu trang.
     try { await run(); setConfirming(null); setNotice(message); panelRef.current?.focus(); await load(statusRef.current, true); }
-    catch (failure) { fail(failure); }
+    catch (failure) {
+      // Báo cáo đã được admin khác xử lý (409) hay không còn (404): tải lại hàng chờ để bỏ báo cáo cũ và nút của nó.
+      if (failure.status === 409 || failure.status === 404) {
+        setConfirming(null);
+        await load(statusRef.current, true);
+        setError(failure.message);
+        panelRef.current?.focus();
+      } else fail(failure);
+    }
     finally { setBusy(false); }
   }
+  function choose(key) { setNotice(''); setError(''); setStatus(key); }
   function askLock(report) { setConfirming(report.id); requestAnimationFrame(() => confirmRef.current?.focus()); }
 
   let body;
@@ -86,10 +96,10 @@ export default function PostAdmin({ onExpired, onForbidden }) {
       <h2 id="post-admin-title">Báo cáo bài đăng</h2>
       <p>Bản chụp bài được lưu lúc báo cáo, nên bài đã bị tác giả xóa vẫn xử lý được.</p>
     </div>
-    <div className="chat-tabs" role="tablist" aria-label="Trạng thái báo cáo bài">
-      {TABS.map(([key, label]) => <button key={key} id={'post-report-tab-' + key} type="button" role="tab" className="chat-tab" aria-selected={status === key} onClick={() => { setNotice(''); setStatus(key); }}>{label}</button>)}
+    <div className="chat-tabs" role="tablist" aria-label="Trạng thái báo cáo bài" onKeyDown={event => handleTabKeys(event, TABS.map(([key]) => key), status, choose)}>
+      {TABS.map(([key, label]) => <button key={key} id={'post-report-tab-' + key} data-tab={key} type="button" role="tab" className="chat-tab" aria-selected={status === key} tabIndex={status === key ? 0 : -1} aria-controls="post-report-panel" onClick={() => choose(key)}>{label}</button>)}
     </div>
-    <div className="chat-admin-body" role="tabpanel" aria-labelledby={'post-report-tab-' + status} tabIndex={-1} ref={panelRef}>
+    <div id="post-report-panel" className="chat-admin-body" role="tabpanel" aria-labelledby={'post-report-tab-' + status} tabIndex={-1} ref={panelRef}>
       {error && <p className="notice notice-error" role="alert">{error}</p>}
       {notice && <p className="notice" role="status">{notice}</p>}
       {body}

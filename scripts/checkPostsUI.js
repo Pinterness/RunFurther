@@ -27,6 +27,7 @@ const makePost = (who, text, extra = {}) => ({
       profile: { handle: ME.handle, bio: '', showClub: false, showResults: false, consentVersion: 'profile-v1', consentAt: '2026-11-16T03:00:00.000Z' },
       posts: [makePost(LAN, XSS), ...Array.from({ length: 24 }, (_, i) => makePost(i % 2 ? LAN : ME, `Nhật ký chạy số ${i + 1}`))],
       failNextPost: null,
+      meStatus: 200, eligible: true, slowUntil: 0, gone: new Set(), adminConflict: null, feedExpired: false,
       reports: [],
       adminReports: [],
     };
@@ -39,15 +40,23 @@ const makePost = (who, text, extra = {}) => ({
       if (method === 'OPTIONS') return reply({});
       calls.push(`${method} ${path}`);
       if (path === '/auth/me') return reply({ user: { _id: 'u1', fullName: ME.displayName, email: 'runner@test.local', systemRole: state.role, avatarTheme: 'forest' }, profile: {} });
-      if (path === '/community/me') return reply({ profile: state.profile, eligible: true, consentText: { version: 'profile-v1', text: 'x' }, results: null });
+      if (path === '/community/me') {
+        if (state.meStatus !== 200) return reply({ message: 'Máy chủ đang khởi động.' }, state.meStatus);
+        return reply({ profile: state.profile, eligible: state.eligible, consentText: { version: 'profile-v1', text: 'x' }, results: null });
+      }
       if (path === '/chat/me') return reply({ eligible: true, consent: false });
       if (path === '/notifications') return reply({ notifications: [] });
+      if (path === '/community/profiles' && state.feedExpired) return reply({ message: 'Phiên đăng nhập đã hết hạn.' }, 401);
       if (path === '/community/profiles' ) return reply({ profiles: [{ ...LAN, bio: '', memberSince: '2026-01', canMessage: false }], page: 1, hasMore: false });
       if (path === `/community/profiles/${LAN.handle}`) return reply({ ...LAN, bio: 'Chạy sáng ven hồ', memberSince: '2026-01', canMessage: false });
       if (path === '/posts' && method === 'GET') {
+        // Chụp danh sách lúc nhận request rồi mới chờ, như server dựng phản hồi trước khi bài mới được lưu.
+        const snapshot = visible().slice();
+        // Mọi request trang đầu trong khoảng chậm đều chậm (dev chạy effect hai lần nên có hai request).
+        if (Date.now() < state.slowUntil) await new Promise(resolve => setTimeout(resolve, state.slowUntil - Date.now()));
         const start = Number(url.searchParams.get('cursor') || 0);
-        const items = visible().slice(start, start + 20);
-        return reply({ posts: items, nextCursor: start + 20 < visible().length ? String(start + 20) : null });
+        const items = snapshot.slice(start, start + 20);
+        return reply({ posts: items, nextCursor: start + 20 < snapshot.length ? String(start + 20) : null });
       }
       if (path === '/posts' && method === 'POST') {
         if (state.failNextPost) { const failure = state.failNextPost; state.failNextPost = null; return reply(failure, failure.status); }
@@ -59,6 +68,7 @@ const makePost = (who, text, extra = {}) => ({
       const by = /^\/posts\/by\/([^/]+)$/.exec(path);
       if (by) return reply({ posts: visible().filter(p => p.author.handle === decodeURIComponent(by[1])).slice(0, 20), nextCursor: null });
       const like = /^\/posts\/([0-9]+)\/like$/.exec(path);
+      if (like && state.gone.has(like[1])) return reply({ message: 'Không tìm thấy bài viết.', code: 'POST_NOT_FOUND' }, 404);
       if (like) {
         const found = state.posts.find(p => p.id === like[1]);
         const liked = method === 'PUT';
@@ -71,6 +81,10 @@ const makePost = (who, text, extra = {}) => ({
       if (one && method === 'DELETE') { state.posts = state.posts.filter(p => p.id !== one[1]); return route.fulfill({ status: 204 }); }
       if (path === '/posts/admin/reports') return reply({ reports: state.adminReports.filter(r => r.status === url.searchParams.get('status')) });
       const resolve = /^\/posts\/admin\/reports\/([^/]+)\/resolve$/.exec(path);
+      if (resolve && state.adminConflict === resolve[1]) {
+        state.adminReports.find(r => r.id === resolve[1]).status = 'HIDDEN';
+        return reply({ message: 'Báo cáo này đã được xử lý.', code: 'POST_REPORT_HANDLED' }, 409);
+      }
       if (resolve) {
         const found = state.adminReports.find(r => r.id === resolve[1]);
         const action = request.postDataJSON().action;
@@ -158,11 +172,62 @@ const makePost = (who, text, extra = {}) => ({
     await expect(section.getByRole('article').first()).toBeVisible();
     assert.ok((await section.getByRole('article').allTextContents()).every(text => text.includes(LAN.displayName)));
 
+    // Bài đã bị xóa hay ẩn ở nơi khác: thích trả 404 thì thẻ bài biến khỏi bảng tin.
+    await page.goto(base + '/community');
+    const doomed = feed.getByRole('article').filter({ has: page.getByText('Nhật ký chạy số 4', { exact: true }) });
+    state.gone.add(state.posts.find(p => p.text === 'Nhật ký chạy số 4').id);
+    await doomed.getByRole('button', { name: /Thích/ }).click();
+    await expect(doomed).toHaveCount(0);
+
+    // Đăng bài khi bảng tin còn đang tải trang đầu: bài vừa đăng không bị danh sách cũ đè mất.
+    state.slowUntil = Date.now() + 4000;
+    await page.goto(base + '/community');
+    await page.getByLabel('Viết bài cho cộng đồng').fill('Đăng lúc bảng tin chưa tải xong');
+    await page.getByRole('button', { name: 'Đăng bài' }).click();
+    await expect(page.getByRole('feed').getByRole('article')).toHaveCount(21);
+    await expect(page.getByRole('feed').getByText('Đăng lúc bảng tin chưa tải xong')).toBeVisible();
+
+    // Tab dùng được bằng phím mũi tên; chỉ tab đang chọn nằm trong thứ tự Tab.
+    const feedTab = page.getByRole('tab', { name: 'Bảng tin' }), peopleTab = page.getByRole('tab', { name: 'Người chạy' });
+    await expect(feedTab).toHaveAttribute('tabindex', '0');
+    await expect(peopleTab).toHaveAttribute('tabindex', '-1');
+    await feedTab.focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(peopleTab).toHaveAttribute('aria-selected', 'true');
+    await expect(peopleTab).toBeFocused();
+    await page.keyboard.press('Home');
+    await expect(feedTab).toHaveAttribute('aria-selected', 'true');
+
+    // Hết phiên ở tab Người chạy: đăng nhập xong quay lại đúng tab.
+    state.feedExpired = true;
+    await page.goto(base + '/community?tab=nguoi-chay');
+    await page.waitForURL(/\/login\?next=%2Fcommunity%3Ftab%3Dnguoi-chay/);
+    state.feedExpired = false;
+    await page.evaluate(() => localStorage.setItem('rf_token', 'posts-fixture-only'));
+
+    // Máy chủ lỗi khi hỏi hồ sơ: không báo nhầm là chưa bật hồ sơ, có nút Thử lại.
+    state.meStatus = 503;
+    await page.goto(base + '/community');
+    const retry = page.getByRole('alert').filter({ hasText: 'Máy chủ đang khởi động' }).getByRole('button', { name: 'Thử lại' });
+    await expect(retry).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Bật hồ sơ cộng đồng' })).toHaveCount(0);
+    state.meStatus = 200;
+    await retry.click();
+    await expect(page.getByLabel('Viết bài cho cộng đồng')).toBeVisible();
+
+    // Chưa đủ 16 tuổi: giải thích về tuổi, không mời bật hồ sơ.
+    state.profile = null; state.eligible = false;
+    await page.goto(base + '/community');
+    await expect(page.locator('.post-invite')).toContainText('đủ 16 tuổi');
+    await expect(page.getByRole('link', { name: 'Bật hồ sơ cộng đồng' })).toHaveCount(0);
+    state.eligible = true;
+
     // Chưa bật hồ sơ: không có ô viết bài, có lời mời bật hồ sơ.
     state.profile = null;
     await page.goto(base + '/community');
     await expect(page.getByLabel('Viết bài cho cộng đồng')).toHaveCount(0);
     await expect(page.getByRole('link', { name: 'Bật hồ sơ cộng đồng' })).toHaveAttribute('href', '/account#community');
+    await expect(page.locator('.post-invite')).not.toContainText('báo cáo');
 
     // 390px: không cuộn ngang.
     await page.setViewportSize({ width: 390, height: 844 });
@@ -189,6 +254,14 @@ const makePost = (who, text, extra = {}) => ({
     const lockItem = page.getByRole('listitem').filter({ hasText: 'Nhắn riêng mình bán vé' });
     await lockItem.getByRole('button', { name: 'Khóa người đăng' }).click();
     await lockItem.getByRole('button', { name: 'Xác nhận khóa' }).click();
+    // Báo cáo đã được admin khác xử lý: báo lỗi và tải lại hàng chờ, báo cáo cũ không còn nút bấm.
+    state.adminReports.push(report('r-taken', 'Bài admin khác đã xử lý'));
+    state.adminConflict = 'r-taken';
+    await page.getByRole('tab', { name: 'Đã bỏ qua' }).click();
+    await page.getByRole('tab', { name: 'Đang chờ' }).click();
+    await page.getByRole('listitem').filter({ hasText: 'Bài admin khác đã xử lý' }).getByRole('button', { name: 'Bỏ qua' }).click();
+    await expect(page.getByRole('alert').filter({ hasText: 'đã được xử lý' })).toBeVisible();
+    await expect(page.getByRole('listitem').filter({ hasText: 'Bài admin khác đã xử lý' })).toHaveCount(0);
     await page.getByRole('tab', { name: 'Đã khóa' }).click();
     await page.getByRole('listitem').filter({ hasText: 'Nhắn riêng mình bán vé' }).getByRole('button', { name: 'Bỏ khóa' }).click();
     await expect(page.getByRole('status').filter({ hasText: 'Đã bỏ khóa' })).toBeVisible();

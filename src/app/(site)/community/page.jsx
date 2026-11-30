@@ -10,6 +10,7 @@ import { api } from '../../../lib/clientApi';
 import { loginHref, memberSinceLabel } from '../../../lib/communityClient';
 import PostFeed from '../../../components/site/posts/PostFeed';
 import PostComposer from '../../../components/site/posts/PostComposer';
+import { handleTabKeys } from '../../../lib/tabKeys';
 import '../../../components/site/community.css';
 import '../../../components/site/chat/chat.css';
 
@@ -38,12 +39,12 @@ function PeopleDirectory() {
       setPage(next); setHasMore(data.hasMore); setQuery(q);
     } catch (failure) {
       if (id !== latest.current) return;
-      if (failure.status === 401) router.replace(loginHref('/community'));
+      if (failure.status === 401) router.replace(loginHref('/community?tab=nguoi-chay'));
       else setError(failure.message);
     } finally { if (id === latest.current) setLoading(false); }
   }
   useEffect(() => {
-    if (!localStorage.getItem('rf_token')) { router.replace(loginHref('/community')); return; }
+    if (!localStorage.getItem('rf_token')) { router.replace(loginHref('/community?tab=nguoi-chay')); return; }
     load(1, '');
     return () => { latest.current += 1; };
   }, []);
@@ -88,20 +89,27 @@ function PeopleDirectory() {
 
 const TABS = [['feed', 'Bảng tin'], ['people', 'Người chạy']];
 
-// Tab Bảng tin: ô viết bài khi đã bật hồ sơ cộng đồng, lời mời bật hồ sơ khi chưa, rồi danh sách bài.
+// Tab Bảng tin: ô viết bài khi đã bật hồ sơ cộng đồng; chưa bật thì lời mời bật hồ sơ, chưa đủ 16 tuổi thì câu giải thích
+// về tuổi. Hỏi hồ sơ lỗi (ví dụ Render đang thức dậy) thì báo lỗi kèm "Thử lại", không coi là chưa bật hồ sơ.
 function Feed({ onExpired }) {
-  const [hasProfile, setHasProfile] = useState(null);
-  useEffect(() => {
-    let live = true;
-    api('/community/me').then(data => { if (live) setHasProfile(Boolean(data.profile)); }).catch(failure => {
-      if (!live) return;
-      if (failure.status === 401) onExpired(); else setHasProfile(false);
-    });
-    return () => { live = false; };
-  }, []);
+  const [me, setMe] = useState(null), [error, setError] = useState('');
+  const live = useRef(true);
+  async function loadMe() {
+    setError('');
+    try {
+      const data = await api('/community/me');
+      if (live.current) setMe({ hasProfile: Boolean(data.profile), eligible: data.eligible !== false });
+    } catch (failure) {
+      if (!live.current) return;
+      if (failure.status === 401) onExpired(); else setError(failure.message);
+    }
+  }
+  useEffect(() => { live.current = true; loadMe(); return () => { live.current = false; }; }, []);
   const composer = added => {
-    if (hasProfile === null) return null;
-    if (!hasProfile) return <p className="post-invite">Bạn cần bật hồ sơ cộng đồng để viết bài, thích và báo cáo bài. <Link href="/account#community">Bật hồ sơ cộng đồng</Link></p>;
+    if (error) return <div role="alert" className="notice notice-error">{error} <button type="button" className="text-action" onClick={loadMe}>Thử lại</button></div>;
+    if (!me) return null;
+    if (!me.hasProfile && !me.eligible) return <p className="post-invite">Bạn cần đủ 16 tuổi và có ngày sinh trong hồ sơ người chạy để viết bài và thích bài trên bảng tin.</p>;
+    if (!me.hasProfile) return <p className="post-invite">Bạn cần bật hồ sơ cộng đồng để viết bài và thích bài. <Link href="/account#community">Bật hồ sơ cộng đồng</Link></p>;
     return <PostComposer onPosted={added} onExpired={onExpired} />;
   };
   return <PostFeed composer={composer} onExpired={onExpired} />;
@@ -110,7 +118,8 @@ function Feed({ onExpired }) {
 export default function CommunityPage() {
   const router = useRouter();
   const [tab, setTab] = useState(null);
-  const expired = () => router.replace(loginHref('/community'));
+  // Hết phiên thì đăng nhập xong quay lại đúng tab đang mở.
+  const expired = () => router.replace(loginHref(window.location.pathname + window.location.search));
   useEffect(() => {
     if (!localStorage.getItem('rf_token')) { expired(); return; }
     setTab(new URLSearchParams(window.location.search).get('tab') === 'nguoi-chay' ? 'people' : 'feed');
@@ -123,8 +132,8 @@ export default function CommunityPage() {
   return <div className="runner-shell community-shell">
     <div className="runner-page-heading"><div><p className="section-index">Cộng đồng RunFurther</p><h1>Những người chạy cùng bạn.</h1></div><Link className="text-action" href="/account#community">Hồ sơ cộng đồng của bạn</Link></div>
     <p className="community-lead">Chỉ thành viên đã đăng nhập mới xem được trang này. Mỗi người tự bật hồ sơ của mình, tự chọn có hiện câu lạc bộ và thành tích hay không, và tắt lúc nào cũng được.</p>
-    <div className="chat-tabs community-switch" role="tablist" aria-label="Nội dung cộng đồng">
-      {TABS.map(([key, label]) => <button key={key} id={'community-tab-' + key} type="button" role="tab" className="chat-tab" aria-selected={tab === key} aria-controls="community-panel" onClick={() => choose(key)}>{label}</button>)}
+    <div className="chat-tabs community-switch" role="tablist" aria-label="Nội dung cộng đồng" onKeyDown={event => handleTabKeys(event, TABS.map(([key]) => key), tab, choose)}>
+      {TABS.map(([key, label]) => <button key={key} id={'community-tab-' + key} data-tab={key} type="button" role="tab" className="chat-tab" aria-selected={tab === key} tabIndex={tab === key ? 0 : -1} aria-controls={tab ? 'community-panel' : undefined} onClick={() => choose(key)}>{label}</button>)}
     </div>
     {tab && <div id="community-panel" role="tabpanel" aria-labelledby={'community-tab-' + tab}>
       {tab === 'feed' ? <Feed onExpired={expired} /> : <PeopleDirectory />}
