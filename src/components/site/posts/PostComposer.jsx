@@ -5,7 +5,8 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { POST_MAX, createPost } from '../../../lib/postClient';
 
-export default function PostComposer({ onPosted, onExpired }) {
+// eventId (P27): đăng vào diễn đàn của giải đó; label: nhãn của ô viết bài.
+export default function PostComposer({ onPosted, onExpired, eventId, label = 'Viết bài cho cộng đồng' }) {
   const [text, setText] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState(null);
   const length = text.trim().length;
 
@@ -14,7 +15,7 @@ export default function PostComposer({ onPosted, onExpired }) {
     if (!length || busy) return;
     setBusy(true); setError(null);
     try {
-      const { post } = await createPost(text);
+      const { post } = await createPost(text, eventId);
       setText('');
       onPosted(post);
     } catch (failure) {
@@ -24,8 +25,8 @@ export default function PostComposer({ onPosted, onExpired }) {
   }
 
   return <form className="post-composer" onSubmit={submit}>
-    <label htmlFor="post-text">Viết bài cho cộng đồng</label>
-    <textarea id="post-text" rows={3} maxLength={POST_MAX} placeholder="Hôm nay bạn chạy thế nào? Rủ bạn chạy cùng, hỏi kinh nghiệm…" value={text} onChange={event => setText(event.target.value)} />
+    <label htmlFor={'post-text-' + (eventId || 'feed')}>{label}</label>
+    <textarea id={'post-text-' + (eventId || 'feed')} rows={3} maxLength={POST_MAX} placeholder="Hôm nay bạn chạy thế nào? Rủ bạn chạy cùng, hỏi kinh nghiệm…" value={text} onChange={event => setText(event.target.value)} />
     <div className="post-composer-bar">
       <span className="post-count" aria-live="polite">{text.length}/{POST_MAX}</span>
       <button className="button-dark" disabled={!length || busy}>{busy ? 'Đang đăng…' : 'Đăng bài'}</button>

@@ -193,6 +193,10 @@ const makePost = (who, text, extra = {}) => ({
     await expect(peopleTab).toHaveAttribute('tabindex', '-1');
     await feedTab.focus();
     await page.keyboard.press('ArrowRight');
+    const followingTab = page.getByRole('tab', { name: 'Đang theo dõi' });
+    await expect(followingTab).toHaveAttribute('aria-selected', 'true');
+    await expect(followingTab).toBeFocused();
+    await page.keyboard.press('End');
     await expect(peopleTab).toHaveAttribute('aria-selected', 'true');
     await expect(peopleTab).toBeFocused();
     await page.keyboard.press('Home');

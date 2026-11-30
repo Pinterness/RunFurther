@@ -1,13 +1,14 @@
 'use client';
-// Danh sách bài (P21): bảng tin chung khi không có `handle`, bài của một hồ sơ khi có. Tải 20 bài mỗi lần theo cursor của
+// Danh sách bài (P21, P27): bài của một hồ sơ khi có `handle`, diễn đàn của một giải khi có `eventId`, bảng tin
+// "Đang theo dõi" khi `following`, còn lại là bảng tin chung. Tải 20 bài mỗi lần theo cursor của
 // API; bài mới đăng (từ ô viết bài) chèn lên đầu và không bị lặp khi tải thêm. Lần tải cũ về muộn thì bỏ qua.
 import { useEffect, useRef, useState } from 'react';
 import PostCard from './PostCard';
-import { feed, postsBy } from '../../../lib/postClient';
+import { feed, followingFeed, forum, postsBy } from '../../../lib/postClient';
 import '../chat/chat.css';
 import './posts.css';
 
-export default function PostFeed({ handle, composer, onExpired, emptyText = 'Chưa có bài nào. Bạn viết bài đầu tiên nhé.' }) {
+export default function PostFeed({ handle, eventId, following = false, composer, onExpired, emptyText = 'Chưa có bài nào. Bạn viết bài đầu tiên nhé.' }) {
   const [posts, setPosts] = useState([]), [cursor, setCursor] = useState(null), [loading, setLoading] = useState(true), [error, setError] = useState('');
   const latest = useRef(0);
   // Bài vừa đăng ở trang này. Trang đầu có thể về sau lúc đăng nhưng được dựng trước đó, nên khi thay danh sách vẫn giữ
@@ -18,7 +19,7 @@ export default function PostFeed({ handle, composer, onExpired, emptyText = 'Ch�
     const ticket = ++latest.current;
     setLoading(true); setError('');
     try {
-      const data = await (handle ? postsBy(handle, next) : feed(next));
+      const data = await (handle ? postsBy(handle, next) : eventId ? forum(eventId, next) : following ? followingFeed(next) : feed(next));
       if (ticket !== latest.current) return;
       const fresh = item => !data.posts.some(shown => shown.id === item.id);
       setPosts(current => (next
@@ -30,7 +31,7 @@ export default function PostFeed({ handle, composer, onExpired, emptyText = 'Ch�
       if (failure.status === 401) onExpired(); else setError(failure.message);
     } finally { if (ticket === latest.current) setLoading(false); }
   }
-  useEffect(() => { addedIds.current = new Set(); load(null); return () => { latest.current += 1; }; }, [handle]);
+  useEffect(() => { addedIds.current = new Set(); load(null); return () => { latest.current += 1; }; }, [handle, eventId, following]);
 
   const change = updated => setPosts(current => current.map(item => (item.id === updated.id ? updated : item)));
   const remove = id => setPosts(current => current.filter(item => item.id !== id));

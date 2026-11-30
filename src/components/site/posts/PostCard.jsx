@@ -1,15 +1,19 @@
 'use client';
 // Một bài trên bảng tin (P21). Mọi chữ hiện qua JSX nên HTML trong bài chỉ là chữ. Nút thích đổi ngay trên màn hình
 // (cập nhật lạc quan) rồi lấy số đúng từ server; lỗi thì trả lại như cũ. Bài của mình có "Xóa" kèm bước xác nhận, bài của
-// người khác có "Báo cáo".
+// người khác có "Báo cáo". P27: "Bình luận (n)" mở khung bình luận; bài trong diễn đàn giải có nhãn "Đã đăng ký" khi
+// tác giả đang có vé giải đó.
 import { useState } from 'react';
 import Link from 'next/link';
 import RunnerAvatar from '../RunnerAvatar';
 import PostReportForm from './PostReportForm';
+import CommentSection from './CommentSection';
 import { deletePost, likePost, timeAgo, unlikePost } from '../../../lib/postClient';
 
 export default function PostCard({ post, onChange, onRemove, onExpired }) {
   const [mode, setMode] = useState(null), [busy, setBusy] = useState(false), [error, setError] = useState('');
+  const [showComments, setShowComments] = useState(false);
+  const commentCount = post.commentCount ?? 0;
   // 404: bài đã bị xóa ở tab khác hay vừa bị Super Admin ẩn, nên bỏ thẻ khỏi danh sách thay vì để nút bấm lỗi mãi.
   const fail = failure => {
     if (failure.status === 401) onExpired();
@@ -41,7 +45,7 @@ export default function PostCard({ post, onChange, onRemove, onExpired }) {
       <span aria-hidden="true"><RunnerAvatar name={name} theme={post.author.avatarTheme} /></span>
       <div>
         <Link id={'post-by-' + post.id} className="post-author" href={'/community/' + post.author.handle}>{name}</Link>
-        <p className="post-meta">@{post.author.handle} · <time dateTime={post.createdAt}>{timeAgo(post.createdAt)}</time></p>
+        <p className="post-meta">@{post.author.handle} · <time dateTime={post.createdAt}>{timeAgo(post.createdAt)}</time>{post.registered && <> · <span className="post-admin-tag">Đã đăng ký</span></>}</p>
       </div>
     </header>
     <p className="post-text">{post.text}</p>
@@ -49,6 +53,7 @@ export default function PostCard({ post, onChange, onRemove, onExpired }) {
       <button type="button" className="post-action" aria-pressed={post.likedByMe} aria-label={`Thích bài của ${name}, ${post.likeCount} lượt thích`} disabled={busy} onClick={toggleLike}>
         <span aria-hidden="true">{post.likedByMe ? '♥' : '♡'}</span> Thích · {post.likeCount}
       </button>
+      <button type="button" className="post-action" aria-expanded={showComments} aria-controls={'comments-' + post.id} onClick={() => setShowComments(!showComments)}>Bình luận ({commentCount})</button>
       {!post.mine && <button type="button" className="post-action" aria-expanded={mode === 'report'} onClick={() => setMode(mode === 'report' ? null : 'report')}>Báo cáo</button>}
       {post.mine && <button type="button" className="post-action" onClick={() => setMode('delete')} disabled={busy}>Xóa</button>}
     </div>
@@ -61,5 +66,8 @@ export default function PostCard({ post, onChange, onRemove, onExpired }) {
       </div>
     </div>}
     {mode === 'report' && <PostReportForm post={post} onClose={() => setMode(null)} onExpired={onExpired} />}
+    {showComments && <div id={'comments-' + post.id}>
+      <CommentSection post={post} onExpired={onExpired} onCount={delta => onChange({ ...post, commentCount: Math.max(0, commentCount + delta) })} />
+    </div>}
   </article>;
 }

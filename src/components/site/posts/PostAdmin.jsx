@@ -62,13 +62,16 @@ export default function PostAdmin({ onExpired, onForbidden }) {
     {reports.map(report => <li key={report.id} className="chat-admin-item">
       <div className="chat-admin-people">
         <span aria-hidden="true"><RunnerAvatar name={report.reporter.displayName} theme={report.reporter.avatarTheme} /></span>
-        <span><strong>{report.reporter.displayName}</strong> báo cáo bài của <strong>{report.reported.displayName}</strong></span>
+        <span><strong>{report.reporter.displayName}</strong> báo cáo {report.comment ? 'bình luận' : 'bài'} của <strong>{report.reported.displayName}</strong></span>
         <span className="chat-meta">{when(report.createdAt)}</span>
       </div>
       <p><span className="chat-admin-reason">{REASON[report.reason] || report.reason}</span>{report.note && <> · {report.note}</>}</p>
-      <blockquote className="chat-report-quote">{report.post.text}</blockquote>
+      <blockquote className="chat-report-quote">{(report.comment ?? report.post).text}</blockquote>
       <div className="post-admin-state">
-        <span className="chat-meta">Đăng lúc {when(report.post.postedAt)}</span>
+        <span className="chat-meta">{report.comment ? 'Bình luận viết lúc' : 'Đăng lúc'} {when((report.comment ?? report.post).postedAt)}</span>
+        {report.comment && <span className="post-admin-tag">Bình luận</span>}
+        {report.comment?.deleted && <span className="post-admin-tag">Bình luận đã bị xóa</span>}
+        {report.comment && !report.comment.deleted && report.comment.hidden && <span className="post-admin-tag">Bình luận đang ẩn</span>}
         {report.post.deleted && <span className="post-admin-tag">Tác giả đã xóa bài</span>}
         {!report.post.deleted && report.post.hidden && <span className="post-admin-tag">Bài đang ẩn</span>}
       </div>
@@ -82,7 +85,7 @@ export default function PostAdmin({ onExpired, onForbidden }) {
         </div>
         : <div className="chat-invite-actions">
           <button type="button" className="chat-button-ghost" disabled={busy} onClick={() => act(() => posts.resolveReport(report.id, 'DISMISS'), 'Đã bỏ qua báo cáo.')}>Bỏ qua</button>
-          <button type="button" className="chat-button-ghost" disabled={busy} onClick={() => act(() => posts.resolveReport(report.id, 'HIDE'), 'Đã ẩn bài khỏi bảng tin.')}>Ẩn bài</button>
+          <button type="button" className="chat-button-ghost" disabled={busy} onClick={() => act(() => posts.resolveReport(report.id, 'HIDE'), report.comment ? 'Đã ẩn bình luận.' : 'Đã ẩn bài khỏi bảng tin.')}>{report.comment ? 'Ẩn bình luận' : 'Ẩn bài'}</button>
           <button type="button" className="chat-button-danger" disabled={busy} onClick={() => askLock(report)}>Khóa người đăng</button>
         </div>)}
       {report.status === 'LOCKED' && (report.reported.locked

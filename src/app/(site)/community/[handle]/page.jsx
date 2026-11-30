@@ -11,6 +11,7 @@ import InviteComposer from '../../../../components/site/chat/InviteComposer';
 import { chatMe } from '../../../../lib/chatClient';
 import { bestTimeEntries, loginHref, memberSinceLabel } from '../../../../lib/communityClient';
 import PostFeed from '../../../../components/site/posts/PostFeed';
+import FollowButton from '../../../../components/site/posts/FollowButton';
 import '../../../../components/site/community.css';
 
 export default function CommunityProfilePage({ params }) {
@@ -20,6 +21,8 @@ export default function CommunityProfilePage({ params }) {
   // Nút "Nhắn tin" (P13.3): hiện khi API báo canMessage. Không nhắn được thì không nói lý do của người kia (spec T9);
   // chỉ nhắc khi lý do là của chính người xem (chưa bật nhắn tin).
   const [composing, setComposing] = useState(false), [myChat, setMyChat] = useState(null);
+  // Handle của chính người xem (P27), để hồ sơ của mình không có nút Theo dõi.
+  const [myHandle, setMyHandle] = useState(undefined);
   // Đổi handle hay rời trang thì phản hồi của lần tải cũ bị bỏ qua (kể cả lỗi 401 về muộn).
   const latest = useRef(0);
 
@@ -42,6 +45,7 @@ export default function CommunityProfilePage({ params }) {
     if (!localStorage.getItem('rf_token')) { router.replace(loginHref('/community/' + handle)); return; }
     load();
     chatMe().then(setMyChat).catch(() => {});
+    api('/community/me').then(data => setMyHandle(data.profile?.handle ?? null)).catch(() => setMyHandle(null));
     setComposing(false);
     return () => { latest.current += 1; };
   }, [handle]);
@@ -64,6 +68,7 @@ export default function CommunityProfilePage({ params }) {
         <small>Tham gia từ {memberSinceLabel(profile.memberSince)}</small>
       </div>
     </section>
+    {myHandle !== undefined && <FollowButton handle={profile.handle} mine={myHandle === profile.handle} onExpired={() => router.replace(loginHref('/community/' + handle))} />}
     <div className="community-message">
       {profile.canMessage && !composing && <button type="button" className="button-primary" onClick={() => setComposing(true)}>Nhắn tin</button>}
       {profile.canMessage && composing && <InviteComposer handle={profile.handle} name={profile.displayName} onCancel={() => setComposing(false)} />}

@@ -8,7 +8,20 @@ const one = id => '/posts/' + encodeURIComponent(id);
 
 export const feed = cursor => api('/posts' + page(cursor));
 export const postsBy = (handle, cursor) => api('/posts/by/' + encodeURIComponent(handle) + page(cursor));
-export const createPost = text => send('/posts', 'POST', { text });
+// P27: bảng tin "Đang theo dõi" và diễn đàn của một giải.
+export const followingFeed = cursor => api('/posts?feed=following' + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''));
+export const forum = (eventId, cursor) => api('/posts?eventId=' + encodeURIComponent(eventId) + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''));
+export const createPost = (text, eventId) => send('/posts', 'POST', eventId ? { text, eventId } : { text });
+// P27: bình luận và theo dõi.
+export const COMMENT_MAX = 300;
+export const comments = (postId, cursor) => api(one(postId) + '/comments' + page(cursor));
+export const createComment = (postId, text) => send(one(postId) + '/comments', 'POST', { text });
+export const deleteComment = (postId, id) => send(one(postId) + '/comments/' + encodeURIComponent(id), 'DELETE');
+export const reportComment = (postId, id, reason, note) => send(one(postId) + '/comments/' + encodeURIComponent(id) + '/report', 'POST', { reason, note });
+const follows = handle => '/posts/follows/' + encodeURIComponent(handle);
+export const followState = handle => api(follows(handle));
+export const follow = handle => send(follows(handle), 'PUT');
+export const unfollow = handle => send(follows(handle), 'DELETE');
 export const deletePost = id => send(one(id), 'DELETE');
 export const likePost = id => send(one(id) + '/like', 'PUT');
 export const unlikePost = id => send(one(id) + '/like', 'DELETE');
