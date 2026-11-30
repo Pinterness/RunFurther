@@ -1,9 +1,9 @@
 const bcrypt = require('bcryptjs');
-const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 const RunnerProfile = require('../models/RunnerProfile');
 const transaction = require('../services/transaction');
 const { profileData, serializeProfile } = require('../services/runnerProfileService');
+const { signAccessToken } = require('../services/authToken');
 
 const PASSWORD_MIN_LENGTH = 8;
 
@@ -11,21 +11,6 @@ function createHttpError(statusCode, message) {
   const error = new Error(message);
   error.statusCode = statusCode;
   return error;
-}
-
-function createAccessToken(user) {
-  if (!process.env.JWT_SECRET) {
-    throw createHttpError(500, 'JWT authentication is not configured.');
-  }
-
-  return jwt.sign(
-    {
-      sub: user._id.toString(),
-      email: user.email,
-    },
-    process.env.JWT_SECRET,
-    { expiresIn: process.env.JWT_EXPIRES_IN || '7d' },
-  );
 }
 
 function serializeUser(user) {
@@ -67,10 +52,10 @@ async function register(req, res, next) {
     const user = await transaction(async session => {
       const [user] = await User.create([{ email, passwordHash, fullName, phone }], { session });
       await RunnerProfile.create([{ userId: user._id, ...profile }], { session });
-      createAccessToken(user); // Validate JWT configuration before committing the account.
+      signAccessToken(user); // Validate JWT configuration before committing the account.
       return user;
     });
-    const token = createAccessToken(user);
+    const token = signAccessToken(user);
 
     return res.status(201).json({ token, user: serializeUser(user) });
   } catch (error) {
@@ -101,7 +86,7 @@ async function login(req, res, next) {
       throw createHttpError(403, 'This account is not active.');
     }
 
-    const token = createAccessToken(user);
+    const token = signAccessToken(user);
     return res.status(200).json({ token, user: serializeUser(user) });
   } catch (error) {
     return next(error);

@@ -172,6 +172,15 @@ test('bắt tay bị từ chối: thiếu token, token rác, sai secret, hết h
   assert.ok((await connect(ok.token)).connected);
 });
 
+test('token cấp trước lúc đổi mật khẩu bị từ chối khi bắt tay socket; token cấp sau thì nối được', async () => {
+  const user = await member();
+  const oldToken = jwt.sign({ sub: user.id, iat: Math.floor(Date.now() / 1000) - 60 }, process.env.JWT_SECRET);
+  await User.updateOne({ _id: user.id }, { $set: { passwordChangedAt: new Date() } });
+  await assert.rejects(connect(oldToken), error => error.data?.code === 'AUTH_INVALID');
+  const { signAccessToken } = require('../../src/backend/services/authToken');
+  assert.ok((await connect(signAccessToken(await User.findById(user.id)))).connected);
+});
+
 test('Origin lạ bị từ chối; Origin trong CLIENT_ORIGIN và không có Origin thì nối được', async () => {
   const user = await member();
   await assert.rejects(connect(user.token, { origin: 'https://evil.example' }));

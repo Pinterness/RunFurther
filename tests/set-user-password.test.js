@@ -32,6 +32,8 @@ test('chạy thử không ghi gì; chạy thật đổi đúng tài khoản đó
   const admin = await users().findOne({ email: 'admin@runfurther.vn' });
   assert.equal(await bcrypt.compare('admin123456', admin.passwordHash), false);
   assert.equal(await bcrypt.compare(NEW_PASSWORD, admin.passwordHash), true);
+  assert.ok(admin.passwordChangedAt instanceof Date, 'phải đặt passwordChangedAt để token cũ mất hiệu lực');
+  assert.ok(Date.now() - admin.passwordChangedAt.getTime() < 60_000);
   assert.equal((await users().findOne({ email: 'khac@example.com' })).passwordHash, old, 'tài khoản khác không bị đổi');
 });
 

@@ -42,6 +42,10 @@ const userSchema = new mongoose.Schema(
       enum: ["ACTIVE", "BANNED"],
       default: "ACTIVE",
     },
+    // Mốc đổi mật khẩu hoặc bị khóa: token nào cấp trước mốc này bị từ chối (services/authToken.js).
+    passwordChangedAt: { type: Date, default: null },
+    // Super Admin vừa đặt lại mật khẩu tạm: người dùng phải tự đổi mật khẩu mới trước khi dùng tiếp.
+    mustChangePassword: { type: Boolean, default: false },
   },
   { timestamps: true },
 );

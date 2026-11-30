@@ -2,6 +2,8 @@ const jwt = require('jsonwebtoken');
 const EventAccount = require('../models/EventAccount');
 const User = require('../models/User');
 const Event = require('../models/Event');
+const { isTokenRevoked } = require('../services/authToken');
+const errorCodes = require('../lib/errorCodes');
 
 function getBearerToken(req) {
   const authorization = req.headers.authorization;
@@ -35,8 +37,11 @@ async function verifyUserToken(req, res, next) {
 
   try {
     const payload = jwt.verify(token, process.env.JWT_SECRET);
-    const user = await User.findOne({ _id: payload.sub, status: 'ACTIVE' }).select('_id systemRole status');
+    const user = await User.findOne({ _id: payload.sub, status: 'ACTIVE' }).select('_id systemRole status passwordChangedAt');
     if (!user) return res.status(401).json({ message: 'User account is inactive or unavailable.' });
+    if (isTokenRevoked(payload, user.passwordChangedAt)) {
+      return res.status(401).json({ message: 'Phiên đăng nhập đã hết hiệu lực vì mật khẩu vừa thay đổi. Vui lòng đăng nhập lại.', code: errorCodes.AUTH_TOKEN_REVOKED });
+    }
     req.currentUser = user;
     req.user = payload;
     req.userId = payload.sub || payload.userId || payload.id;
