@@ -36,7 +36,13 @@ export default function PostFeed({ handle, eventId, following = false, composer,
   // update: bài mới, hoặc hàm nhận bản bài mới nhất trong danh sách. Dạng hàm để một thao tác về muộn (ví dụ gửi bình
   // luận) không ghi đè thay đổi xảy ra trong lúc chờ (ví dụ vừa bấm thích).
   const change = (id, update) => setPosts(current => current.map(item => (item.id === id ? (typeof update === 'function' ? update(item) : update) : item)));
-  const remove = id => setPosts(current => current.filter(item => item.id !== id));
+  const [notice, setNotice] = useState('');
+  const feedRef = useRef(null);
+  // Xóa bài của mình: báo "Đã xóa bài." và đưa focus về khung danh sách, không để focus rơi về đầu trang.
+  const remove = (id, { deleted = false } = {}) => {
+    setPosts(current => current.filter(item => item.id !== id));
+    if (deleted) { setNotice('Đã xóa bài.'); requestAnimationFrame(() => feedRef.current?.focus()); }
+  };
   const added = post => { addedIds.current.add(post.id); setPosts(current => [post, ...current.filter(item => item.id !== post.id)]); };
 
   return <div className="post-feed-wrap">
@@ -44,7 +50,8 @@ export default function PostFeed({ handle, eventId, following = false, composer,
     {error && <div role="alert" className="notice notice-error">{error} <button type="button" className="text-action" onClick={() => load(posts.length ? cursor : null)}>Thử lại</button></div>}
     {loading && !posts.length && <p className="post-state" role="status">Đang tải bài viết…</p>}
     {!loading && !error && !posts.length && <p className="post-state">{emptyText}</p>}
-    {posts.length > 0 && <div role="feed" aria-busy={loading} className="post-feed">
+    {notice && <p className="post-state" role="status">{notice}</p>}
+    {posts.length > 0 && <div role="feed" aria-busy={loading} className="post-feed" tabIndex={-1} ref={feedRef}>
       {posts.map(post => <PostCard key={post.id} post={post} onChange={update => change(post.id, update)} onRemove={remove} onExpired={onExpired} />)}
     </div>}
     {cursor && <div className="community-more"><button type="button" className="quiet-button" onClick={() => load(cursor)} disabled={loading}>{loading ? 'Đang tải…' : 'Xem thêm bài'}</button></div>}

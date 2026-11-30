@@ -110,8 +110,8 @@ function Feed({ onExpired }) {
   const composer = added => {
     if (error) return <div role="alert" className="notice notice-error">{error} <button type="button" className="text-action" onClick={loadMe}>Thử lại</button></div>;
     if (!me) return null;
-    if (!me.hasProfile && !me.eligible) return <p className="post-invite">Bạn cần đủ 16 tuổi và có ngày sinh trong hồ sơ người chạy để viết bài và thích bài trên bảng tin.</p>;
-    if (!me.hasProfile) return <p className="post-invite">Bạn cần bật hồ sơ cộng đồng để viết bài và thích bài. <Link href="/account#community">Bật hồ sơ cộng đồng</Link></p>;
+    if (!me.hasProfile && !me.eligible) return <p className="post-invite">Bạn cần đủ 16 tuổi và có ngày sinh trong hồ sơ người chạy để viết bài, bình luận, thích bài và theo dõi người chạy khác.</p>;
+    if (!me.hasProfile) return <p className="post-invite">Bạn cần bật hồ sơ cộng đồng để viết bài, bình luận, thích bài và theo dõi người chạy khác. <Link href="/account#community">Bật hồ sơ cộng đồng</Link></p>;
     return <PostComposer onPosted={added} onExpired={onExpired} />;
   };
   return <PostFeed composer={composer} onExpired={onExpired} />;

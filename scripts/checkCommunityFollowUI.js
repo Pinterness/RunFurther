@@ -29,7 +29,7 @@ const makeComment = (who, text) => ({ id: id(), text, createdAt: new Date().toIS
       followingPosts: [],
       forum: [], forumPosted: null,
       commentReports: [],
-      slowComment: 0, followProfileMissing: false,
+      slowComment: 0, followProfileMissing: false, deletes: 0, slowDelete: 0, followStateFail: 0, bareUnfollow: false,
     };
 
     await page.route('**/api/**', async route => {
@@ -65,6 +65,8 @@ const makeComment = (who, text) => ({ id: id(), text, createdAt: new Date().toIS
       if (follows && method === 'PUT' && state.followProfileMissing) {
         return reply({ message: 'Bạn cần bật hồ sơ cộng đồng trong tab Cộng đồng trước khi đăng bài.', code: 'POST_PROFILE_REQUIRED' }, 403);
       }
+      if (follows && method === 'GET' && state.followStateFail) { state.followStateFail -= 1; return reply({ message: 'Lỗi máy chủ.' }, 500); }
+      if (follows && method === 'DELETE' && state.bareUnfollow) { state.following = false; state.followers -= 1; return reply({ following: false }); }
       if (follows) {
         if (method === 'PUT' && !state.following) { state.following = true; state.followers += 1; }
         if (method === 'DELETE' && state.following) { state.following = false; state.followers -= 1; }
@@ -79,7 +81,7 @@ const makeComment = (who, text) => ({ id: id(), text, createdAt: new Date().toIS
         return reply({ comment: created }, 201);
       }
       const oneComment = /^\/posts\/([0-9]+)\/comments\/([0-9]+)$/.exec(path);
-      if (oneComment && method === 'DELETE') { state.comments[oneComment[1]] = state.comments[oneComment[1]].filter(c => c.id !== oneComment[2]); return route.fulfill({ status: 204 }); }
+      if (oneComment && method === 'DELETE') { state.deletes += 1; if (state.slowDelete) await new Promise(resolve => setTimeout(resolve, state.slowDelete)); state.comments[oneComment[1]] = state.comments[oneComment[1]].filter(c => c.id !== oneComment[2]); return route.fulfill({ status: 204 }); }
       const commentReport = /^\/posts\/([0-9]+)\/comments\/([0-9]+)\/report$/.exec(path);
       if (commentReport) { state.commentReports.push({ commentId: commentReport[2], ...request.postDataJSON() }); return reply({ report: { id: 'r1', status: 'OPEN', reason: 'SPAM' } }, 201); }
       return reply({ message: 'Không có dữ liệu giả cho ' + path }, 404);
@@ -101,10 +103,20 @@ const makeComment = (who, text) => ({ id: id(), text, createdAt: new Date().toIS
     await card.getByRole('button', { name: 'Gửi bình luận' }).click();
     await expect(card.getByText('Cho mình đi cùng với')).toBeVisible();
     await expect(box).toHaveValue('');
+    await expect(box).toBeFocused();
+    await expect(card.getByText('0/300')).toBeVisible();
     await expect(card.getByRole('button', { name: /Bình luận \(2\)/ })).toBeVisible();
     const myComment = card.getByRole('listitem').filter({ hasText: 'Cho mình đi cùng với' });
     await myComment.getByRole('button', { name: 'Xóa bình luận' }).click();
+    await myComment.getByRole('button', { name: 'Giữ lại' }).click();
+    await expect(myComment.getByRole('button', { name: 'Xóa bình luận' })).toBeFocused();
+    state.slowDelete = 800;
+    const before = state.deletes;
+    await myComment.getByRole('button', { name: 'Xóa bình luận' }).click();
+    await myComment.getByRole('button', { name: 'Xác nhận xóa' }).dblclick();
     await expect(card.getByText('Cho mình đi cùng với')).toHaveCount(0);
+    assert.equal(state.deletes - before, 1, 'bấm đúp chỉ được gửi một lệnh xóa');
+    state.slowDelete = 0;
     const lanComment = card.getByRole('listitem').filter({ hasText: 'Mình xuất phát 5 giờ' });
     await expect(lanComment.getByRole('button', { name: 'Xóa bình luận' })).toHaveCount(0);
     await lanComment.getByRole('button', { name: 'Báo cáo bình luận' }).click();
@@ -139,10 +151,22 @@ const makeComment = (who, text) => ({ id: id(), text, createdAt: new Date().toIS
     await expect(page.getByText('3 người theo dõi')).toBeVisible();
     await followButton.click();
     const following = page.getByRole('button', { name: 'Đang theo dõi', exact: true });
-    await expect(following).toHaveAttribute('aria-pressed', 'true');
+    await expect(following).toBeVisible();
+    assert.equal(await following.getAttribute('aria-pressed'), null, 'nhãn đã đổi theo trạng thái thì không dùng aria-pressed');
     await expect(page.getByText('4 người theo dõi')).toBeVisible();
+    // Server không trả số đếm khi bỏ theo dõi (hồ sơ không còn xem được): giao diện tự trừ, không hiện "undefined".
+    state.bareUnfollow = true;
     await following.click();
-    await expect(page.getByRole('button', { name: 'Theo dõi', exact: true })).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.getByRole('button', { name: 'Theo dõi', exact: true })).toBeVisible();
+    await expect(page.getByText('3 người theo dõi')).toBeVisible();
+    await expect(page.getByText('undefined')).toHaveCount(0);
+    state.bareUnfollow = false;
+    // Tải trạng thái theo dõi lỗi: có nút Thử lại.
+    // Hai lần: chế độ dev chạy effect hai lần, nên phải lỗi cả hai lượt gọi đầu.
+    state.followStateFail = 2;
+    await page.goto(base + '/community/' + LAN.handle);
+    await page.getByRole('alert').filter({ hasText: 'Lỗi máy chủ' }).getByRole('button', { name: 'Thử lại' }).click();
+    await expect(page.getByRole('button', { name: 'Theo dõi', exact: true })).toBeVisible();
     // Chưa bật hồ sơ mà bấm Theo dõi: câu nói về theo dõi (không phải đăng bài) kèm link bật hồ sơ.
     state.followProfileMissing = true;
     await page.goto(base + '/community/' + LAN.handle);

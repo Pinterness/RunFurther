@@ -73,6 +73,8 @@ const makePost = (who, text, extra = {}) => ({
         const found = state.posts.find(p => p.id === like[1]);
         const liked = method === 'PUT';
         if (liked !== found.likedByMe) { found.likedByMe = liked; found.likeCount += liked ? 1 : -1; }
+        // Bỏ thích bài không còn thấy được: server chỉ trả { liked: false } (soát chuyên gia 30-11).
+        if (!liked && state.bareUnlike) return reply({ liked: false });
         return reply({ liked, likeCount: found.likeCount });
       }
       const reportMatch = /^\/posts\/([0-9]+)\/report$/.exec(path);
@@ -124,6 +126,7 @@ const makePost = (who, text, extra = {}) => ({
     await submit.click();
     await expect(feed.getByRole('article').first()).toContainText('Sáng nay chạy 10 km quanh hồ Tây');
     await expect(box).toHaveValue('');
+    await expect(box).toBeFocused();
 
     // Hết lượt trong ngày: hiện câu của server trong vùng báo lỗi, giữ nguyên chữ đang viết.
     state.failNextPost = { status: 429, message: 'Bạn đã đăng 20 bài hôm nay. Bạn quay lại vào ngày mai nhé.', code: 'POST_DAILY_LIMIT' };
@@ -139,8 +142,11 @@ const makePost = (who, text, extra = {}) => ({
     await likeButton.click();
     await expect(likeButton).toHaveAttribute('aria-pressed', 'true');
     await expect(likeButton).toContainText('1');
+    state.bareUnlike = true;
     await likeButton.click();
     await expect(likeButton).toHaveAttribute('aria-pressed', 'false');
+    await expect(likeButton).toContainText('Thích · 0');
+    state.bareUnlike = false;
 
     // Báo cáo bài của người khác: chọn lý do mới gửi được; bài của mình không có nút Báo cáo.
     await lanCard.getByRole('button', { name: 'Báo cáo' }).click();
@@ -160,6 +166,8 @@ const makePost = (who, text, extra = {}) => ({
     await myCard.getByRole('button', { name: 'Xóa' }).click();
     await myCard.getByRole('button', { name: 'Xóa bài' }).click();
     await expect(feed.getByText('Sáng nay chạy 10 km quanh hồ Tây')).toHaveCount(0);
+    await expect(page.getByRole('status').filter({ hasText: 'Đã xóa bài' })).toBeVisible();
+    assert.notEqual(await page.evaluate(() => document.activeElement?.tagName), 'BODY', 'xóa bài xong focus không được rơi về đầu trang');
 
     // Tab "Người chạy" giữ trên đường dẫn và hiện danh sách hồ sơ.
     await page.getByRole('tab', { name: 'Người chạy' }).click();

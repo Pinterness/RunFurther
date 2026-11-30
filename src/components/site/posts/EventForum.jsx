@@ -20,8 +20,8 @@ export default function EventForum({ eventId, eventSlug, open = true }) {
     <h2 id="event-forum-title">Thảo luận</h2>
     <p className="post-meta">Hẹn chạy cùng, hỏi kinh nghiệm về giải. Muốn nhượng hay mua lại vé, bạn dùng mục <Link href="/marketplace">chuyển nhượng vé</Link> để tiền được giữ an toàn.</p>
     {signedIn === false && <p className="post-invite"><Link href={loginHref(here)}>Đăng nhập</Link> để xem và tham gia thảo luận về giải này.</p>}
+    {signedIn && !open && <p className="post-invite">Giải này không còn nhận bài thảo luận mới; bạn vẫn đọc được các bài cũ.</p>}
     {signedIn && <PostFeed eventId={eventId} onExpired={expired} emptyText="Chưa có thảo luận nào về giải này. Bạn mở đầu nhé."
       composer={open ? added => <PostComposer eventId={eventId} label="Viết bài thảo luận về giải này" onPosted={added} onExpired={expired} /> : undefined} />}
-    {signedIn && !open && <p className="post-meta">Giải này không còn nhận bài thảo luận mới.</p>}
   </section>;
 }
