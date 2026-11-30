@@ -28,13 +28,14 @@ describe('formatDateTime', () => {
   // Trang server của Next trên Vercel chạy giờ UTC: không ghim múi giờ thì giải chạy 05:00 ngày 17/1 hiện thành
   // 22:00 ngày 16/1 (lỗi thấy trên production 29-11). CI chạy TZ=UTC nên test này giả đúng máy chủ đó.
   it('always shows Vietnam time, whatever the server time zone is', () => {
-    assert.equal(formatDateTime('2027-01-16T22:00:00Z'), '05:00:00 17/1/2027');
+    // Giờ phút không kèm giây, ngày và tháng đủ hai chữ số như thẻ giải (soát giao diện 30-11).
+    assert.equal(formatDateTime('2027-01-16T22:00:00Z'), '05:00 17/01/2027');
   });
 });
 
 describe('formatDate', () => {
   it('shows the Vietnam calendar day, not the UTC day', () => {
-    assert.equal(formatDate('2027-01-16T22:00:00Z'), '17/1/2027');
+    assert.equal(formatDate('2027-01-16T22:00:00Z'), '17/01/2027');
     assert.equal(formatDate(null), '');
   });
 });
