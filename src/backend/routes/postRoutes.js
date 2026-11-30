@@ -14,6 +14,9 @@ router.use(verifyUserToken);
 router.get('/', posts.feed);
 router.post('/', writes, posts.create);
 router.get('/by/:handle', posts.byHandle);
+router.delete('/:id', writes, posts.remove);
+router.put('/:id/like', writes, posts.like);
+router.delete('/:id/like', writes, posts.unlike);
 router.use(posts.errors);
 
 module.exports = router;

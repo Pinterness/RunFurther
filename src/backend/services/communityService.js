@@ -10,6 +10,8 @@ const CommunityProfile = require('../models/CommunityProfile');
 const Registration = require('../models/Registration');
 const Block = require('../models/Block');
 const { blockedBetween, senderEligible, inviteTarget } = require('./chatGate');
+const { removeCommunityContent } = require('./postCleanup');
+const transaction = require('./transaction');
 require('../models/EventCategory'); // populate('categoryId') cần model này đã đăng ký
 const { HANDLE_PATTERN, isReservedHandle, foldName, createProfileWithHandle } = require('./communityHandle');
 const { isAtLeastAge, latestBirthday } = require('../lib/age');
@@ -225,9 +227,13 @@ async function saveMine(userId, body, { now = new Date() } = {}) {
   return createOrReuse(userId, fields, user.fullName, now);
 }
 
-// Tắt hồ sơ là xóa hẳn tài liệu (spec D2); không còn hồ sơ thì coi như đã xóa.
+// Tắt hồ sơ là xóa hẳn tài liệu (spec D2), cùng bài đăng và lượt thích của người đó (P20), trong một transaction để
+// không bao giờ còn bài của người đã tắt hồ sơ. Không còn hồ sơ thì coi như đã xóa.
 async function deleteMine(userId) {
-  await CommunityProfile.deleteOne({ userId });
+  await transaction(async session => {
+    await CommunityProfile.deleteOne({ userId }, { session });
+    await removeCommunityContent(userId, session);
+  });
 }
 
 function readPage(raw) {

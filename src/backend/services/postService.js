@@ -5,6 +5,7 @@
 //      giả không có Block chiều nào, bài chưa bị Super Admin ẩn. Lọc ngay trong truy vấn, nên trang nào cũng đủ 20 bài
 //      nếu còn.
 //   3. Phản hồi chỉ dựng từ danh sách trắng ở presentPost: không có authorId, email hay id người dùng nào.
+const mongoose = require('mongoose');
 const User = require('../models/User');
 const RunnerProfile = require('../models/RunnerProfile');
 const CommunityProfile = require('../models/CommunityProfile');
@@ -16,6 +17,8 @@ const { HANDLE_PATTERN } = require('../models/CommunityProfile');
 const { MIN_AGE, canSeeProfile, blockedWith, visibleOwnerMatch } = require('./communityService');
 const { vnDayStart } = require('./chatLimits');
 const { encodeCursor, decodeCursor, cursorFilter } = require('./postCursor');
+const { blockedBetween } = require('./chatGate');
+const transaction = require('./transaction');
 const { isAtLeastAge } = require('../lib/age');
 const { httpError } = require('../lib/errors');
 const errorCodes = require('../lib/errorCodes');
@@ -31,7 +34,11 @@ const SELF_ERRORS = {
   PROFILE: [errorCodes.POST_PROFILE_REQUIRED, 'Bạn cần bật hồ sơ cộng đồng trong tab Cộng đồng trước khi đăng bài.'],
 };
 
+const OBJECT_ID = /^[0-9a-f]{24}$/i;
 const profileNotFound = () => httpError(404, 'Không tìm thấy hồ sơ.', errorCodes.COMMUNITY_NOT_FOUND);
+// Mọi trường hợp không thấy bài (id sai, bài bị ẩn, đã xóa, có Block, không phải bài của mình khi xóa) trả cùng một
+// 404, để người gọi không đoán được bài nào đang tồn tại hay mình có bị chặn không.
+const postNotFound = () => httpError(404, 'Không tìm thấy bài viết.', errorCodes.POST_NOT_FOUND);
 
 /**
  * Người này có đăng bài được không, và nếu không thì vì sao. LOCKED đứng trước PROFILE, để người bị khóa tắt hồ sơ vẫn
@@ -52,6 +59,81 @@ async function postEligible(userId, { now = new Date() } = {}) {
   if (member?.lockedAt) return { ok: false, reason: 'LOCKED' };
   if (!profile) return { ok: false, reason: 'PROFILE' };
   return { ok: true, user, profile };
+}
+
+// Ném lỗi 403 nói rõ lý do (đó là thông tin của chính người gọi), hoặc trả kết quả postEligible khi đạt.
+async function assertEligible(userId, now) {
+  const eligible = await postEligible(userId, { now });
+  if (eligible.ok) return eligible;
+  const [code, message] = SELF_ERRORS[eligible.reason];
+  throw httpError(403, message, code);
+}
+
+function readPostId(raw) {
+  if (typeof raw !== 'string' || !OBJECT_ID.test(raw)) throw postNotFound();
+  return raw;
+}
+
+/**
+ * Bài mà người xem đang thấy được: chưa bị ẩn, tác giả còn xem được, không có Block chiều nào.
+ * @returns {Promise<object>} Bài (lean). Không thấy thì ném 404.
+ */
+async function findVisiblePost(viewerId, rawId, now) {
+  const id = readPostId(rawId);
+  const [row] = await Post.aggregate(visiblePostsPipeline({ _id: new mongoose.Types.ObjectId(id), hiddenAt: null }, now, 1));
+  if (!row || (await blockedBetween(viewerId, row.authorId))) throw postNotFound();
+  return row;
+}
+
+const currentLikeCount = async id => (await Post.findById(id).select({ likeCount: 1 }).lean())?.likeCount ?? 0;
+
+/**
+ * Thích một bài (PUT /api/posts/:id/like). Cần có hồ sơ cộng đồng như khi đăng bài, vì tắt hồ sơ phải xóa được mọi
+ * dấu vết cộng đồng. Thích lại bài đã thích thì không đổi gì (index unique bắt trùng, kể cả hai request song song).
+ * Tạo lượt thích và tăng likeCount nằm chung một transaction; bài vừa bị xóa thì $inc không khớp và cả hai cùng hủy.
+ * @returns {Promise<{ liked: true, likeCount: number }>}
+ */
+async function likePost(userId, rawId, { now = new Date() } = {}) {
+  await assertEligible(userId, now);
+  const post = await findVisiblePost(userId, rawId, now);
+  try {
+    await transaction(async session => {
+      await PostLike.create([{ postId: post._id, userId }], { session });
+      const { matchedCount } = await Post.updateOne({ _id: post._id, hiddenAt: null }, { $inc: { likeCount: 1 } }, { session });
+      if (!matchedCount) throw postNotFound();
+    });
+  } catch (error) {
+    if (error?.code !== 11000) throw error;
+  }
+  return { liked: true, likeCount: await currentLikeCount(post._id) };
+}
+
+/**
+ * Bỏ thích (DELETE /api/posts/:id/like). Ai cũng bỏ được lượt thích của chính mình, kể cả khi đã bị khóa hay bài đã
+ * bị ẩn. Chưa thích thì không đổi gì; likeCount chỉ giảm khi thật sự xóa được một lượt thích và không bao giờ âm.
+ * @returns {Promise<{ liked: false, likeCount: number }>}
+ */
+async function unlikePost(userId, rawId) {
+  const id = readPostId(rawId);
+  await transaction(async session => {
+    const { deletedCount } = await PostLike.deleteOne({ postId: id, userId }, { session });
+    if (deletedCount) await Post.updateOne({ _id: id, likeCount: { $gt: 0 } }, { $inc: { likeCount: -1 } }, { session });
+  });
+  return { liked: false, likeCount: await currentLikeCount(id) };
+}
+
+/**
+ * Xóa bài của chính mình (DELETE /api/posts/:id), kèm mọi lượt thích của bài. Báo cáo về bài giữ nguyên (có bản chụp).
+ * Bài của người khác nhận cùng 404 như bài không tồn tại.
+ * @returns {Promise<void>}
+ */
+async function deletePost(userId, rawId) {
+  const id = readPostId(rawId);
+  await transaction(async session => {
+    const deleted = await Post.findOneAndDelete({ _id: id, authorId: userId }, { session });
+    if (!deleted) throw postNotFound();
+    await PostLike.deleteMany({ postId: id }, { session });
+  });
 }
 
 function readText(raw) {
@@ -91,11 +173,7 @@ function presentPost({ post, user, profile, viewerId, liked }) {
  */
 async function createPost(userId, body, { now = new Date() } = {}) {
   const text = readText(body?.text);
-  const eligible = await postEligible(userId, { now });
-  if (!eligible.ok) {
-    const [code, message] = SELF_ERRORS[eligible.reason];
-    throw httpError(403, message, code);
-  }
+  const eligible = await assertEligible(userId, now);
   await assertDailyQuota(userId, now);
   const post = await Post.create({ authorId: userId, text });
   return { post: presentPost({ post, user: eligible.user, profile: eligible.profile, viewerId: userId, liked: false }) };
@@ -154,4 +232,7 @@ async function listByHandle(viewerId, rawHandle, { cursor, now = new Date() } = 
   return listPage(viewerId, { authorId: profile.userId, hiddenAt: null, eventId: null }, cursor, now);
 }
 
-module.exports = { PAGE_SIZE, PER_DAY, postEligible, createPost, listFeed, listByHandle, presentPost, visiblePostsPipeline };
+module.exports = {
+  PAGE_SIZE, PER_DAY, postEligible, createPost, listFeed, listByHandle, likePost, unlikePost, deletePost, presentPost, visiblePostsPipeline,
+  findVisiblePost,
+};
