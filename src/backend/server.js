@@ -47,6 +47,7 @@ app.use("/api/notifications", require("./routes/notificationRoutes"));
 app.use("/api/support", require("./routes/supportRoutes"));
 app.use("/api/community", require("./routes/communityRoutes"));
 app.use("/api/chat", require("./routes/chatRoutes"));
+app.use("/api/posts", require("./routes/postRoutes"));
 app.get('/api/media/images/:imageId', require('./controllers/imageController').read);
 app.get('/api/banks', async (_req, res, next) => {
   try { res.json({ banks: await require('./services/bankService').listBanks() }); } catch (error) { next(error); }

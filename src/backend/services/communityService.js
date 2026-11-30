@@ -10,6 +10,8 @@ const CommunityProfile = require('../models/CommunityProfile');
 const Registration = require('../models/Registration');
 const Block = require('../models/Block');
 const { blockedBetween, senderEligible, inviteTarget } = require('./chatGate');
+const { removeCommunityContent } = require('./postCleanup');
+const transaction = require('./transaction');
 require('../models/EventCategory'); // populate('categoryId') cần model này đã đăng ký
 const { HANDLE_PATTERN, isReservedHandle, foldName, createProfileWithHandle } = require('./communityHandle');
 const { isAtLeastAge, latestBirthday } = require('../lib/age');
@@ -225,9 +227,13 @@ async function saveMine(userId, body, { now = new Date() } = {}) {
   return createOrReuse(userId, fields, user.fullName, now);
 }
 
-// Tắt hồ sơ là xóa hẳn tài liệu (spec D2); không còn hồ sơ thì coi như đã xóa.
+// Tắt hồ sơ là xóa hẳn tài liệu (spec D2), cùng bài đăng và lượt thích của người đó (P20), trong một transaction để
+// không bao giờ còn bài của người đã tắt hồ sơ. Không còn hồ sơ thì coi như đã xóa.
 async function deleteMine(userId) {
-  await CommunityProfile.deleteOne({ userId });
+  await transaction(async session => {
+    await CommunityProfile.deleteOne({ userId }, { session });
+    await removeCommunityContent(userId, session);
+  });
 }
 
 function readPage(raw) {
@@ -261,8 +267,18 @@ function visibleProfilesPipeline(now) {
     { $lookup: { from: User.collection.name, localField: 'userId', foreignField: '_id', as: 'user', pipeline: [{ $project: USER_FIELDS }] } },
     { $lookup: { from: RunnerProfile.collection.name, localField: 'userId', foreignField: 'userId', as: 'runner', pipeline: [{ $project: RUNNER_FIELDS }] } },
     { $set: { user: { $first: '$user' }, runner: { $first: '$runner' } } },
-    { $match: { 'user.status': 'ACTIVE', 'runner.dob': { $lt: new Date(latestBirthday(MIN_AGE, now).getTime() + DAY_MS) } } },
+    { $match: visibleOwnerMatch(now) },
   ];
+}
+
+/**
+ * Điều kiện "chủ hồ sơ xem được" (ACTIVE, đủ 16 tuổi) viết thành $match, cho các pipeline đã nối sẵn `user` và
+ * `runner`. Hồ sơ cộng đồng và bài đăng (postService) dùng chung một chỗ để hai bên không lệch luật.
+ * @param {Date} now Thời điểm tính tuổi.
+ * @returns {object}
+ */
+function visibleOwnerMatch(now) {
+  return { 'user.status': 'ACTIVE', 'runner.dob': { $lt: new Date(latestBirthday(MIN_AGE, now).getTime() + DAY_MS) } };
 }
 
 /**
@@ -314,4 +330,7 @@ async function messageable(viewerId, handle, profile, now) {
   return self.ok && target !== null;
 }
 
-module.exports = { MIN_AGE, canSeeProfile, presentProfile, getMine, saveMine, deleteMine, listProfiles, getProfile, visibleProfilesPipeline };
+module.exports = {
+  MIN_AGE, canSeeProfile, blockedWith, presentProfile, getMine, saveMine, deleteMine, listProfiles, getProfile,
+  visibleProfilesPipeline, visibleOwnerMatch,
+};

@@ -98,4 +98,4 @@ async function assertInviteQuota(senderId, now) {
   }
 }
 
-module.exports = { vnDayStart, messageQuotaPipeline, messageQuotaError, assertDailyMessageQuota, assertInviteQuota, PER_MINUTE, PER_DAY, INVITES_PER_DAY };
+module.exports = { vnDayStart, secondsToNextDay, messageQuotaPipeline, messageQuotaError, assertDailyMessageQuota, assertInviteQuota, PER_MINUTE, PER_DAY, INVITES_PER_DAY };
