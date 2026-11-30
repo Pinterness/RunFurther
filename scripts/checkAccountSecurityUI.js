@@ -4,6 +4,8 @@
 // Script tự tạo hai tài khoản thử (một người chạy, một Super Admin) có hậu tố ngẫu nhiên, và xóa chúng khi xong.
 // Rào chắn: chỉ chạy khi MONGODB_URI trỏ vào 127.0.0.1 hoặc localhost, không bao giờ ghi vào Atlas.
 // Route quên mật khẩu chỉ cho 5 lượt mỗi 15 phút mỗi IP: chạy script quá 5 lần trong 15 phút thì khởi động lại dev:api.
+// /api/auth chung trần 30 lượt mỗi phút: script tự giãn nhịp (paceAuth) nhưng chỉ biết lượt của chính nó, nên hai lần
+// chạy liền nhau phải cách nhau ít nhất 1 phút.
 require('dotenv').config();
 const { chromium, expect: baseExpect } = require('@playwright/test');
 const assert = require('node:assert/strict');
@@ -89,7 +91,18 @@ async function changePassword(page, current, next, confirm = next) {
     created.push(runner._id, admin._id);
     const adminToken = signAccessToken(admin);
     const errors = [];
-    const watch = page => page.on('pageerror', error => errors.push(error.message));
+    // Đếm request tới /api/auth: route này chung một rate limit 30 lượt/phút mỗi IP, nên script phải ở dưới mức đó.
+    const authCalls = [];
+    const watch = page => {
+      page.on('pageerror', error => errors.push(error.message));
+      page.on('request', request => { if (request.url().includes('/api/auth/')) { authCalls.push(Date.now()); if (process.env.DEBUG_AUTH) console.log('AUTH', request.method(), new URL(request.url()).pathname, new URL(page.url()).pathname); } });
+      page.on('response', response => { if (response.status() === 429) errors.push('429 ở ' + response.url()); });
+    };
+    // Ở next dev, React StrictMode chạy effect hai lần nên mỗi lần /account tải gọi /auth/me hai lần; cả script chạm sát
+    // 30 lượt/phút. Trước mỗi bước nặng, chờ tới khi 60 giây gần nhất còn dưới 20 lượt.
+    const paceAuth = async () => {
+      while (authCalls.filter(time => time > Date.now() - 60000).length >= 20) await new Promise(resolve => setTimeout(resolve, 1000));
+    };
 
     // 1. Màn đăng nhập có form quên mật khẩu; gửi xong thấy câu xác nhận, và yêu cầu nằm trong hàng chờ của admin.
     const main = await (await browser.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
@@ -130,6 +143,7 @@ async function changePassword(page, current, next, confirm = next) {
     await expect(otherTab.locator(STATUS)).toContainText('hết hiệu lực');
     assert.equal(await otherTab.evaluate(() => localStorage.getItem('rf_token')), null);
 
+    await paceAuth();
     // 4. Super Admin đặt lại mật khẩu: đăng nhập bằng mật khẩu tạm thì bị đưa thẳng tới khối Bảo mật, trang khác bị chặn.
     const reset = await callApi(`/admin/platform/users/${runner._id}/reset-password`, { method: 'POST', token: adminToken });
     assert.equal(reset.status, 200);
@@ -145,8 +159,109 @@ async function changePassword(page, current, next, confirm = next) {
     await main.goto(base + '/events', { waitUntil: 'networkidle' });
     await expect(main).toHaveURL(/\/events$/);
 
+    await paceAuth();
+    // 5. Super Admin mở tab Người dùng: hàng chờ quên mật khẩu, tìm tài khoản, không có nút thao tác với chính mình.
+    // Yêu cầu ghi thẳng vào DB, không đi qua route công khai, để không tốn lượt rate limit 5 lượt / 15 phút.
+    await PasswordResetRequest.create({ userId: runner._id, email: runner.email, note: 'Gọi lúc 8 giờ tối' });
+    const adminContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    await adminContext.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base });
+    const adminPage = await openWithToken(adminContext, admin);
+    watch(adminPage);
+    await adminPage.goto(base + '/admin', { waitUntil: 'networkidle' });
+    await adminPage.getByRole('button', { name: 'Người dùng', exact: true }).click();
+    const queue = adminPage.getByRole('region', { name: 'Yêu cầu quên mật khẩu' });
+    await expect(queue).toContainText(runner.email);
+    await expect(queue).toContainText('Gọi lúc 8 giờ tối');
+    const search = async text => {
+      await adminPage.getByLabel('Tìm theo email hoặc họ tên').fill(text);
+      await adminPage.getByRole('button', { name: 'Tìm', exact: true }).click();
+    };
+    await search(admin.email);
+    const selfRow = adminPage.getByRole('row', { name: new RegExp(admin.email) });
+    await expect(selfRow).toContainText('Super Admin');
+    await expect(adminPage.locator('.user-admin-table tbody tr')).toHaveCount(1);
+    await expect(selfRow.getByRole('button')).toHaveCount(0);
+
+    await paceAuth();
+    // 6. Khóa người chạy kèm lý do (nút xác nhận chỉ bật khi đã có lý do); tab của người đó bị đưa về đăng nhập.
+    await search(runner.email);
+    const row = adminPage.getByRole('row', { name: new RegExp(runner.email) });
+    await expect(row).toContainText('Hoạt động');
+    await row.getByRole('button', { name: 'Khóa' }).click();
+    let dialog = adminPage.getByRole('dialog');
+    await expect(dialog.getByRole('button', { name: 'Khóa tài khoản' })).toBeDisabled();
+    await dialog.getByLabel('Lý do').fill('Đăng tin bán BIB lừa đảo');
+    await dialog.getByRole('button', { name: 'Khóa tài khoản' }).click();
+    await expect(row).toContainText('Đã khóa');
+    await expect(row).toContainText('Đăng tin bán BIB lừa đảo');
+    await main.goto(base + '/account', { waitUntil: 'networkidle' });
+    await expect(main).toHaveURL(/\/login\?next=%2Faccount/);
+    await expect(main.locator(STATUS)).toContainText('bị khóa');
+    await login(main, runner.email, PASSWORD_3);
+    await expect(main.locator(ALERT)).toContainText('bị khóa');
+
+    await paceAuth();
+    // 7. Mở khóa, rồi đặt lại mật khẩu ngay từ hàng chờ: mật khẩu tạm hiện một lần, có nút Sao chép, đóng là mất.
+    await row.getByRole('button', { name: 'Mở khóa' }).click();
+    dialog = adminPage.getByRole('dialog');
+    await dialog.getByLabel('Lý do').fill('Đã xác minh qua điện thoại');
+    await dialog.getByRole('button', { name: 'Mở khóa tài khoản' }).click();
+    await expect(row).toContainText('Hoạt động');
+    await queue.getByRole('button', { name: 'Đặt lại mật khẩu' }).click();
+    dialog = adminPage.getByRole('dialog');
+    await dialog.getByRole('button', { name: 'Đặt lại mật khẩu' }).click();
+    const shown = dialog.locator('#temporary-password');
+    await expect(shown).toHaveText(/^[A-Za-z0-9_-]{12}$/);
+    const temporary = await shown.textContent();
+    await dialog.getByRole('button', { name: 'Sao chép' }).click();
+    await expect(dialog.getByRole('button', { name: 'Đã sao chép' })).toBeVisible();
+    assert.equal(await adminPage.evaluate(() => navigator.clipboard.readText()), temporary);
+    await dialog.getByRole('button', { name: 'Xong' }).click();
+    await expect(adminPage.locator('#temporary-password')).toHaveCount(0);
+    assert.ok(!(await adminPage.content()).includes(temporary), 'đóng hộp thoại thì mật khẩu tạm không còn trên trang');
+    await expect(queue).toContainText('Không có yêu cầu nào đang chờ');
+
+    await paceAuth();
+    // 8. Người chạy đăng nhập bằng mật khẩu tạm admin vừa báo thì bị buộc đổi.
+    await login(main, runner.email, temporary);
+    await expect(main).toHaveURL(/\/account#security$/);
+    await expect(main.getByRole('heading', { name: 'Đổi mật khẩu để tiếp tục' })).toBeVisible();
+
+    await paceAuth();
+    // 9. Tìm hai lần liên tiếp mà kết quả lần đầu về sau: bảng phải giữ kết quả của lần tìm sau cùng.
+    const slowPage = await openWithToken(adminContext, admin);
+    watch(slowPage);
+    let releaseFirst, held = false;
+    const firstHeld = new Promise(resolve => { releaseFirst = resolve; });
+    await slowPage.route('**/api/admin/platform/users?*', async route => {
+      if (new URL(route.request().url()).searchParams.get('q') === admin.email) { held = true; await firstHeld; }
+      await route.continue();
+    });
+    await slowPage.goto(base + '/admin', { waitUntil: 'networkidle' });
+    await slowPage.getByRole('button', { name: 'Người dùng', exact: true }).click();
+    await expect(slowPage.locator('.user-admin-table tbody tr').first()).toBeVisible();
+    const slowSearch = async text => {
+      await slowPage.getByLabel('Tìm theo email hoặc họ tên').fill(text);
+      await slowPage.getByLabel('Tìm theo email hoặc họ tên').press('Enter');
+    };
+    await slowSearch(admin.email);
+    await expect.poll(() => held).toBe(true);
+    await slowSearch(runner.email);
+    await expect(slowPage.getByRole('row', { name: new RegExp(runner.email) })).toBeVisible();
+    releaseFirst();
+    await slowPage.waitForTimeout(800);
+    await expect(slowPage.locator('.user-admin-table tbody tr')).toHaveCount(1);
+    await expect(slowPage.getByRole('row', { name: new RegExp(runner.email) })).toBeVisible();
+    await slowPage.close();
+
+    // 10. Khổ điện thoại: tab Người dùng không làm cả trang cuộn ngang (bảng cuộn trong khung riêng).
+    await adminPage.setViewportSize({ width: 390, height: 844 });
+    const overflow = await adminPage.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    assert.ok(overflow <= 0, `tab Người dùng cuộn ngang ${overflow}px ở 390px`);
+
+    console.log(`Số request /api/auth: ${authCalls.length}, nhiều nhất trong 60 giây: ${Math.max(...authCalls.map(t => authCalls.filter(u => u >= t && u < t + 60000).length))}`);
     assert.deepEqual(errors, []);
-    console.log('PASS: quên mật khẩu gửi được yêu cầu; đổi mật khẩu (sai mật khẩu cũ không bị đăng xuất, xác nhận không khớp, đổi đúng nhận token mới); tab khác cầm token cũ bị đưa về đăng nhập; mật khẩu tạm buộc đổi trước khi vào trang khác.');
+    console.log('PASS: quên mật khẩu gửi được yêu cầu; đổi mật khẩu (sai mật khẩu cũ không bị đăng xuất, xác nhận không khớp, đổi đúng nhận token mới); tab khác cầm token cũ bị đưa về đăng nhập; mật khẩu tạm buộc đổi trước khi vào trang khác; Super Admin thấy hàng chờ, tìm tài khoản, không thao tác được với chính mình, khóa có lý do làm người đang dùng bị đưa về đăng nhập, mở khóa, đặt lại mật khẩu từ hàng chờ hiện mật khẩu tạm một lần có nút Sao chép; 390px không cuộn ngang.');
   } finally {
     await browser.close();
     if (created.length) {
