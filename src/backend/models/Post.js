@@ -24,6 +24,8 @@ const postSchema = new mongoose.Schema(
 // Bảng tin chung: mới nhất trước, _id phá hòa. Bài trên một hồ sơ: lọc theo tác giả rồi cùng thứ tự đó.
 postSchema.index({ createdAt: -1, _id: -1 });
 postSchema.index({ authorId: 1, createdAt: -1, _id: -1 });
+// Diễn đàn của một giải (P27): đi thẳng vào bài của giải đó thay vì quét bảng tin chung rồi lọc.
+postSchema.index({ eventId: 1, createdAt: -1, _id: -1 });
 
 module.exports = mongoose.models.Post || mongoose.model('Post', postSchema);
 module.exports.TEXT_MAX = TEXT_MAX;

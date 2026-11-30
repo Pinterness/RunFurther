@@ -9,8 +9,14 @@ const errorCodes = require('../lib/errorCodes');
 
 // ?feed=following: chỉ bài của người mình theo dõi (P27); không có ?feed là bảng tin chung.
 exports.feed = handle(async (req, res) => {
-  const { feed } = req.query;
+  const { feed, eventId } = req.query;
   if (feed !== undefined && feed !== 'following') throw httpError(400, 'Bảng tin không hợp lệ.', errorCodes.POST_INVALID);
+  // ?eventId=: diễn đàn của một giải (P27); không đi cùng feed=following.
+  if (eventId !== undefined) {
+    if (feed !== undefined) throw httpError(400, 'Không xem diễn đàn giải cùng bảng tin đang theo dõi được.', errorCodes.POST_INVALID);
+    res.json(await posts.listForum(req.userId, eventId, { cursor: req.query.cursor }));
+    return;
+  }
   const authors = feed === 'following' ? await follows.followeesOf(req.userId) : undefined;
   res.json(await posts.listFeed(req.userId, { cursor: req.query.cursor, authors }));
 });

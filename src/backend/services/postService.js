@@ -13,6 +13,8 @@ const ChatMember = require('../models/ChatMember');
 const Post = require('../models/Post');
 const PostLike = require('../models/PostLike');
 const PostComment = require('../models/PostComment');
+const Event = require('../models/Event');
+const Registration = require('../models/Registration');
 const { TEXT_MAX } = require('../models/Post');
 const { HANDLE_PATTERN } = require('../models/CommunityProfile');
 const { MIN_AGE, canSeeProfile, blockedWith, visibleOwnerMatch } = require('./communityService');
@@ -196,11 +198,13 @@ function presentPost({ post, user, profile, viewerId, liked }) {
  */
 async function createPost(userId, body, { now = new Date() } = {}) {
   const text = readText(body?.text);
+  const eventId = body?.eventId === undefined || body?.eventId === null ? null : readEventId(body.eventId);
   const eligible = await assertEligible(userId, now);
+  if (eventId) await assertForumOpen(eventId);
   const post = await transaction(async session => {
     await touchProfile(userId, now, session);
     await takeDailySlot(userId, now, session);
-    const [created] = await Post.create([{ authorId: userId, text }], { session });
+    const [created] = await Post.create([{ authorId: userId, text, eventId }], { session });
     return created;
   });
   return { post: presentPost({ post, user: eligible.user, profile: eligible.profile, viewerId: userId, liked: false }) };
@@ -223,18 +227,49 @@ function visiblePostsPipeline(match, now, limit) {
   ];
 }
 
-async function listPage(viewerId, match, rawCursor, now) {
+// decorate (tùy chọn): nhận các bài của trang, trả hàm thêm trường cho từng bài (ví dụ "registered" của diễn đàn).
+async function listPage(viewerId, match, rawCursor, now, decorate) {
   const cursor = decodeCursor(rawCursor);
   const rows = await Post.aggregate(visiblePostsPipeline({ ...match, ...cursorFilter(cursor) }, now, PAGE_SIZE + 1));
   const shown = rows.slice(0, PAGE_SIZE);
-  const likes = shown.length
-    ? await PostLike.find({ userId: viewerId, postId: { $in: shown.map(row => row._id) } }).select({ postId: 1 }).lean()
-    : [];
+  const [likes, extra] = await Promise.all([
+    shown.length ? PostLike.find({ userId: viewerId, postId: { $in: shown.map(row => row._id) } }).select({ postId: 1 }).lean() : [],
+    decorate ? decorate(shown) : () => ({}),
+  ]);
   const liked = new Set(likes.map(like => String(like.postId)));
   return {
-    posts: shown.map(row => presentPost({ post: row, user: row.user, profile: row.profile, viewerId, liked: liked.has(String(row._id)) })),
+    posts: shown.map(row => ({ ...presentPost({ post: row, user: row.user, profile: row.profile, viewerId, liked: liked.has(String(row._id)) }), ...extra(row) })),
     nextCursor: rows.length > PAGE_SIZE ? encodeCursor(shown[shown.length - 1]) : null,
   };
+}
+
+function readEventId(raw) {
+  if (typeof raw !== 'string' || !OBJECT_ID.test(raw)) throw httpError(400, 'Giải không hợp lệ.', errorCodes.POST_INVALID);
+  return new mongoose.Types.ObjectId(raw);
+}
+
+// Diễn đàn chỉ nhận bài khi giải đang công bố: không nháp, không bị hủy, không bị Super Admin ẩn hay tạm ngừng.
+async function assertForumOpen(eventId) {
+  const open = await Event.exists({ _id: eventId, status: { $nin: ['DRAFT', 'CANCELLED'] }, 'moderation.state': 'ACTIVE' });
+  if (!open) throw httpError(404, 'Không tìm thấy giải, hoặc giải không còn nhận thảo luận.', errorCodes.POST_NOT_FOUND);
+}
+
+/**
+ * Diễn đàn của một giải (GET /api/posts?eventId=, P27): bài gắn giải đó, bỏ người có Block với người xem. Mỗi bài có
+ * `registered`: tác giả đang có vé (chưa hủy) của giải này.
+ * @returns {Promise<{ posts: object[], nextCursor: string | null }>}
+ */
+async function listForum(viewerId, rawEventId, { cursor, now = new Date() } = {}) {
+  const eventId = readEventId(rawEventId);
+  const hidden = await blockedWith(viewerId);
+  const match = { eventId, hiddenAt: null, ...(hidden.length ? { authorId: { $nin: hidden } } : {}) };
+  return listPage(viewerId, match, cursor, now, async rows => {
+    const holders = rows.length
+      ? await Registration.find({ eventId, userId: { $in: rows.map(row => row.authorId) }, status: { $ne: 'CANCELLED' } }).distinct('userId')
+      : [];
+    const registered = new Set(holders.map(String));
+    return row => ({ registered: registered.has(String(row.authorId)) });
+  });
 }
 
 /**
@@ -263,5 +298,5 @@ async function listByHandle(viewerId, rawHandle, { cursor, now = new Date() } = 
 
 module.exports = {
   PAGE_SIZE, PER_DAY, postEligible, createPost, listFeed, listByHandle, likePost, unlikePost, deletePost, presentPost, visiblePostsPipeline,
-  findVisiblePost, assertEligible, touchProfile, takeDailySlot, readPostId, postNotFound,
+  listForum, findVisiblePost, assertEligible, touchProfile, takeDailySlot, readPostId, postNotFound,
 };
