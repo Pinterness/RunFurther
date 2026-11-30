@@ -38,16 +38,16 @@ async function register(req, res, next) {
     const phone = typeof req.body.phone === 'string' ? req.body.phone.trim() : undefined;
 
     if (!email || !fullName || !password) {
-      throw createHttpError(400, 'email, password, and fullName are required.');
+      throw createHttpError(400, 'Vui lòng nhập email, mật khẩu và họ tên.');
     }
 
     if (password.length < PASSWORD_MIN_LENGTH) {
-      throw createHttpError(400, `password must contain at least ${PASSWORD_MIN_LENGTH} characters.`);
+      throw createHttpError(400, `Mật khẩu phải có ít nhất ${PASSWORD_MIN_LENGTH} ký tự.`);
     }
 
     const existingUser = await User.exists({ email });
     if (existingUser) {
-      throw createHttpError(409, 'An account with this email already exists.');
+      throw createHttpError(409, 'Email này đã có tài khoản. Hãy đăng nhập hoặc dùng email khác.');
     }
 
     const passwordHash = await hashPassword(password);
@@ -63,7 +63,7 @@ async function register(req, res, next) {
     return res.status(201).json({ token, user: serializeUser(user) });
   } catch (error) {
     if (error.code === 11000) {
-      return next(createHttpError(409, 'An account with this email already exists.'));
+      return next(createHttpError(409, 'Email này đã có tài khoản. Hãy đăng nhập hoặc dùng email khác.'));
     }
     return next(error);
   }
@@ -75,14 +75,14 @@ async function login(req, res, next) {
     const password = typeof req.body.password === 'string' ? req.body.password : '';
 
     if (!email || !password) {
-      throw createHttpError(400, 'email and password are required.');
+      throw createHttpError(400, 'Vui lòng nhập email và mật khẩu.');
     }
 
     const user = await User.findOne({ email }).select('+passwordHash');
     const passwordMatches = user && (await bcrypt.compare(password, user.passwordHash));
 
     if (!passwordMatches) {
-      throw createHttpError(401, 'Invalid email or password.');
+      throw createHttpError(401, 'Email hoặc mật khẩu không đúng.');
     }
 
     // Chỉ báo bị khóa khi đã đúng mật khẩu, để người lạ không dò được tài khoản nào đang bị khóa.
@@ -99,7 +99,7 @@ async function getCurrentUser(req, res, next) {
   try {
     const user = await User.findById(req.userId);
     if (!user) {
-      throw createHttpError(404, 'User not found.');
+      throw createHttpError(404, 'Không tìm thấy tài khoản.');
     }
 
     const profile = await RunnerProfile.findOne({ userId: user._id });

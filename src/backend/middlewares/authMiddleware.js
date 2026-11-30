@@ -28,29 +28,29 @@ function getEventId(req) {
 async function verifyUserToken(req, res, next) {
   const token = getBearerToken(req);
   if (!token) {
-    return res.status(401).json({ message: 'Authentication token is required.' });
+    return res.status(401).json({ message: 'Vui lòng đăng nhập để tiếp tục.' });
   }
 
   if (!process.env.JWT_SECRET) {
-    return res.status(500).json({ message: 'JWT authentication is not configured.' });
+    return res.status(500).json({ message: 'Máy chủ chưa cấu hình đăng nhập.' });
   }
 
   try {
     const payload = jwt.verify(token, process.env.JWT_SECRET);
     const user = await User.findById(payload.sub).select('_id systemRole status passwordChangedAt');
-    if (!user) return res.status(401).json({ message: 'User account is inactive or unavailable.' });
+    if (!user) return res.status(401).json({ message: 'Tài khoản không còn tồn tại. Vui lòng đăng nhập lại.' });
     if (user.status !== 'ACTIVE') {
       return res.status(401).json({ message: 'Tài khoản của bạn đã bị khóa. Liên hệ quản trị viên qua trang Hỗ trợ nếu cần.', code: errorCodes.AUTH_ACCOUNT_LOCKED });
     }
     if (isTokenRevoked(payload, user.passwordChangedAt)) {
-      return res.status(401).json({ message: 'Phiên đăng nhập đã hết hiệu lực vì mật khẩu vừa thay đổi. Vui lòng đăng nhập lại.', code: errorCodes.AUTH_TOKEN_REVOKED });
+      return res.status(401).json({ message: 'Phiên đăng nhập đã hết hiệu lực vì mật khẩu vừa thay đổi hoặc tài khoản từng bị khóa. Vui lòng đăng nhập lại.', code: errorCodes.AUTH_TOKEN_REVOKED });
     }
     req.currentUser = user;
     req.user = payload;
     req.userId = payload.sub || payload.userId || payload.id;
     return next();
   } catch (_error) {
-    return res.status(401).json({ message: 'Invalid or expired authentication token.' });
+    return res.status(401).json({ message: 'Phiên đăng nhập không hợp lệ hoặc đã hết hạn. Vui lòng đăng nhập lại.' });
   }
 }
 
