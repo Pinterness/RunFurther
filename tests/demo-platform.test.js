@@ -5,6 +5,7 @@ const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
+const jwt = require('jsonwebtoken');
 process.env.JWT_SECRET = 'isolated-demo-platform-test-secret';
 const { app } = require('../src/backend/server');
 const User = require('../src/backend/models/User');
@@ -21,7 +22,10 @@ const CommunityProfile = require('../src/backend/models/CommunityProfile');
 const EventImage = require('../src/backend/models/EventImage');
 const { DEMO_BANNERS, bannerCaption } = require('../src/lib/imageCredits.cjs');
 const { createBackendHarness } = require('./helpers/backendHarness');
-const { seedDemoPlatform, ACCOUNTS, EVENTS, COMMUNITY, vnAt } = require('../scripts/seedDemoPlatform');
+const { seedDemoPlatform, ACCOUNTS, EVENTS, COMMUNITY, POSTS, vnAt } = require('../scripts/seedDemoPlatform');
+const Post = require('../src/backend/models/Post');
+const PostLike = require('../src/backend/models/PostLike');
+const PostReport = require('../src/backend/models/PostReport');
 
 const harness = createBackendHarness({ app, dbName: 'runfurther_demo_platform', monitorCommands: true });
 const PASSWORD = 'mat-khau-demo-nen-tang';
@@ -55,7 +59,7 @@ async function writesDuring(action) {
   return { outcome, writes: names.filter(name => WRITES.has(name)) };
 }
 async function counts() {
-  const models = [User, Organization, OrganizerApplication, Event, EventCategory, EventAccount, Registration, Booking, VolunteerApplication, SupportTicket, CommunityProfile, EventImage];
+  const models = [User, Organization, OrganizerApplication, Event, EventCategory, EventAccount, Registration, Booking, VolunteerApplication, SupportTicket, CommunityProfile, EventImage, Post, PostLike, PostReport];
   return Object.fromEntries(await Promise.all(models.map(async model => [model.modelName, await model.countDocuments()])));
 }
 
@@ -64,7 +68,7 @@ test('chạy thử chỉ đọc: báo sẽ tạo gì, không gửi lệnh ghi n�
   assert.equal(outcome instanceof Error, false, String(outcome?.message));
   assert.deepEqual(writes, []);
   assert.equal(outcome.mode, 'DRY_RUN');
-  assert.ok(outcome.steps.length >= ACCOUNTS.length + EVENTS.length + COMMUNITY.length);
+  assert.ok(outcome.steps.length >= ACCOUNTS.length + EVENTS.length + COMMUNITY.length + POSTS.length);
   assert.ok(outcome.steps.every(step => step.result === 'sẽ tạo'), JSON.stringify(outcome.steps.filter(step => step.result !== 'sẽ tạo')));
 });
 
@@ -175,6 +179,15 @@ test('chạy thật dựng đủ các trạng thái; chạy lại không tạo t
   const tickets = await SupportTicket.find({ userId: { $in: users.map(user => user._id) } }).lean();
   assert.deepEqual(tickets.map(item => item.status).sort(), ['CLOSED', 'OPEN']);
   assert.equal(await CommunityProfile.countDocuments({ userId: { $in: users.map(user => user._id) } }), COMMUNITY.length);
+  // Bảng tin có bài thật của người đã bật hồ sơ, có lượt thích, và một báo cáo đang chờ trong hàng chờ /admin/posts.
+  assert.equal(await Post.countDocuments({ authorId: { $in: users.map(user => user._id) } }), POSTS.length);
+  assert.equal(await PostLike.countDocuments(), POSTS.reduce((sum, item) => sum + (item.likes?.length ?? 0), 0));
+  const likeTotal = (await Post.find().select({ likeCount: 1 }).lean()).reduce((sum, item) => sum + item.likeCount, 0);
+  assert.equal(likeTotal, await PostLike.countDocuments());
+  assert.deepEqual((await PostReport.find().lean()).map(item => item.status), ['OPEN']);
+  const seededFeed = await harness.request('/posts', { as: { token: jwt.sign({ sub: String(users[0]._id) }, process.env.JWT_SECRET) } });
+  assert.equal(seededFeed.status, 200);
+  assert.ok(seededFeed.body.posts.length >= Math.min(POSTS.length, 20));
 
   const listed = (await harness.request('/events?upcoming=true&limit=50')).body.events.map(item => item.slug);
   assert.ok(listed.includes(SLUG.suongSom) && listed.includes(SLUG.daLat));
