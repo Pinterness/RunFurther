@@ -12,8 +12,8 @@
 // - Chỉ ghi kết quả, check-in cho vé của chính tài khoản demo. Không ghi đè quyết định kiểm duyệt của Super Admin.
 // - Thiếu --apply thì chỉ chạy thử: chỉ đọc, không ghi gì. Mọi kiểm tra (email, tổ chức, giải thuộc ai, mật khẩu, tài
 //   khoản Super Admin) chạy xong trước lệnh ghi đầu tiên.
-// - Chỉ dùng email @example.com, slug bắt đầu bằng demo-, tên giải và tên tổ chức có "(Demo)". Email hay slug demo đã
-//   thuộc người khác thì dừng, không đụng dữ liệu của họ. Không tạo Super Admin.
+// - Chỉ dùng email @example.com và slug bắt đầu bằng demo- (dấu hiệu để nhận ra và gỡ dữ liệu demo; tên hiển thị không
+//   ghi "Demo" theo quyết định 30-11). Email hay slug demo đã thuộc người khác thì dừng. Không tạo Super Admin.
 // - Chạy lại không nhân đôi: từng phần tự kiểm "đã có chưa".
 //
 // Dùng (sao lưu Atlas trước, DEPLOYMENT.md mục 9):
@@ -22,10 +22,16 @@
 // Biến môi trường khi --apply: DEMO_PASSWORD (mật khẩu chung, ít nhất 12 ký tự), SEED_ADMIN_EMAIL và
 // SEED_ADMIN_PASSWORD (tài khoản Super Admin có sẵn, để duyệt đơn ban tổ chức, ẩn một giải và trả lời phiếu hỗ trợ).
 const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
 const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
 
 const PASSWORD_MIN_LENGTH = 12;
+const { DEMO_BANNERS } = require('../src/lib/imageCredits.cjs');
+const bannerPath = slug => path.join(__dirname, 'demo-assets', slug + '.webp');
+// Trạng thái cổng nhân sự nhận phát kit/check-in (khớp operatingStatuses của backend).
+const OPERATING_STATUSES = Object.freeze(['PUBLISHED', 'REGISTRATION_OPEN', 'REGISTRATION_CLOSED']);
 const DAY = 24 * 3600 * 1000;
 const HOUR = 3600 * 1000;
 const VN_OFFSET = 7 * HOUR;
@@ -71,68 +77,95 @@ const ACCOUNTS = Object.freeze([
 
 // Đơn xin làm ban tổ chức và kết quả duyệt mong muốn.
 const APPLICATIONS = Object.freeze([
-  { owner: 'btc.hanoi', status: 'APPROVED', organizationName: 'CLB Chạy Bình Minh (Demo)', description: 'Câu lạc bộ chạy sáng ở Hà Nội, tổ chức giải cộng đồng miễn phí. Dữ liệu demo.' },
-  { owner: 'btc.saigon', status: 'APPROVED', organizationName: 'Nhịp Chạy Phương Nam (Demo)', description: 'Nhóm chạy ở TP.HCM, hay tổ chức giải chạy đêm. Dữ liệu demo.' },
-  { owner: 'ungvien', status: 'PENDING', organizationName: 'Nhóm Chạy Biên Hòa (Demo)', description: 'Muốn tổ chức giải 5K gây quỹ cho trường học. Dữ liệu demo.' },
-  { owner: 'tuchoi', status: 'REJECTED', organizationName: 'Giải Chạy Thử Nghiệm (Demo)', description: 'Chưa có kế hoạch tổ chức cụ thể. Dữ liệu demo.',
+  { owner: 'btc.hanoi', status: 'APPROVED', organizationName: 'CLB Chạy Bình Minh', description: 'Câu lạc bộ chạy ở Hà Nội, tổ chức giải đường phố và giải trail.' },
+  { owner: 'btc.saigon', status: 'APPROVED', organizationName: 'Nhịp Chạy Phương Nam', description: 'Nhóm chạy ở TP.HCM, hay tổ chức giải chạy đêm.' },
+  { owner: 'ungvien', status: 'PENDING', organizationName: 'Nhóm Chạy Biên Hòa', description: 'Muốn tổ chức giải 5K gây quỹ cho trường học.' },
+  { owner: 'tuchoi', status: 'REJECTED', organizationName: 'Giải Chạy Thử Nghiệm', description: 'Chưa có kế hoạch tổ chức cụ thể.',
     reason: 'Đơn chưa có thông tin ban tổ chức, địa điểm và giấy phép. Bạn bổ sung rồi gửi lại nhé.' },
 ]);
 
 const ORGS = Object.freeze([
-  { key: 'hanoi', owner: 'btc.hanoi', slug: 'demo-clb-chay-binh-minh', name: 'CLB Chạy Bình Minh (Demo)' },
-  { key: 'saigon', owner: 'btc.saigon', slug: 'demo-nhip-chay-phuong-nam', name: 'Nhịp Chạy Phương Nam (Demo)' },
+  { key: 'hanoi', owner: 'btc.hanoi', slug: 'demo-clb-chay-binh-minh', name: 'CLB Chạy Bình Minh' },
+  { key: 'saigon', owner: 'btc.saigon', slug: 'demo-nhip-chay-phuong-nam', name: 'Nhịp Chạy Phương Nam' },
 ]);
 
-const cat = (code, name, distance, price, quotaTotal) => ({ code, name, distance, price, quotaTotal });
-// Mốc đăng ký và ngày chạy theo "now" lúc chạy (số ngày, âm là đã qua): mở đăng ký 09:00, đóng 23:59, chạy lúc `raceClock`.
-const window = (start, end, race, raceClock = '05:00') => now => ({
-  registrationStart: vnAt(now, start, '09:00'), registrationEnd: vnAt(now, end, '23:59'), raceDate: vnAt(now, race, raceClock),
-});
+// Tuổi tối thiểu và giờ giới hạn theo cự ly, như giải cộng đồng thật (backend kiểm tuổi lúc giữ chỗ).
+function rulesFor(distance) {
+  if (distance <= 3) return { minAge: 7, cutOffTimeMinutes: 45 };
+  if (distance <= 5) return { minAge: 10, cutOffTimeMinutes: 60 };
+  if (distance <= 10) return { minAge: 14, cutOffTimeMinutes: 100 };
+  if (distance <= 21) return { minAge: 16, cutOffTimeMinutes: 210 };
+  return { minAge: 18, cutOffTimeMinutes: 480 };
+}
+const cat = (code, name, distance, price, quotaTotal) => ({ code, name, distance, price, quotaTotal, rules: rulesFor(distance) });
+
+// Số ngày tới thứ `weekday` (giờ Việt Nam; 0 = Chủ nhật, 6 = thứ Bảy) gần nhất mà cách hôm nay ít nhất `minDays`;
+// `minDays` âm thì lùi về quá khứ, lấy ngày gần nhất đã qua ít nhất |minDays| ngày.
+function weekdayOffset(now, minDays, weekday) {
+  const today = new Date(now.getTime() + VN_OFFSET).getUTCDay();
+  const step = minDays >= 0 ? 1 : -1;
+  let days = minDays;
+  while ((((today + days) % 7) + 7) % 7 !== weekday) days += step;
+  return days;
+}
+// Lịch một giải: ngày chạy là thứ `weekday` (mặc định Chủ nhật) đầu tiên sau ít nhất `raceAfter` ngày, lúc `clock`;
+// mở đăng ký 09:00 ngày `open` (tính từ hôm nay); đóng 23:59, `closeBefore` ngày trước ngày chạy.
+const plan = ({ open, closeBefore, raceAfter, weekday = 0, clock = '05:00' }) => now => {
+  const race = weekdayOffset(now, raceAfter, weekday);
+  return { registrationStart: vnAt(now, open, '09:00'), registrationEnd: vnAt(now, race - closeBefore, '23:59'), raceDate: vnAt(now, race, clock) };
+};
 
 // Mỗi giải: mốc ngày lúc dựng (open), trạng thái cuối và mốc ngày cuối (final). Giải cần vé thì dựng lúc còn mở đăng
-// ký, đặt vé, rồi mới chuyển sang trạng thái và mốc ngày cuối (backend chỉ kiểm thứ tự các mốc). Giải đang mở thì mọi
-// cự ly miễn phí; số suất cỡ giải cộng đồng. Giải đang mở chạy sớm nhất để đứng đầu trang chủ.
+// ký, đặt vé, phát kit, rồi mới chuyển sang trạng thái và mốc ngày cuối (backend chỉ kiểm thứ tự các mốc). Giải đang mở
+// thì mọi cự ly miễn phí. Tình nguyện viên là người không có vé ở giải đó. Check-in làm sáng ngày chạy, nên giải sắp
+// chạy chỉ mới phát kit (check-in để demo trực tiếp).
 const EVENTS = Object.freeze([
-  { slug: 'demo-dem-pho-10k-2026', name: 'Đêm Phố 10K 2026 (Demo)', org: 'saigon', city: 'TP. Hồ Chí Minh', venue: 'Phố đi bộ Nguyễn Huệ',
-    open: window(-10, 7, 9, '19:30'), status: 'REGISTRATION_OPEN',
+  { slug: 'demo-dem-pho-10k-2026', name: 'Đêm Phố 10K 2026', org: 'saigon', city: 'TP. Hồ Chí Minh', venue: 'Khu đô thị Sala, Thủ Thiêm',
+    open: plan({ open: -10, closeBefore: 3, raceAfter: 7, weekday: 6, clock: '19:30' }), status: 'REGISTRATION_OPEN',
     categories: [cat('5K', '5K đêm', 5, 0, 40), cat('10K', '10K đêm', 10, 0, 60)],
-    tickets: [['runner03', '5K'], ['runner05', '5K'], ['runner12', '5K'], ['runner10', '10K'], ['runner11', '10K']],
-    volunteers: [['runner10', 'PENDING', 'VOLUNTEER'], ['runner11', 'APPROVED', 'CHECKIN'], ['runner12', 'REJECTED', 'WATER_STATION']],
-    volunteerNote: { APPROVED: 'Hẹn bạn ở cổng A lúc 18 giờ 30.', REJECTED: 'Trạm nước đã đủ người. Hẹn bạn giải sau.' } },
-  { slug: 'demo-nhip-cau-truong-tien-21k', name: 'Nhịp Cầu Trường Tiền 21K (Demo)', org: 'hanoi', city: 'Huế', venue: 'Cầu Trường Tiền',
-    open: window(-10, 5, 16), status: 'REGISTRATION_CLOSED', final: window(-10, -1, 16),
+    tickets: [['runner03', '5K'], ['runner05', '5K'], ['runner12', '5K'], ['runner07', '10K'], ['runner11', '10K']],
+    volunteers: [['runner10', 'PENDING', 'VOLUNTEER'], ['runner08', 'APPROVED', 'CHECKIN'], ['runner06', 'REJECTED', 'WATER_STATION']],
+    volunteerNote: { APPROVED: 'Hẹn bạn ở cổng A lúc 17 giờ 30.', REJECTED: 'Trạm nước đã đủ người. Hẹn bạn giải sau.' } },
+  { slug: 'demo-nhip-cau-truong-tien-21k', name: 'Nhịp Cầu Trường Tiền 21K', org: 'hanoi', city: 'Huế', venue: 'Cầu Trường Tiền',
+    open: plan({ open: -20, closeBefore: 1, raceAfter: 2 }), status: 'REGISTRATION_CLOSED',
+    final: now => ({ ...plan({ open: -40, closeBefore: 7, raceAfter: 2 })(now), registrationEnd: vnAt(now, -1, '23:59') }),
     categories: [cat('10K', '10K', 10, 0, 30), cat('21K', 'Bán marathon 21K', 21, 0, 30)],
     tickets: [['runner01', '21K'], ['runner02', '10K'], ['runner04', '10K'], ['runner06', '21K'], ['runner08', '10K']],
-    staff: [['Cổng A', 'CHECKIN'], ['Quầy race-kit', 'RACE_KIT']], checkin: ['runner01', 'runner02'], kit: ['runner01', 'runner02', 'runner04'] },
-  { slug: 'demo-suong-som-ha-noi-10k-2027', name: 'Sương Sớm Hà Nội 10K 2027 (Demo)', org: 'hanoi', city: 'Hà Nội', venue: 'Đường Thanh Niên',
-    open: window(-3, 30, 40), status: 'REGISTRATION_OPEN',
-    categories: [cat('3K', 'Gia đình 3K', 3, 0, 60), cat('10K', '10K', 10, 0, 80), cat('21K', 'Bán marathon 21K', 21, 0, 50), cat('5K', '5K Thiện nguyện (giới hạn)', 5, 0, 3)],
+    staff: [['Cổng A', 'CHECKIN'], ['Quầy race-kit', 'RACE_KIT']], kit: ['runner01', 'runner02', 'runner04'] },
+  { slug: 'demo-suong-som-ha-noi-10k-2027', name: 'Sương Sớm Hà Nội Run 2027', org: 'hanoi', city: 'Hà Nội', venue: 'Hồ Tây (xuất phát đường Thanh Niên)',
+    open: plan({ open: -3, closeBefore: 10, raceAfter: 40 }), status: 'REGISTRATION_OPEN',
+    categories: [cat('3K', 'Gia đình 3K', 3, 0, 60), cat('10K', '10K', 10, 0, 80), cat('21K', 'Bán marathon 21K', 21, 0, 50), cat('5K', '5K Suất mời CLB', 5, 0, 3)],
     tickets: [['runner01', '3K'], ['runner02', '3K'], ['runner04', '3K'], ['runner05', '10K'], ['runner06', '10K'], ['runner11', '21K'],
       ['runner07', '5K'], ['runner08', '5K'], ['runner09', '5K']] },
-  { slug: 'demo-bien-xanh-quy-nhon-10k', name: 'Biển Xanh Quy Nhơn 10K (Demo)', org: 'saigon', city: 'Quy Nhơn', venue: 'Đường Xuân Diệu ven biển',
-    open: window(-1, 1, 2), status: 'COMPLETED', final: window(-40, -10, -7),
+  { slug: 'demo-bien-xanh-quy-nhon-10k', name: 'Biển Xanh Quy Nhơn 10K', org: 'saigon', city: 'Quy Nhơn', venue: 'Đường Xuân Diệu ven biển',
+    open: plan({ open: -1, closeBefore: 1, raceAfter: 2 }), status: 'COMPLETED', final: plan({ open: -45, closeBefore: 5, raceAfter: -7 }),
     categories: [cat('5K', '5K', 5, 0, 30), cat('10K', '10K', 10, 0, 30)],
     tickets: [['runner01', '10K'], ['runner02', '10K'], ['runner05', '10K'], ['runner06', '10K'], ['runner09', '10K'],
       ['runner03', '5K'], ['runner04', '5K'], ['runner07', '5K'], ['runner08', '5K'], ['runner10', '5K']],
+    staff: [['Cổng xuất phát', 'CHECKIN'], ['Quầy race-kit', 'RACE_KIT']],
+    // runner10 nhận kit nhưng không xuất phát (DNS): không check-in, không có kết quả.
+    kit: ['runner01', 'runner02', 'runner05', 'runner06', 'runner09', 'runner03', 'runner04', 'runner07', 'runner08', 'runner10'],
+    checkin: ['runner01', 'runner02', 'runner05', 'runner06', 'runner09', 'runner03', 'runner04', 'runner07', 'runner08'],
     // Chip time viết tay: nam nữ ở cả hai cự ly, không tăng đều theo thứ tự đăng ký.
     results: { runner01: '0:48:12', runner02: '0:55:47', runner05: '0:44:58', runner06: '1:02:15', runner09: '0:51:30',
-      runner03: '0:26:41', runner04: '0:31:09', runner07: '0:23:55', runner08: '0:29:33', runner10: '0:35:20' } },
-  { slug: 'demo-rung-thong-da-lat-trail-2027', name: 'Rừng Thông Đà Lạt Trail 2027 (Demo)', org: 'hanoi', city: 'Đà Lạt', venue: 'Hồ Tuyền Lâm',
-    open: window(20, 70, 98), status: 'PUBLISHED', categories: [cat('21K', 'Trail 21K', 21, 550000, 120), cat('42K', 'Trail 42K', 42, 850000, 60)] },
-  { slug: 'demo-bo-ho-xuan-2027', name: 'Bờ Hồ Xuân 2027 (Demo)', org: 'hanoi', city: 'Hà Nội', venue: 'Hồ Hoàn Kiếm',
-    open: window(30, 80, 100), status: 'DRAFT', categories: [cat('5K', '5K', 5, 100000, 100)] },
-  { slug: 'demo-gio-bien-vung-tau-10k', name: 'Gió Biển Vũng Tàu 10K (Demo)', org: 'saigon', city: 'Vũng Tàu', venue: 'Bãi Sau',
-    open: window(-5, 20, 30), status: 'CANCELLED', categories: [cat('10K', '10K', 10, 200000, 100)] },
-  { slug: 'demo-can-gio-rung-ngap-man-half', name: 'Cần Giờ Rừng Ngập Mặn Half (Demo)', org: 'saigon', city: 'TP. Hồ Chí Minh', venue: 'Khu dự trữ sinh quyển Cần Giờ',
-    open: window(10, 50, 60), status: 'PUBLISHED', categories: [cat('21K', 'Bán marathon 21K', 21, 400000, 150)],
-    hidden: 'Ban tổ chức chưa gửi giấy phép tổ chức giải chạy trên đường công cộng (dữ liệu demo).' },
+      runner03: '0:26:41', runner04: '0:31:09', runner07: '0:23:55', runner08: '0:29:33' } },
+  { slug: 'demo-rung-thong-da-lat-trail-2027', name: 'Rừng Thông Đà Lạt Trail 2027', org: 'hanoi', city: 'Đà Lạt', venue: 'Hồ Tuyền Lâm',
+    open: plan({ open: 20, closeBefore: 28, raceAfter: 98 }), status: 'PUBLISHED',
+    categories: [cat('21K', 'Trail 21K', 21, 550000, 120), cat('42K', 'Trail 42K', 42, 850000, 60)] },
+  { slug: 'demo-bo-ho-xuan-2027', name: 'Bờ Hồ Xuân 2027', org: 'hanoi', city: 'Hà Nội', venue: 'Hồ Hoàn Kiếm',
+    open: plan({ open: 30, closeBefore: 7, raceAfter: 100 }), status: 'DRAFT', categories: [cat('5K', '5K', 5, 100000, 100)] },
+  { slug: 'demo-gio-bien-vung-tau-10k', name: 'Gió Biển Vũng Tàu 10K', org: 'saigon', city: 'Vũng Tàu', venue: 'Bãi Sau',
+    open: plan({ open: -5, closeBefore: 7, raceAfter: 30 }), status: 'CANCELLED', categories: [cat('10K', '10K', 10, 200000, 100)] },
+  { slug: 'demo-can-gio-rung-ngap-man-half', name: 'Cần Giờ Rừng Ngập Mặn Half Marathon', org: 'saigon', city: 'TP. Hồ Chí Minh', venue: 'Khu dự trữ sinh quyển Cần Giờ',
+    open: plan({ open: 10, closeBefore: 10, raceAfter: 60 }), status: 'PUBLISHED', categories: [cat('21K', 'Bán marathon 21K', 21, 400000, 150)],
+    hidden: 'Ban tổ chức chưa gửi giấy phép tổ chức giải chạy trên đường công cộng.' },
 ]);
 
 // Hồ sơ cộng đồng (có đồng ý) cho vài người chạy, để /community có người đã chạy giải.
 const COMMUNITY = Object.freeze([
   { runner: 'runner01', bio: 'Chạy sáng quanh hồ, đang tập cho bán marathon đầu tiên.' },
   { runner: 'runner02', bio: 'Thích chạy cùng nhóm, hay đi giải ở miền Trung.' },
-  { runner: 'runner05', bio: 'Chạy đêm sau giờ làm, mục tiêu 10K dưới 45 phút.' },
+  { runner: 'runner05', bio: 'Vừa chạy 10K 44:58 ở Quy Nhơn, mục tiêu tiếp theo là dưới 42 phút.' },
   { runner: 'runner08', bio: 'Mới chạy được một năm, rất mê không khí ngày giải.' },
   { runner: 'runner10', bio: 'Chạy để giữ sức khỏe, thỉnh thoảng làm tình nguyện viên.' },
 ]);
@@ -140,22 +173,28 @@ const COMMUNITY = Object.freeze([
 const TICKETS = Object.freeze([
   { owner: 'runner01', subject: 'Đổi cự ly từ 3K sang 10K được không?', message: 'Mình lỡ đăng ký 3K ở giải Sương Sớm Hà Nội, giờ muốn chạy 10K thì làm thế nào ạ?', status: 'OPEN' },
   { owner: 'runner02', subject: 'Chưa nhận được email xác nhận vé', message: 'Mình đăng ký giải Nhịp Cầu Trường Tiền nhưng chưa thấy email nào gửi về.', status: 'CLOSED',
-    reply: 'RunFurther chưa gửi email xác nhận. Vé và mã QR của bạn nằm trong tab Vé của tôi ở trang tài khoản.' },
+    reply: 'Vé điện tử và mã QR luôn nằm trong mục Vé của tôi ở trang tài khoản. Email xác nhận sẽ có ở bản cập nhật sau.' },
 ]);
 
-/** Ném lỗi nếu tài khoản demo không dùng tên miền example.com, hay giải demo không có slug demo- và chữ (Demo). */
+/** Ném lỗi nếu tài khoản demo không dùng tên miền example.com, hay giải và tổ chức demo không có slug demo-. */
 function checkFixtures() {
   for (const { email } of ACCOUNTS) if (!/^[a-z0-9.]+@example\.com$/.test(email)) throw new Error(`Tài khoản demo phải dùng email @example.com: ${email}`);
-  for (const item of [...EVENTS, ...ORGS]) if (!item.slug.startsWith('demo-') || !/\(Demo\)$/.test(item.name)) throw new Error(`Slug hay tên demo không đúng quy ước: ${item.slug}`);
+  for (const item of [...EVENTS, ...ORGS]) if (!item.slug.startsWith('demo-')) throw new Error(`Slug demo phải bắt đầu bằng demo-: ${item.slug}`);
+  // Mỗi giải có ảnh bìa trong scripts/demo-assets và có dòng ghi nguồn ở src/lib/imageCredits.cjs (trang /nguon-anh).
+  for (const item of EVENTS) {
+    if (!fs.existsSync(bannerPath(item.slug))) throw new Error(`Thiếu ảnh bìa ${bannerPath(item.slug)}`);
+    if (!DEMO_BANNERS.some(credit => credit.slug === item.slug)) throw new Error(`Thiếu dòng ghi nguồn ảnh cho ${item.slug}`);
+  }
 }
 
 /** Gọi REST API; gặp 429 thì chờ đúng Retry-After rồi gọi lại. */
 function apiClient(base) {
-  return async function call(path, { method = 'GET', body, token, headers = {} } = {}) {
+  // raw: gửi thẳng dữ liệu nhị phân (ảnh) với kiểu nội dung riêng thay cho JSON.
+  return async function call(path, { method = 'GET', body, raw, contentType, token, headers = {} } = {}) {
     for (let attempt = 0; attempt < 6; attempt++) {
       const response = await fetch(base + path, {
-        method, headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}), ...headers },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        method, headers: { 'Content-Type': raw ? contentType : 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}), ...headers },
+        ...(raw ? { body: raw } : body === undefined ? {} : { body: JSON.stringify(body) }),
       });
       const text = await response.text();
       let data = null;
@@ -270,7 +309,7 @@ async function seedDemoPlatform({ apply = false, base, password, adminEmail, adm
     }
     if (item.status !== 'PENDING' && application.status === 'PENDING') {
       await call(`/admin/platform/applications/${application._id}/review`, { method: 'POST', token: adminToken, body: {
-        status: item.status, reason: item.reason || 'Hồ sơ ban tổ chức đầy đủ (dữ liệu demo).',
+        status: item.status, reason: item.reason || 'Hồ sơ ban tổ chức đầy đủ.',
       } });
     }
     record(who, 'đơn ban tổ chức', 'tạo mới');
@@ -301,11 +340,38 @@ async function seedDemoPlatform({ apply = false, base, password, adminEmail, adm
     const id = String(event._id);
     const patch = body => call(`/admin/events/${id}`, { method: 'PATCH', token: owner.token, body });
 
+    // Giải đã có mà kịch bản đổi (tên, địa điểm, lịch của giải không có mốc cuối, quy định cự ly) thì cập nhật qua API
+    // của chủ giải. Giải đang bị ẩn thì API không cho sửa, nên bỏ qua.
+    const editable = (event.moderation?.state || 'ACTIVE') === 'ACTIVE';
+    if (editable && event.name !== item.name) { await patch({ name: item.name }); changed = true; }
+    if (editable && (event.location?.city !== item.city || event.location?.venue !== item.venue)) {
+      await patch({ location: { city: item.city, venue: item.venue } });
+      changed = true;
+    }
+    // Lịch chỉ được dời khi ngày chạy đã qua (giải "đang mở" mà đã quá ngày thì vô lý). Không dời giải còn hạn, vì có
+    // thể người thật đã đăng ký theo ngày đó; không đụng giải đã hủy.
+    if (editable && !item.final && item.status !== 'CANCELLED' && !(new Date(event.dateInfo?.raceDate) > now)) {
+      await patch({ dateInfo: item.open(now) });
+      changed = true;
+    }
+
     const categories = {};
     for (const category of item.categories) {
       let found = await EventCategory.findOne({ eventId: id, code: category.code }).lean();
       if (!found) { found = (await call(`/admin/events/${id}/categories`, { method: 'POST', token: owner.token, body: category })).category; changed = true; }
+      else if (editable && (found.name !== category.name || found.rules?.minAge !== category.rules.minAge || found.rules?.cutOffTimeMinutes !== category.rules.cutOffTimeMinutes)) {
+        await call(`/admin/events/${id}/categories/${found._id}`, { method: 'PATCH', token: owner.token, body: { name: category.name, rules: category.rules } });
+        changed = true;
+      }
       categories[category.code] = String(found._id);
+    }
+
+    // Ảnh bìa riêng của giải: tải lên bằng tài khoản chủ giải (backend chỉ cho gắn ảnh do chính chủ giải tải), chỉ khi
+    // giải chưa có ảnh, nên chạy lại không tải trùng.
+    if (editable && !event.bannerUrl) {
+      const uploaded = await call(`/admin/events/${id}/images?kind=banner`, { method: 'POST', token: owner.token, raw: fs.readFileSync(bannerPath(item.slug)), contentType: 'image/webp' });
+      await patch({ bannerUrl: uploaded.url });
+      changed = true;
     }
 
     // Vé: "đã có" theo đơn đã thanh toán của người chạy demo (Booking giữ người mua gốc kể cả khi vé đã chuyển nhượng
@@ -338,16 +404,26 @@ async function seedDemoPlatform({ apply = false, base, password, adminEmail, adm
         changed = true;
       }
     }
-    for (const [list, accountType, field, route] of [[item.checkin, 'CHECKIN', 'hasCheckedIn', 'checkin'], [item.kit, 'RACE_KIT', 'raceKitIssued', 'race-kit']]) {
-      if (!list?.length) continue;
-      const staff = await EventAccount.findOne({ eventId: id, accountType, status: 'ACTIVE' }).lean();
-      for (const runner of list) {
+    // Phát kit trước (vài ngày trước giải), check-in sau (sáng ngày chạy), như quy trình thật.
+    const pendingLogistics = [];
+    for (const [list, accountType, field, route] of [[item.kit, 'RACE_KIT', 'raceKitIssued', 'race-kit'], [item.checkin, 'CHECKIN', 'hasCheckedIn', 'checkin']]) {
+      for (const runner of list || []) {
         // Vé đã chuyển nhượng sang người khác thì không còn của người chạy demo: bỏ qua, không check-in vé người khác.
         const registration = await Registration.findOne({ eventId: id, userId: users[runner] }).lean();
-        if (!registration || registration.logistics?.[field]) continue;
-        await call(`/staff/events/${id}/${route}`, { method: 'POST', headers: { 'x-login-code': staff.loginCode }, body: { registrationId: String(registration._id) } });
-        changed = true;
+        if (registration && !registration.logistics?.[field]) pendingLogistics.push({ accountType, route, registrationId: String(registration._id) });
       }
+    }
+    if (pendingLogistics.length) {
+      // Cổng nhân sự chỉ nhận giải đang hoạt động. Giải đã kết thúc (vd. lần chạy trước dừng giữa chừng sau khi đã
+      // trả về COMPLETED) thì mở lại như khi bù vé; bước "trạng thái cuối" bên dưới trả về trạng thái và mốc ngày gốc.
+      const current = await Event.findById(id).lean();
+      if (!OPERATING_STATUSES.includes(current.status)) await patch({ status: 'REGISTRATION_OPEN', dateInfo: item.open(now) });
+      const loginCodes = {};
+      for (const { accountType, route, registrationId } of pendingLogistics) {
+        loginCodes[accountType] ||= (await EventAccount.findOne({ eventId: id, accountType, status: 'ACTIVE' }).lean()).loginCode;
+        await call(`/staff/events/${id}/${route}`, { method: 'POST', headers: { 'x-login-code': loginCodes[accountType] }, body: { registrationId } });
+      }
+      changed = true;
     }
 
     // Tình nguyện viên: nộp đơn bằng tài khoản người chạy, chủ giải duyệt hoặc từ chối.
