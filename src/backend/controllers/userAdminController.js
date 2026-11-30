@@ -2,6 +2,7 @@
 // verifyUserToken và requireSuperAdmin.
 const User = require('../models/User');
 const chatNotifier = require('../services/chatNotifier');
+const { hashPassword, generateTemporaryPassword } = require('../services/password');
 const { assert, escapeRegex } = require('../lib/errors');
 const errorCodes = require('../lib/errorCodes');
 
@@ -70,4 +71,22 @@ async function setUserStatus(req, res, next) {
   } catch (error) { next(error); }
 }
 
-module.exports = { listUsers, setUserStatus, assertManageable, manageableFilter, serializeUser };
+/**
+ * POST /api/admin/platform/users/:id/reset-password. Không gửi mail: mật khẩu tạm chỉ nằm trong phản hồi này, để Super
+ * Admin báo trực tiếp cho người dùng; server chỉ lưu bản băm và không ghi ra log. Người dùng bị buộc đổi mật khẩu ở lần
+ * đăng nhập kế tiếp (mustChangePassword), token cũ và socket chat cũ mất hiệu lực.
+ */
+async function resetUserPassword(req, res, next) {
+  try {
+    await assertManageable(req, req.params.id);
+    const temporaryPassword = generateTemporaryPassword();
+    const update = { passwordHash: await hashPassword(temporaryPassword), mustChangePassword: true, passwordChangedAt: new Date() };
+    const user = await User.findOneAndUpdate(manageableFilter(req.params.id), { $set: update }, { new: true }).select(LIST_FIELDS).lean();
+    assert(user, 409, 'Tài khoản vừa thay đổi, vui lòng tải lại danh sách.', errorCodes.USER_ADMIN_FORBIDDEN);
+    chatNotifier.disconnectUser(user._id);
+    res.set('Cache-Control', 'no-store');
+    res.json({ temporaryPassword, user: serializeUser(user) });
+  } catch (error) { next(error); }
+}
+
+module.exports = { listUsers, setUserStatus, resetUserPassword };
