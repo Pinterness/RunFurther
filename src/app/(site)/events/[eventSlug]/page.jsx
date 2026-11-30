@@ -3,24 +3,28 @@ import { getEvent } from '../../../../lib/events';
 import VolunteerModal from '../../../../components/events/VolunteerModal';
 import EventPhoto from '../../../../components/site/EventPhoto';
 import { CalendarDays, MapPin } from 'lucide-react';
-import { formatDateTime } from '../../../../lib/format';
+import { formatDate, formatDateTime, formatPrice } from '../../../../lib/format';
 import { registrationPhase } from '../../../../lib/eventPhase';
+import { bannerCaption } from '../../../../lib/imageCredits.cjs';
 
 export default async function EventPage({ params }) {
   const { eventSlug } = await params;
   const event = await getEvent(eventSlug);
   // Trạng thái trong DB không tự đổi theo ngày, nên nút đăng ký xét cả khung giờ (cùng luật với backend lúc giữ chỗ).
   const phase = registrationPhase(event);
+  // Ảnh bìa dùng ảnh Creative Commons hay ảnh AI thì ghi nguồn ngay tại ảnh, link tới mục tương ứng ở /nguon-anh.
+  const credit = event.bannerUrl ? bannerCaption(event.slug) : null;
 
   return (
     <>
       <section className="event-cover">
         <EventPhoto src={event.bannerUrl} />
+        {credit && <Link className="event-photo-credit" href={`/nguon-anh#${event.slug}`}>{credit}</Link>}
         <div className="event-cover-content">
           {event.logoUrl && <EventPhoto className="event-brand-logo" src={event.logoUrl} alt={'Logo ' + event.name} />}
           <span className="tag">RUNFURTHER / GIẢI CHẠY</span>
           <h1>{event.name}</h1>
-          <p className="event-cover-meta"><span><MapPin size={18} strokeWidth={1.5} aria-hidden="true" />{event.location?.city}</span><span><CalendarDays size={18} strokeWidth={1.5} aria-hidden="true" />{new Date(event.dateInfo.raceDate).toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}</span></p>
+          <p className="event-cover-meta"><span><MapPin size={18} strokeWidth={1.5} aria-hidden="true" />{event.location?.city}</span><span><CalendarDays size={18} strokeWidth={1.5} aria-hidden="true" />{formatDate(event.dateInfo.raceDate)}</span></p>
         </div>
       </section>
 
@@ -33,9 +37,6 @@ export default async function EventPage({ params }) {
             <Link href="#route">Địa điểm</Link>
             <Link href="#schedule">Lịch trình</Link>
             <Link href={`/events/${event.slug}/results`}>Kết quả</Link>
-            <Link href={`/events/${event.slug}/staff-login`} className="staff-entry-link">
-              Cổng nhân sự ↗
-            </Link>
           </nav>
 
           <h2 id="route">Địa điểm tổ chức</h2>
@@ -54,12 +55,12 @@ export default async function EventPage({ params }) {
           <h2>Đăng ký tham gia</h2>
           <small>CÁC CỰ LY THI ĐẤU</small>
           {event.categories.map(category => <div className="choice" key={category._id}>
-            <span>{category.name}</span><b>{category.price.toLocaleString('vi-VN')}đ</b>
+            <span>{category.name}</span><b>{formatPrice(category.price)}</b>
           </div>)}
 
           {phase.open
             ? <Link className="button-primary" href={`/events/${event.slug}/register`}>
-              Đăng Ký Suất Chạy (Giữ chỗ 10p)
+              Đăng ký – giữ chỗ 10 phút
             </Link>
             : <p className="order-closed"><b>{phase.label}.</b> {phase.key === 'upcoming'
               ? `Mở đăng ký lúc ${formatDateTime(event.dateInfo.registrationStart)}.`
@@ -68,8 +69,16 @@ export default async function EventPage({ params }) {
           {/* Volunteer Application Modal */}
           {/* Backend chỉ nhận tình nguyện viên khi ngày chạy còn ở phía trước (staffController.applyVolunteer). */}
           {!['finished', 'cancelled'].includes(phase.key) && <VolunteerModal eventId={event._id} eventName={event.name} />}
+          {/* Cổng nhân sự chỉ dành cho người được ban tổ chức phân công, nên không nằm trên thanh tab chính của người chạy. */}
+          <p className="staff-entry-note">Bạn là nhân sự của giải? <Link href={`/events/${event.slug}/staff-login`} className="staff-entry-link">Vào cổng nhân sự</Link></p>
         </aside>
       </div>
+      {/* Điện thoại: thẻ đăng ký nằm cuối trang, nên giữ một thanh đăng ký ở đáy màn hình. Chỉ khi đang mở đăng ký:
+          giải đã hủy, đã chạy hay chưa mở thì thanh không có nút nào, chỉ chiếm chỗ (soát chuyên gia 30-11). */}
+      {phase.open && <aside className="event-mobile-cta" aria-label="Đăng ký nhanh">
+        <span>Đang mở đăng ký</span>
+        <Link className="button-primary" href={`/events/${event.slug}/register`}>Đăng ký – giữ chỗ 10 phút</Link>
+      </aside>}
     </>
   );
 }

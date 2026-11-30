@@ -12,6 +12,7 @@ import { birthdayError } from '../../../../../lib/runnerValidation.cjs';
 import BirthdayField from '../../../../../components/site/BirthdayField';
 import NationalitySelect from '../../../../../components/site/NationalitySelect';
 import { registrationPhase } from '../../../../../lib/eventPhase';
+import { formatPrice } from '../../../../../lib/format';
 
 export default function RegistrationPage({ params }) {
   const unwrappedParams = use(params);
@@ -331,7 +332,7 @@ export default function RegistrationPage({ params }) {
                         {cat.name}
                       </span>
                       <b style={{ color: 'var(--foreground)', fontSize: 14 }}>
-                        {formatCurrency(cat.price ?? 0)}
+                        {formatPrice(cat.price ?? 0)}
                       </b>
                     </button>
                   );

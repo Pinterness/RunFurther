@@ -135,6 +135,7 @@ body .birthday-confirmation input[type="checkbox"] { appearance: auto; width: 18
 .pagination .active { color: #fff; background: var(--forest); border-color: var(--forest); }
 .event-cover { height: 340px; position: relative; overflow: hidden; background: var(--forest); }
 .event-cover > img { width: 100%; height: 100%; object-fit: cover; opacity: .55; }
+.event-photo-credit { position: absolute; right: 16px; bottom: 10px; z-index: 1; font-size: 11px; line-height: 1.4; color: rgba(255,255,255,.85); text-decoration: underline; text-underline-offset: 2px; }
 .event-cover-content { position: absolute; inset: 0; width: 100%; max-width: 1200px; margin: auto; padding: 150px 24px 32px; color: #fff; }
 .event-cover-content h1 { font-size: 36px; margin: 12px 0; }
 .event-cover-content p { font-size: 14px; opacity: .95; }
@@ -238,3 +239,15 @@ body .birthday-confirmation input[type="checkbox"] { appearance: auto; width: 18
   :is(.button, .button-dark, .button-primary):hover, :is(.button, .button-dark, .button-primary):active { transform: none !important; }
 }
 
+.staff-entry-note { margin-top: 14px; font-size: 13px; line-height: 1.6; color: var(--muted); }
+/* Thanh đăng ký dính đáy màn hình trên điện thoại (trang giải); nút Hỗ trợ được đẩy lên trên thanh này. */
+.event-mobile-cta { display: none; }
+@media (max-width: 700px) {
+  .event-mobile-cta { position: fixed; left: 0; right: 0; bottom: 0; z-index: 80; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); background: var(--surface); border-top: 1px solid var(--border); box-shadow: 0 -6px 18px #14281f1f; font-size: 13px; font-weight: 600; }
+  .event-mobile-cta .button-primary { flex-shrink: 0; min-height: 44px; }
+  /* Đệm cả khung trang (chân trang nằm sau main) để thanh không che dòng link cuối; ô đang focus bằng bàn phím
+     cũng không bị cuộn vào dưới thanh. */
+  body:has(.event-mobile-cta) .app-shell { padding-bottom: 84px; }
+  html:has(.event-mobile-cta) { scroll-padding-bottom: 96px; }
+  body:has(.event-mobile-cta) .support-widget { --support-bottom: 88px; }
+}

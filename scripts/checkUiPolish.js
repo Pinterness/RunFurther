@@ -104,6 +104,33 @@ const base = process.env.WEB_TEST_URL || 'http://localhost:3000';
       await expect(page.locator('.race-card time').first()).toHaveAttribute('datetime','2030-02-21T00:00:00.000Z');
       await overflow();
       if ([1440,390].includes(width)) await screenshot('events');
+      // Trang giải (soát giao diện 30-11): ngày dd/MM/yyyy, giờ không kèm giây; "Cổng nhân sự" không còn trên thanh tab
+      // của người chạy mà nằm cuối thẻ đăng ký; điện thoại có thanh đăng ký dính đáy màn hình, nút Hỗ trợ nằm trên nó.
+      await page.goto(base+'/events/dalat-forest',{ waitUntil:'networkidle' });
+      await expect(page.locator('.event-cover-meta')).toContainText('21/02/2030');
+      assert.doesNotMatch(await page.locator('#schedule + ul').innerText(), /\d{2}:\d{2}:\d{2}/, 'giờ còn kèm giây');
+      await expect(page.locator('.event-copy .tabs .staff-entry-link')).toHaveCount(0);
+      await expect(page.locator('.order-card .staff-entry-link')).toHaveText('Vào cổng nhân sự');
+      const cta = page.locator('.event-mobile-cta');
+      if (width <= 700) {
+        await expect(cta).toBeVisible();
+        await expect(cta.getByRole('link', { name: 'Đăng ký – giữ chỗ 10 phút' })).toBeVisible();
+        const [bar, launcher] = await Promise.all([cta.boundingBox(), page.locator('.support-launcher').boundingBox()]);
+        assert.ok(Math.round(bar.y + bar.height) >= page.viewportSize().height - 1, 'thanh đăng ký phải dính đáy màn hình');
+        assert.ok(launcher.y + launcher.height <= bar.y, 'nút Hỗ trợ không được đè lên thanh đăng ký');
+      } else await expect(cta).toBeHidden();
+      await overflow();
+      if (width <= 700) {
+        // Cuộn tới cuối trang: hàng cuối của chân trang phải nằm trên thanh, không bị che.
+        await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+        await page.waitForTimeout(200);
+        const [footerEnd, bar] = await Promise.all([page.locator('.footer-bottom').boundingBox(), cta.boundingBox()]);
+        assert.ok(footerEnd.y + footerEnd.height <= bar.y + 1, 'thanh đăng ký che hàng cuối của chân trang');
+      }
+      // Giải đã hủy: không còn nút đăng ký nên không hiện thanh dính đáy (nó chỉ chiếm chỗ).
+      await page.goto(base+'/events/dalat-cancelled',{ waitUntil:'networkidle' });
+      await expect(page.locator('.order-card')).toContainText('Giải đã hủy');
+      await expect(page.locator('.event-mobile-cta')).toHaveCount(0);
       role='runner';
       await page.evaluate(user=>{localStorage.setItem('rf_token','ui-polish-fixture');localStorage.setItem('rf_user',JSON.stringify(user));},userFor(role));
       await page.goto(base+'/account',{ waitUntil:'networkidle' });
