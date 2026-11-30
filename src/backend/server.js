@@ -72,6 +72,8 @@ async function startServer() {
   const topology = await mongoose.connection.db.admin().command({ hello: 1 });
   if (!topology.setName && topology.msg !== 'isdbgrid') throw new Error('MongoDB replica set or sharded cluster is required for transactions.');
   await Promise.all(Object.values(mongoose.models).map(model => model.init()));
+  // P27: index unique cũ của báo cáo bài chặn báo cáo bình luận; gỡ một lần, các lần khởi động sau không làm gì.
+  await require('./models/PostReport').dropLegacyIndexes();
   const { expireBookings } = require('./services/bookingService');
   let cleaning = false;
   const clean = async () => {

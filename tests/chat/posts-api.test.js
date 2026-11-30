@@ -48,7 +48,7 @@ test('người có hồ sơ cộng đồng đăng được bài, không cần b�
   const author = await member({ consent: false, fullName: 'Lan Chạy Sáng' });
   const { status, body } = await post(author, '  Sáng nay chạy 10 km quanh hồ Tây  ');
   assert.equal(status, 201, JSON.stringify(body));
-  assert.deepEqual(Object.keys(body.post).sort(), ['author', 'createdAt', 'id', 'likeCount', 'likedByMe', 'mine', 'text']);
+  assert.deepEqual(Object.keys(body.post).sort(), ['author', 'commentCount', 'createdAt', 'id', 'likeCount', 'likedByMe', 'mine', 'text']);
   assert.equal(body.post.text, 'Sáng nay chạy 10 km quanh hồ Tây');
   assert.equal(body.post.likeCount, 0);
   assert.equal(body.post.likedByMe, false);

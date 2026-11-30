@@ -12,6 +12,7 @@ const CommunityProfile = require('../models/CommunityProfile');
 const ChatMember = require('../models/ChatMember');
 const Post = require('../models/Post');
 const PostLike = require('../models/PostLike');
+const PostComment = require('../models/PostComment');
 const { TEXT_MAX } = require('../models/Post');
 const { HANDLE_PATTERN } = require('../models/CommunityProfile');
 const { MIN_AGE, canSeeProfile, blockedWith, visibleOwnerMatch } = require('./communityService');
@@ -135,6 +136,7 @@ async function deletePost(userId, rawId) {
     const deleted = await Post.findOneAndDelete({ _id: id, authorId: userId }, { session });
     if (!deleted) throw postNotFound();
     await PostLike.deleteMany({ postId: id }, { session });
+    await PostComment.deleteMany({ postId: id }, { session });
   });
 }
 
@@ -152,13 +154,13 @@ const vnDay = now => new Date(vnDayStart(now).getTime() + VN_OFFSET_MS).toISOStr
  * thì bộ lọc không khớp, upsert tạo tài liệu trùng (userId, day) và index unique từ chối, nên đó là hết lượt. Đếm trong
  * MongoDB chứ không trong RAM, để Render ngủ dậy vẫn đúng; xóa bài không trả lại lượt.
  */
-async function takeDailySlot(userId, now, session) {
+async function takeDailySlot(userId, now, session, { Counter = PostDailyCount, perDay = PER_DAY, what = 'bài' } = {}) {
   try {
-    await PostDailyCount.updateOne({ userId, day: vnDay(now), count: { $lt: PER_DAY } }, { $inc: { count: 1 } }, { upsert: true, session });
+    await Counter.updateOne({ userId, day: vnDay(now), count: { $lt: perDay } }, { $inc: { count: 1 } }, { upsert: true, session });
   } catch (error) {
     if (error?.code !== 11000) throw error;
     throw Object.assign(
-      httpError(429, `Bạn đã đăng ${PER_DAY} bài hôm nay. Bạn quay lại vào ngày mai nhé.`, errorCodes.POST_DAILY_LIMIT),
+      httpError(429, `Bạn đã viết ${perDay} ${what} hôm nay. Bạn quay lại vào ngày mai nhé.`, errorCodes.POST_DAILY_LIMIT),
       { retryAfter: secondsToNextDay(now) },
     );
   }
@@ -181,6 +183,7 @@ function presentPost({ post, user, profile, viewerId, liked }) {
     text: post.text,
     createdAt: post.createdAt,
     likeCount: post.likeCount ?? 0,
+    commentCount: post.commentCount ?? 0,
     likedByMe: Boolean(liked),
     mine: String(post.authorId) === String(viewerId),
     author: { handle: profile.handle, displayName: user.fullName, avatarTheme: user.avatarTheme ?? 'forest' },
@@ -258,5 +261,5 @@ async function listByHandle(viewerId, rawHandle, { cursor, now = new Date() } = 
 
 module.exports = {
   PAGE_SIZE, PER_DAY, postEligible, createPost, listFeed, listByHandle, likePost, unlikePost, deletePost, presentPost, visiblePostsPipeline,
-  findVisiblePost,
+  findVisiblePost, assertEligible, touchProfile, takeDailySlot, readPostId, postNotFound,
 };

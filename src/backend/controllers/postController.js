@@ -2,6 +2,7 @@
 const { handle } = require('../lib/asyncHandler');
 const posts = require('../services/postService');
 const reports = require('../services/postReports');
+const comments = require('../services/postComments');
 
 exports.feed = handle(async (req, res) => {
   res.json(await posts.listFeed(req.userId, { cursor: req.query.cursor }));
@@ -30,6 +31,24 @@ exports.unlike = handle(async (req, res) => {
 
 exports.report = handle(async (req, res) => {
   const { status, report } = await reports.createReport(req.userId, req.params.id, req.body);
+  res.status(status).json({ report });
+});
+
+exports.comments = handle(async (req, res) => {
+  res.json(await comments.listComments(req.userId, req.params.id, { cursor: req.query.cursor }));
+});
+
+exports.comment = handle(async (req, res) => {
+  res.status(201).json(await comments.createComment(req.userId, req.params.id, req.body));
+});
+
+exports.removeComment = handle(async (req, res) => {
+  await comments.deleteComment(req.userId, req.params.id, req.params.cid);
+  res.status(204).end();
+});
+
+exports.reportComment = handle(async (req, res) => {
+  const { status, report } = await reports.createCommentReport(req.userId, req.params.id, req.params.cid, req.body);
   res.status(status).json({ report });
 });
 

@@ -18,6 +18,11 @@ router.delete('/:id', writes, posts.remove);
 router.put('/:id/like', writes, posts.like);
 router.delete('/:id/like', writes, posts.unlike);
 router.post('/:id/report', writes, posts.report);
+// Bình luận một cấp (P27).
+router.get('/:id/comments', posts.comments);
+router.post('/:id/comments', writes, posts.comment);
+router.delete('/:id/comments/:cid', writes, posts.removeComment);
+router.post('/:id/comments/:cid/report', writes, posts.reportComment);
 // Hàng chờ báo cáo bài: chỉ Super Admin xem, xử lý và bỏ khóa (cùng kiểu /api/chat/admin/reports).
 router.get('/admin/reports', requireSuperAdmin, posts.adminReports);
 router.post('/admin/reports/:id/resolve', requireSuperAdmin, posts.resolveReport);

@@ -48,4 +48,14 @@ function cursorFilter(cursor) {
   return { $or: [{ createdAt: { $lt: cursor.createdAt } }, { createdAt: cursor.createdAt, _id: { $lt: cursor.id } }] };
 }
 
-module.exports = { encodeCursor, decodeCursor, cursorFilter };
+/**
+ * Điều kiện "đứng sau cursor" theo thứ tự cũ nhất trước (bình luận, P27).
+ * @param {{ createdAt: Date, id: unknown } | null} cursor
+ * @returns {object} Bộ lọc MongoDB; rỗng khi là trang đầu.
+ */
+function cursorFilterAfter(cursor) {
+  if (!cursor) return {};
+  return { $or: [{ createdAt: { $gt: cursor.createdAt } }, { createdAt: cursor.createdAt, _id: { $gt: cursor.id } }] };
+}
+
+module.exports = { encodeCursor, decodeCursor, cursorFilter, cursorFilterAfter };

@@ -12,6 +12,8 @@ const { STATUSES } = require('../models/PostReport');
 const { REASONS, NOTE_MAX } = require('../models/Report');
 const ChatMember = require('../models/ChatMember');
 const { findVisiblePost } = require('./postService');
+const { findVisibleComment } = require('./postComments');
+const PostComment = require('../models/PostComment');
 const { loadPeople } = require('./chatService');
 const { lockMember } = require('./memberLock');
 const chatNotifier = require('./chatNotifier');
@@ -27,6 +29,29 @@ const missing = () => httpError(404, 'Không tìm thấy báo cáo.', errorCodes
 const handled = () => httpError(409, 'Báo cáo này đã được xử lý.', errorCodes.POST_REPORT_HANDLED);
 const present = report => ({ id: String(report._id), status: report.status, reason: report.reason });
 
+function readReason(body) {
+  const reason = body?.reason;
+  const note = body?.note ?? '';
+  if (!REASONS.includes(reason)) throw invalid('Chọn một lý do báo cáo.');
+  if (typeof note !== 'string' || note.length > NOTE_MAX) throw invalid(`Ghi chú tối đa ${NOTE_MAX} ký tự.`);
+  return { reason, note: note.trim() };
+}
+
+// Tạo báo cáo cho một thứ (bài hay một bình luận của bài) trong transaction; trùng thì trả báo cáo cũ (200).
+async function saveReport(key, fields, bump) {
+  try {
+    const created = await transaction(async session => {
+      const [report] = await PostReport.create([{ ...key, ...fields }], { session });
+      await bump(session);
+      return report;
+    });
+    return { status: 201, report: present(created) };
+  } catch (error) {
+    if (error?.code !== 11000) throw error;
+    return { status: 200, report: present(await PostReport.findOne(key).lean()) };
+  }
+}
+
 /**
  * Báo cáo một bài (POST /api/posts/:id/report). Báo cáo lại cùng bài thì trả báo cáo cũ (200), kể cả khi hai request
  * tới cùng lúc (index unique bắt trùng). Tạo báo cáo và tăng reportCount nằm chung một transaction.
@@ -35,29 +60,37 @@ const present = report => ({ id: String(report._id), status: report.status, reas
 async function createReport(userId, rawId, body, { now = new Date() } = {}) {
   // Đã báo cáo bài này rồi thì trả báo cáo cũ trước khi kiểm bài, để client gửi lại sau khi bài đã bị ẩn vẫn nhận 200.
   if (typeof rawId === 'string' && OBJECT_ID.test(rawId)) {
-    const existing = await PostReport.findOne({ reporterId: userId, postId: rawId }).lean();
+    const existing = await PostReport.findOne({ reporterId: userId, postId: rawId, commentId: null }).lean();
     if (existing) return { status: 200, report: present(existing) };
   }
   const post = await findVisiblePost(userId, rawId, now);
-  const reason = body?.reason;
-  const note = body?.note ?? '';
   if (String(post.authorId) === String(userId)) throw invalid('Bạn không báo cáo được bài của chính mình.');
-  if (!REASONS.includes(reason)) throw invalid('Chọn một lý do báo cáo.');
-  if (typeof note !== 'string' || note.length > NOTE_MAX) throw invalid(`Ghi chú tối đa ${NOTE_MAX} ký tự.`);
-  try {
-    const created = await transaction(async session => {
-      const [report] = await PostReport.create([{
-        reporterId: userId, reportedUserId: post.authorId, postId: post._id,
-        snapshot: { text: post.text, postedAt: post.createdAt }, reason, note: note.trim(),
-      }], { session });
-      await Post.updateOne({ _id: post._id }, { $inc: { reportCount: 1 } }, { session });
-      return report;
-    });
-    return { status: 201, report: present(created) };
-  } catch (error) {
-    if (error?.code !== 11000) throw error;
-    return { status: 200, report: present(await PostReport.findOne({ reporterId: userId, postId: post._id }).lean()) };
+  const fields = readReason(body);
+  return saveReport(
+    { reporterId: userId, postId: post._id, commentId: null },
+    { reportedUserId: post.authorId, snapshot: { text: post.text, postedAt: post.createdAt }, ...fields },
+    session => Post.updateOne({ _id: post._id }, { $inc: { reportCount: 1 } }, { session }),
+  );
+}
+
+/**
+ * Báo cáo một bình luận (POST /api/posts/:id/comments/:cid/report, P27). Vào cùng hàng chờ với báo cáo bài; báo cáo
+ * lại cùng bình luận thì trả báo cáo cũ.
+ * @returns {Promise<{ status: 200 | 201, report: { id: string, status: string, reason: string } }>}
+ */
+async function createCommentReport(userId, rawPostId, rawCommentId, body, { now = new Date() } = {}) {
+  if ([rawPostId, rawCommentId].every(raw => typeof raw === 'string' && OBJECT_ID.test(raw))) {
+    const existing = await PostReport.findOne({ reporterId: userId, postId: rawPostId, commentId: rawCommentId }).lean();
+    if (existing) return { status: 200, report: present(existing) };
   }
+  const { post, comment } = await findVisibleComment(userId, rawPostId, rawCommentId, now);
+  if (String(comment.authorId) === String(userId)) throw invalid('Bạn không báo cáo được bình luận của chính mình.');
+  const fields = readReason(body);
+  return saveReport(
+    { reporterId: userId, postId: post._id, commentId: comment._id },
+    { reportedUserId: comment.authorId, snapshot: { text: comment.text, postedAt: comment.createdAt }, ...fields },
+    async () => {},
+  );
 }
 
 /**
@@ -70,12 +103,15 @@ async function listReports({ status = 'OPEN' } = {}) {
   if (!STATUSES.includes(status)) throw httpError(400, 'status không hợp lệ.', errorCodes.INVALID_QUERY);
   const rows = await PostReport.find({ status }).sort({ createdAt: -1 }).limit(LIST_LIMIT).lean();
   const userIds = [...new Set(rows.flatMap(row => [String(row.reporterId), String(row.reportedUserId)]))];
-  const [people, posts, locks] = await Promise.all([
+  const commentIds = rows.map(row => row.commentId).filter(Boolean);
+  const [people, posts, comments, locks] = await Promise.all([
     loadPeople(userIds),
     Post.find({ _id: { $in: rows.map(row => row.postId) } }).select({ hiddenAt: 1 }).lean(),
+    commentIds.length ? PostComment.find({ _id: { $in: commentIds } }).select({ hiddenAt: 1 }).lean() : [],
     ChatMember.find({ lockReportId: { $in: rows.map(row => row._id) }, lockedAt: { $ne: null } }).select({ lockReportId: 1 }).lean(),
   ]);
   const postState = new Map(posts.map(post => [String(post._id), post]));
+  const commentState = new Map(comments.map(comment => [String(comment._id), comment]));
   const lockedBy = new Set(locks.map(lock => String(lock.lockReportId)));
   const person = id => {
     const found = people.get(String(id));
@@ -84,6 +120,8 @@ async function listReports({ status = 'OPEN' } = {}) {
   return {
     reports: rows.map(row => {
       const current = postState.get(String(row.postId));
+      const onComment = Boolean(row.commentId);
+      const currentComment = onComment ? commentState.get(String(row.commentId)) : null;
       return {
         id: String(row._id),
         reason: row.reason,
@@ -91,7 +129,9 @@ async function listReports({ status = 'OPEN' } = {}) {
         status: row.status,
         createdAt: row.createdAt,
         handledAt: row.handledAt,
-        post: { id: String(row.postId), text: row.snapshot.text, postedAt: row.snapshot.postedAt, hidden: Boolean(current?.hiddenAt), deleted: !current },
+        // Báo cáo bình luận: bản chụp nằm ở `comment`, `post` chỉ cho biết bài chứa bình luận giờ ra sao.
+        post: { id: String(row.postId), text: onComment ? null : row.snapshot.text, postedAt: onComment ? null : row.snapshot.postedAt, hidden: Boolean(current?.hiddenAt), deleted: !current },
+        comment: onComment ? { id: String(row.commentId), text: row.snapshot.text, postedAt: row.snapshot.postedAt, hidden: Boolean(currentComment?.hiddenAt), deleted: !currentComment } : null,
         reporter: person(row.reporterId),
         reported: { ...person(row.reportedUserId), locked: lockedBy.has(String(row._id)) },
       };
@@ -123,9 +163,16 @@ async function resolveReport(adminId, rawId, body) {
     ).lean();
     if (!report) throw (await PostReport.exists({ _id: id }).session(session)) ? handled() : missing();
     if (status !== 'DISMISSED') {
-      await Post.updateOne({ _id: report.postId, hiddenAt: null }, { $set: { hiddenAt: now, hiddenBy: admin } }, { session });
+      // Báo cáo bình luận chỉ ẩn bình luận đó (và trừ commentCount nếu vừa ẩn); báo cáo bài ẩn cả bài. Các báo cáo khác
+      // đang mở về đúng thứ đó cũng được đóng.
+      if (report.commentId) {
+        const { modifiedCount } = await PostComment.updateOne({ _id: report.commentId, hiddenAt: null }, { $set: { hiddenAt: now, hiddenBy: admin } }, { session });
+        if (modifiedCount) await Post.updateOne({ _id: report.postId, commentCount: { $gt: 0 } }, { $inc: { commentCount: -1 } }, { session });
+      } else {
+        await Post.updateOne({ _id: report.postId, hiddenAt: null }, { $set: { hiddenAt: now, hiddenBy: admin } }, { session });
+      }
       await PostReport.updateMany(
-        { postId: report.postId, status: 'OPEN', _id: { $ne: report._id } },
+        { postId: report.postId, commentId: report.commentId ?? null, status: 'OPEN', _id: { $ne: report._id } },
         { $set: { status: 'HIDDEN', handledBy: admin, handledAt: now } },
         { session },
       );
@@ -153,4 +200,4 @@ async function unlockFromReport(rawId) {
   if (!modifiedCount) throw httpError(409, 'Người này không còn bị khóa bởi báo cáo này.', errorCodes.POST_REPORT_HANDLED);
 }
 
-module.exports = { createReport, listReports, resolveReport, unlockFromReport };
+module.exports = { createReport, createCommentReport, listReports, resolveReport, unlockFromReport };
