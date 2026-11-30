@@ -20,7 +20,7 @@ const NEW_PASSWORD = 'mat-khau-moi-rat-dai-2026';
 test('chạy thử không ghi gì; chạy thật đổi đúng tài khoản đó, mật khẩu cũ hết dùng được', async () => {
   const old = await bcrypt.hash('admin123456', 4);
   await users().insertMany([
-    { email: 'admin@runfurther.vn', passwordHash: old, systemRole: 'SUPER_ADMIN', status: 'ACTIVE' },
+    { email: 'admin@runfurther.vn', passwordHash: old, systemRole: 'SUPER_ADMIN', status: 'ACTIVE', mustChangePassword: true },
     { email: 'khac@example.com', passwordHash: old, systemRole: 'RUNNER', status: 'ACTIVE' },
   ]);
 
@@ -34,6 +34,7 @@ test('chạy thử không ghi gì; chạy thật đổi đúng tài khoản đó
   assert.equal(await bcrypt.compare(NEW_PASSWORD, admin.passwordHash), true);
   assert.ok(admin.passwordChangedAt instanceof Date, 'phải đặt passwordChangedAt để token cũ mất hiệu lực');
   assert.ok(Date.now() - admin.passwordChangedAt.getTime() < 60_000);
+  assert.equal(admin.mustChangePassword, false, 'mật khẩu do người vận hành đặt không còn là mật khẩu tạm');
   assert.equal((await users().findOne({ email: 'khac@example.com' })).passwordHash, old, 'tài khoản khác không bị đổi');
 });
 

@@ -155,6 +155,9 @@ test('đặt lại mật khẩu: trả mật khẩu tạm 12 ký tự một lầ
   const saved = await User.findById(runner.id).select('+passwordHash').lean();
   assert.notEqual(saved.passwordHash, body.temporaryPassword, 'chỉ lưu bản băm');
   assert.equal(saved.mustChangePassword, true);
+  // Dấu vết: Super Admin nào đặt lại mật khẩu, lúc nào (đặt lại rồi đăng nhập thay người khác thì vẫn truy được).
+  assert.equal(String(saved.passwordResetBy), admin.id);
+  assert.ok(saved.passwordResetAt instanceof Date);
 
   assert.equal((await login(runner.email)).status, 401);
   const stale = await request('/auth/me', { as: runner });
@@ -163,11 +166,17 @@ test('đặt lại mật khẩu: trả mật khẩu tạm 12 ký tự một lầ
   const temp = await login(runner.email, body.temporaryPassword);
   assert.equal(temp.status, 200);
   assert.equal(temp.body.user.mustChangePassword, true);
+  // Server chặn thật, không chỉ trình duyệt: gọi thẳng API khác bằng token của mật khẩu tạm thì bị 403.
+  const blocked = await request('/wallet', { as: { token: temp.body.token } });
+  assert.equal(blocked.status, 403);
+  assert.equal(blocked.body.code, 'AUTH_PASSWORD_CHANGE_REQUIRED');
+  assert.equal((await request('/auth/me', { as: { token: temp.body.token } })).status, 200);
 
   // Người dùng tự đổi mật khẩu thì hết bị buộc đổi.
   const changed = await request('/auth/password', { method: 'PATCH', as: { token: temp.body.token }, body: { currentPassword: body.temporaryPassword, newPassword: 'mat-khau-tu-chon-1' } });
   assert.equal(changed.status, 200);
   assert.equal(changed.body.user.mustChangePassword, false);
+  assert.equal((await request('/wallet', { as: { token: changed.body.token } })).status, 200);
 });
 
 test('mỗi lần đặt lại cho một mật khẩu tạm khác, và server không ghi mật khẩu tạm ra log', async () => {
@@ -199,4 +208,26 @@ test('đặt lại mật khẩu: không cho với chính mình, Super Admin khá
   assert.equal((await resetPassword(runner, otherAdmin.id)).status, 403);
   assert.equal((await resetPassword(admin, '507f1f77bcf86cd799439011')).status, 404);
   assert.equal((await User.findById(otherAdmin.id).lean()).mustChangePassword, false);
+});
+
+test('tài khoản đang bị khóa thì không đặt lại mật khẩu được: 409, mật khẩu giữ nguyên', async () => {
+  const runner = await runnerWithPassword();
+  assert.equal((await setStatus(admin, runner.id, { status: 'BANNED', reason: 'Khóa trước' })).status, 200);
+  const response = await resetPassword(admin, runner.id);
+  assert.equal(response.status, 409);
+  assert.equal(response.body.code, 'USER_ADMIN_LOCKED');
+  assert.match(response.body.message, /mở khóa/);
+  assert.equal((await User.findById(runner.id).lean()).mustChangePassword, false);
+});
+
+test('vai trò đổi thành Super Admin giữa lúc kiểm và lúc ghi thì 409 USER_ADMIN_CONFLICT, không phải mã lỗi quyền', async () => {
+  const target = await createUser({ role: 'SUPER_ADMIN' });
+  const original = User.findById;
+  // Lúc kiểm vẫn thấy RUNNER (vai trò cũ); lúc ghi, bộ lọc systemRole ≠ SUPER_ADMIN không khớp.
+  User.findById = id => (String(id) === target.id ? { select: () => ({ lean: async () => ({ systemRole: 'RUNNER', status: 'ACTIVE' }) }) } : original.call(User, id));
+  try {
+    const response = await setStatus(admin, target.id, { status: 'BANNED', reason: 'thử' });
+    assert.equal(response.status, 409);
+    assert.equal(response.body.code, 'USER_ADMIN_CONFLICT');
+  } finally { User.findById = original; }
 });

@@ -9,7 +9,8 @@ router.post('/register', register);
 router.post('/login', login);
 router.get('/me', verifyUserToken, getCurrentUser);
 router.patch('/me', verifyUserToken, updateCurrentUser);
-router.patch('/password', verifyUserToken, changePassword);
+// Mỗi tài khoản 5 lượt mỗi 15 phút: người cầm token lấy trộm không đoán được mật khẩu hiện tại bằng cách thử nhiều lần.
+router.patch('/password', verifyUserToken, rateLimit(5, 15 * 60 * 1000, req => String(req.userId)), changePassword);
 // Công khai nên chặn chặt hơn mức chung 30 lượt/phút của /api/auth: 5 lượt mỗi 15 phút mỗi IP.
 router.post('/forgot-password', rateLimit(5, 15 * 60 * 1000), requestPasswordReset);
 

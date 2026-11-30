@@ -47,10 +47,12 @@ async function listUsers(req, res, next) {
  */
 async function assertManageable(req, id) {
   assert(String(id) !== String(req.userId), 403, 'Không thể thao tác trên chính tài khoản của bạn.', errorCodes.USER_ADMIN_FORBIDDEN);
-  const target = await User.findById(id).select('systemRole').lean();
+  const target = await User.findById(id).select('systemRole status').lean();
   assert(target, 404, 'Không tìm thấy tài khoản.', errorCodes.USER_ADMIN_NOT_FOUND);
   assert(target.systemRole !== 'SUPER_ADMIN', 403, 'Không thể thao tác trên tài khoản Super Admin khác.', errorCodes.USER_ADMIN_FORBIDDEN);
+  return target;
 }
+const CONFLICT_MESSAGE = 'Tài khoản vừa thay đổi, vui lòng tải lại danh sách.';
 const manageableFilter = id => ({ _id: id, systemRole: { $ne: 'SUPER_ADMIN' } });
 
 /**
@@ -67,7 +69,7 @@ async function setUserStatus(req, res, next) {
     const update = { status, statusReason: reason.trim(), statusChangedAt: now, statusChangedBy: req.userId };
     if (status === 'BANNED') update.passwordChangedAt = now;
     const user = await User.findOneAndUpdate(manageableFilter(req.params.id), { $set: update }, { new: true, runValidators: true }).select(LIST_FIELDS).lean();
-    assert(user, 409, 'Tài khoản vừa thay đổi, vui lòng tải lại danh sách.', errorCodes.USER_ADMIN_FORBIDDEN);
+    assert(user, 409, CONFLICT_MESSAGE, errorCodes.USER_ADMIN_CONFLICT);
     if (status === 'BANNED') chatNotifier.disconnectUser(user._id);
     res.json({ user: serializeUser(user) });
   } catch (error) { next(error); }
@@ -80,14 +82,17 @@ async function setUserStatus(req, res, next) {
  */
 async function resetUserPassword(req, res, next) {
   try {
-    await assertManageable(req, req.params.id);
+    const target = await assertManageable(req, req.params.id);
+    // Người đang bị khóa vẫn không đăng nhập được bằng mật khẩu tạm, nên phải mở khóa trước; nếu không, yêu cầu quên mật
+    // khẩu bị đóng mà người dùng vẫn bị chặn.
+    assert(target.status === 'ACTIVE', 409, 'Tài khoản đang bị khóa. Hãy mở khóa trước rồi mới đặt lại mật khẩu.', errorCodes.USER_ADMIN_LOCKED);
     const temporaryPassword = generateTemporaryPassword();
     const now = new Date();
-    const update = { passwordHash: await hashPassword(temporaryPassword), mustChangePassword: true, passwordChangedAt: now };
+    const update = { passwordHash: await hashPassword(temporaryPassword), mustChangePassword: true, passwordChangedAt: now, passwordResetBy: req.userId, passwordResetAt: now };
     // Cùng một transaction: đổi mật khẩu và đóng yêu cầu quên mật khẩu đang mở của người này (nếu có).
     const user = await transaction(async session => {
-      const updated = await User.findOneAndUpdate(manageableFilter(req.params.id), { $set: update }, { new: true, session }).select(LIST_FIELDS).lean();
-      assert(updated, 409, 'Tài khoản vừa thay đổi, vui lòng tải lại danh sách.', errorCodes.USER_ADMIN_FORBIDDEN);
+      const updated = await User.findOneAndUpdate({ ...manageableFilter(req.params.id), status: 'ACTIVE' }, { $set: update }, { new: true, session }).select(LIST_FIELDS).lean();
+      assert(updated, 409, CONFLICT_MESSAGE, errorCodes.USER_ADMIN_CONFLICT);
       await PasswordResetRequest.updateMany({ userId: updated._id, status: 'OPEN' }, { $set: { status: 'DONE', handledBy: req.userId, handledAt: now } }, { session });
       return updated;
     });

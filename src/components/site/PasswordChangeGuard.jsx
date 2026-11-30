@@ -16,8 +16,9 @@ export default function PasswordChangeGuard() {
       if (user?.mustChangePassword && localStorage.getItem('rf_token') && !ALLOWED.includes(pathname)) router.replace('/account#security');
     }
     check();
-    window.addEventListener('rf-auth', check);
-    return () => window.removeEventListener('rf-auth', check);
+    // storage: tab khác vừa đăng nhập bằng mật khẩu tạm thì tab này cũng bị đưa về khối Bảo mật.
+    window.addEventListener('rf-auth', check); window.addEventListener('storage', check);
+    return () => { window.removeEventListener('rf-auth', check); window.removeEventListener('storage', check); };
   }, [pathname, router]);
   return null;
 }

@@ -14,6 +14,7 @@ const { app } = require('../../src/backend/server');
 const User = require('../../src/backend/models/User');
 const { attachRealtime } = require('../../src/backend/realtime');
 const { setRealtime } = require('../../src/backend/services/chatRealtimeSetting');
+const RunnerProfile = require('../../src/backend/models/RunnerProfile');
 const chatNotifier = require('../../src/backend/services/chatNotifier');
 const { createBackendHarness } = require('../helpers/backendHarness');
 const { createChatFixtures } = require('../helpers/chatFixtures');
@@ -241,4 +242,30 @@ test('B ngắt, A gửi 3 tin, B nối lại rồi lấy afterSeq: đủ 3 tin, 
   const missed = await request(`/chat/conversations/${id}/messages?afterSeq=${lastSeen}`, { as: b });
   assert.deepEqual(missed.body.messages.map(m => m.text), ['một', 'hai', 'ba']);
   assert.equal(new Set(missed.body.messages.map(m => m.seq)).size, 3);
+});
+
+test('còn mật khẩu tạm (mustChangePassword) thì bắt tay socket bị từ chối', async () => {
+  const user = await member();
+  await User.updateOne({ _id: user.id }, { $set: { mustChangePassword: true } });
+  await assert.rejects(connect(user.token), error => error.data?.code === 'PASSWORD_CHANGE_REQUIRED');
+});
+
+test('đổi mật khẩu đúng lúc đang bắt tay: socket vẫn bị ngắt ở bước kiểm lại sau khi vào phòng (chuyên gia, S1)', async () => {
+  const user = await member();
+  const original = RunnerProfile.findOne;
+  let slowed = false;
+  // Làm chậm đúng một lượt đọc hồ sơ ở bước bắt tay, để lệnh đổi mật khẩu ghi xuống giữa lúc kiểm và lúc vào phòng.
+  RunnerProfile.findOne = function (...args) {
+    if (slowed) return original.apply(this, args);
+    slowed = true;
+    const query = original.apply(this, args);
+    return { select: fields => ({ lean: () => new Promise(resolve => setTimeout(resolve, 800)).then(() => query.select(fields).lean()) }) };
+  };
+  try {
+    const connecting = connect(user.token);
+    await settle(200);
+    await User.updateOne({ _id: user.id }, { $set: { passwordChangedAt: new Date() } });
+    const socket = await connecting;
+    assert.equal(await once(socket, 'disconnect', 4000), 'io server disconnect');
+  } finally { RunnerProfile.findOne = original; }
 });

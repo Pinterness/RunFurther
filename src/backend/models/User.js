@@ -50,6 +50,9 @@ const userSchema = new mongoose.Schema(
     statusReason: { type: String, trim: true, maxlength: 1000, default: null },
     statusChangedAt: { type: Date, default: null },
     statusChangedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+    // Lần Super Admin đặt lại mật khẩu gần nhất: ai làm và lúc nào, để truy được nếu có người đăng nhập thay chủ tài khoản.
+    passwordResetBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+    passwordResetAt: { type: Date, default: null },
   },
   { timestamps: true },
 );

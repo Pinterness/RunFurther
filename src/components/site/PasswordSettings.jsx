@@ -33,7 +33,7 @@ export default function PasswordSettings({ onChanged, currentLabel = 'Mật kh�
     <div className="section-heading"><h2>Đổi mật khẩu</h2><p>Mật khẩu mới có ít nhất {MIN_LENGTH} ký tự và khác mật khẩu đang dùng. Sau khi đổi, các thiết bị khác đang đăng nhập tài khoản này sẽ bị đăng xuất.</p></div>
     <div className="runner-fields">
       <label className="field-wide" htmlFor="security-current">{currentLabel}<input id="security-current" type="password" autoComplete="current-password" required {...field('current')} /></label>
-      <label htmlFor="security-new">Mật khẩu mới<input id="security-new" type="password" autoComplete="new-password" required minLength={MIN_LENGTH} {...field('next')} /></label>
+      <label htmlFor="security-new">Mật khẩu mới<input id="security-new" type="password" autoComplete="new-password" required {...field('next')} /></label>
       <label htmlFor="security-confirm">Nhập lại mật khẩu mới<input id="security-confirm" type="password" autoComplete="new-password" required {...field('confirm')} /></label>
     </div>
     {error && <p role="alert" className="notice notice-error">{error}</p>}

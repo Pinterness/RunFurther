@@ -94,7 +94,7 @@ export default function LoginPage() {
           <button className="button-primary" type="submit" disabled={loading}>{loading ? 'Đang xác thực...' : 'Đăng nhập'}</button>
         </form>
         <p className="auth-switch">Chưa có tài khoản? <Link href={'/register?next=' + encodeURIComponent(destination)}>Tạo tài khoản mới</Link></p>
-        <p className="auth-switch"><button className="text-action" type="button" aria-expanded={forgotOpen} aria-controls="forgot-password" onClick={() => { setForgotOpen(!forgotOpen); if (!forgotEmail) setForgotEmail(email); }}>Quên mật khẩu?</button></p>
+        <p className="auth-switch"><button className="text-action" type="button" aria-expanded={forgotOpen} aria-controls={forgotOpen ? 'forgot-password' : undefined} onClick={() => { setForgotOpen(!forgotOpen); if (!forgotEmail) setForgotEmail(email); }}>Quên mật khẩu?</button></p>
         {forgotOpen && <form id="forgot-password" className="forgot-password" onSubmit={sendForgot} aria-labelledby="forgot-heading">
           <h2 id="forgot-heading">Quên mật khẩu</h2>
           <p>RunFurther không gửi email. Bạn gửi yêu cầu ở đây, quản trị viên sẽ xác minh qua thông tin liên hệ bạn để lại rồi đặt lại mật khẩu giúp bạn.</p>

@@ -14,9 +14,11 @@ const dateTime = value => (value ? new Date(value).toLocaleString('vi-VN') : '')
  * @param {{ currentUserId?: string }} props Id của Super Admin đang xem, để ẩn nút thao tác ở dòng của chính mình.
  */
 export default function UserAdmin({ currentUserId }) {
-  const [draft, setDraft] = useState(''), [search, setSearch] = useState(''), [page, setPage] = useState(1);
+  // reloadKey: bấm Tìm lại với đúng chuỗi cũ thì vẫn tải lại danh sách.
+  const [draft, setDraft] = useState(''), [search, setSearch] = useState(''), [page, setPage] = useState(1), [reloadKey, setReloadKey] = useState(0);
   const [list, setList] = useState({ users: [], total: 0, pageSize: 20 }), [requests, setRequests] = useState([]);
-  const [loading, setLoading] = useState(true), [error, setError] = useState('');
+  // loaded: đã có danh sách lần đầu; các lần tải sau giữ bảng cũ trên màn hình để focus không bị mất.
+  const [loading, setLoading] = useState(true), [loaded, setLoaded] = useState(false), [error, setError] = useState(''), [dismissing, setDismissing] = useState(null);
   // action: { type: 'status', user, status } hoặc { type: 'reset', user }.
   const [action, setAction] = useState(null), [reason, setReason] = useState(''), [busy, setBusy] = useState(false), [formError, setFormError] = useState('');
   const [temporary, setTemporary] = useState(''), [copied, setCopied] = useState(false);
@@ -33,14 +35,14 @@ export default function UserAdmin({ currentUserId }) {
         api('/admin/platform/password-requests'),
       ]);
       if (ticket !== latest.current) return;
-      setList(users); setRequests(queue.requests);
+      setList(users); setRequests(queue.requests); setLoaded(true);
     } catch (failure) {
       if (ticket === latest.current) setError(failure.message);
     } finally {
       if (ticket === latest.current) setLoading(false);
     }
   }
-  useEffect(() => { load(); }, [search, page]);
+  useEffect(() => { load(); }, [search, page, reloadKey]);
 
   const manageable = user => user && user.id !== currentUserId && user.systemRole !== 'SUPER_ADMIN';
   function open(next) { setAction(next); setReason(''); setFormError(''); setTemporary(''); setCopied(false); }
@@ -60,8 +62,10 @@ export default function UserAdmin({ currentUserId }) {
     try {
       const data = await api(`/admin/platform/users/${action.user.id}/reset-password`, { method: 'POST' });
       setTemporary(data.temporaryPassword);
-      await load();
-    } catch (failure) { setFormError(failure.message); } finally { setBusy(false); }
+      // Mật khẩu đã đặt lại xong: mở khóa nút Xong ngay, danh sách tải lại ở nền.
+      setBusy(false);
+      load();
+    } catch (failure) { setFormError(failure.message); setBusy(false); }
   }
 
   async function copy() {
@@ -70,9 +74,10 @@ export default function UserAdmin({ currentUserId }) {
   }
 
   async function dismiss(request) {
-    setError('');
+    if (dismissing) return;
+    setError(''); setDismissing(request.id);
     try { await api(`/admin/platform/password-requests/${request.id}/dismiss`, { method: 'POST' }); await load(); }
-    catch (failure) { setError(failure.message); }
+    catch (failure) { setError(failure.message); } finally { setDismissing(null); }
   }
 
   const pages = Math.max(1, Math.ceil(list.total / (list.pageSize || 20)));
@@ -88,18 +93,20 @@ export default function UserAdmin({ currentUserId }) {
         {request.note && <p>Ghi chú: {request.note}</p>}
         <small>Gửi {request.requestCount} lần · lần cuối {dateTime(request.updatedAt)}</small>
       </div><div className="organizer-row-actions">
-        {manageable(request.user) && <button className="button-dark" onClick={() => open({ type: 'reset', user: { ...request.user, email: request.email } })}>Đặt lại mật khẩu</button>}
-        <button className="quiet-button" onClick={() => dismiss(request)}>Bỏ qua</button>
+        {manageable(request.user) && request.user.status === 'ACTIVE' && <button className="button-dark" onClick={() => open({ type: 'reset', user: { ...request.user, email: request.email } })}>Đặt lại mật khẩu</button>}
+        {manageable(request.user) && request.user.status !== 'ACTIVE' && <small>Tài khoản đang bị khóa: mở khóa ở bảng bên dưới trước khi đặt lại mật khẩu.</small>}
+        <button className="quiet-button" disabled={dismissing === request.id} onClick={() => dismiss(request)}>{dismissing === request.id ? 'Đang bỏ qua...' : 'Bỏ qua'}</button>
       </div></article>)}</div>
     </section>
 
     <section aria-labelledby="user-list-heading">
-      <div className="section-heading"><h2 id="user-list-heading">Tài khoản</h2><p>Khóa tài khoản thì người đó bị đăng xuất ngay ở mọi thiết bị và không đăng nhập lại được tới khi mở khóa.</p></div>
-      <form role="search" className="user-admin-search" onSubmit={event => { event.preventDefault(); setPage(1); setSearch(draft.trim()); }}>
+      <div className="section-heading"><h2 id="user-list-heading">Tài khoản</h2><p>Khóa tài khoản thì người đó bị đăng xuất ở mọi thiết bị ngay từ thao tác kế tiếp, và không đăng nhập lại được tới khi mở khóa.</p></div>
+      <form role="search" className="user-admin-search" onSubmit={event => { event.preventDefault(); setPage(1); setSearch(draft.trim()); setReloadKey(key => key + 1); }}>
         <label htmlFor="user-search">Tìm theo email hoặc họ tên</label>
         <div><input id="user-search" type="search" maxLength={100} value={draft} onChange={event => setDraft(event.target.value)} /><button className="button-dark" type="submit">Tìm</button></div>
       </form>
-      {loading ? <p role="status">Đang tải...</p> : <div className="user-admin-table" role="region" aria-label="Danh sách tài khoản" tabIndex={0}><table>
+      {loading && <p role="status">Đang tải...</p>}
+      {loaded && <div className="user-admin-table" role="region" aria-label="Danh sách tài khoản" tabIndex={0}><table>
         <thead><tr><th scope="col">Email</th><th scope="col">Họ tên</th><th scope="col">Vai trò</th><th scope="col">Trạng thái</th><th scope="col">Thao tác</th></tr></thead>
         <tbody>{list.users.map(user => <tr key={user.id}>
           <td>{user.email}</td>
@@ -108,7 +115,7 @@ export default function UserAdmin({ currentUserId }) {
           <td><span className="ticket-status">{statuses[user.status] || user.status}</span>{user.mustChangePassword && <small>Đang chờ đổi mật khẩu tạm</small>}{user.statusReason && <small>{user.statusReason} · {dateTime(user.statusChangedAt)}</small>}</td>
           <td>{manageable(user) && <div className="organizer-row-actions">
             <button className="quiet-button" onClick={() => open({ type: 'status', user, status: user.status === 'BANNED' ? 'ACTIVE' : 'BANNED' })}>{user.status === 'BANNED' ? 'Mở khóa' : 'Khóa'}</button>
-            <button className="text-action" onClick={() => open({ type: 'reset', user })}>Đặt lại mật khẩu</button>
+            {user.status === 'ACTIVE' && <button className="text-action" onClick={() => open({ type: 'reset', user })}>Đặt lại mật khẩu</button>}
           </div>}</td>
         </tr>)}</tbody>
       </table>{!list.users.length && <p className="runner-empty">Không có tài khoản phù hợp.</p>}</div>}
@@ -116,7 +123,7 @@ export default function UserAdmin({ currentUserId }) {
     </section>
 
     {action?.type === 'status' && <Modal title={(action.status === 'BANNED' ? 'Khóa tài khoản: ' : 'Mở khóa tài khoản: ') + action.user.email} busy={busy} onClose={close}><form onSubmit={submitStatus}>
-      <p className="dialog-copy">{action.status === 'BANNED' ? 'Người này bị đăng xuất ngay ở mọi thiết bị và không đăng nhập được tới khi mở khóa.' : 'Người này đăng nhập lại được bằng mật khẩu đang có. Các phiên đăng nhập cũ vẫn không dùng lại được.'} Lý do được lưu cùng người thực hiện và thời điểm.</p>
+      <p className="dialog-copy">{action.status === 'BANNED' ? 'Người này bị đăng xuất ở mọi thiết bị ngay từ thao tác kế tiếp, và không đăng nhập được tới khi mở khóa.' : 'Người này đăng nhập lại được bằng mật khẩu đang có. Các phiên đăng nhập cũ vẫn không dùng lại được.'} Lý do được lưu cùng người thực hiện và thời điểm.</p>
       <div className="runner-fields"><label className="field-wide" htmlFor="user-status-reason">Lý do<textarea id="user-status-reason" required maxLength={1000} value={reason} onChange={event => setReason(event.target.value)} /></label></div>
       {formError && <p role="alert" className="notice notice-error">{formError}</p>}
       <div className="form-bottom"><button className="button-primary" disabled={busy || !reason.trim()}>{action.status === 'BANNED' ? 'Khóa tài khoản' : 'Mở khóa tài khoản'}</button></div>

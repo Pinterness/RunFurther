@@ -11,11 +11,26 @@ export async function api(path, options = {}) {
   if (response.status === 204) return null;
   const data = await readApiJson(response);
   if (!response.ok) {
-    if (response.status === 401) {
+    // Chỉ xóa phiên khi token bị từ chối đúng là token đang lưu. Request cũ của tab khác (gửi bằng token trước lúc đổi mật
+    // khẩu) về muộn thì không được xóa token mới mà tab này vừa nhận.
+    if (response.status === 401 && localStorage.getItem('rf_token') === token) {
       localStorage.removeItem('rf_token'); localStorage.removeItem('rf_user'); window.dispatchEvent(new Event('rf-auth'));
       if (SESSION_ENDED.includes(data.code) && window.location.pathname !== '/login') {
         sessionStorage.setItem('rf_auth_notice', data.message);
-        window.location.assign('/login?next=' + encodeURIComponent(window.location.pathname + window.location.search));
+        // Giữ cả #tab (ví dụ /account#community) để đăng nhập lại xong về đúng chỗ đang dùng.
+        window.location.assign('/login?next=' + encodeURIComponent(window.location.pathname + window.location.search + window.location.hash));
+      }
+    }
+    // Server từ chối vì còn mật khẩu tạm: bật lại cờ ở rf_user để PasswordChangeGuard đưa người dùng về khối Bảo mật,
+    // kể cả khi cờ ở trình duyệt đã bị sửa tay.
+    // Chỉ phát rf-auth khi cờ chưa bật: các component nghe rf-auth (ví dụ khung Hỗ trợ) tải lại dữ liệu, gặp 403 lần nữa,
+    // nên phát mỗi lần sẽ thành vòng lặp request không dừng.
+    if (response.status === 403 && data.code === 'AUTH_PASSWORD_CHANGE_REQUIRED') {
+      let stored = {};
+      try { stored = JSON.parse(localStorage.getItem('rf_user') || '{}') || {}; } catch { stored = {}; }
+      if (!stored.mustChangePassword) {
+        localStorage.setItem('rf_user', JSON.stringify({ ...stored, mustChangePassword: true }));
+        window.dispatchEvent(new Event('rf-auth'));
       }
     }
     // `data`: cả body lỗi, cho các lỗi mang thêm thông tin (ví dụ 409 CHAT_CONVERSATION_EXISTS kèm conversationId).

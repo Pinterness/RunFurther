@@ -88,3 +88,12 @@ test('đổi đúng: trả token mới, mật khẩu mới đăng nhập đượ
   assert.equal(stale.body.code, 'AUTH_TOKEN_REVOKED');
   assert.equal((await request('/auth/me', { as: { token: response.body.token } })).status, 200);
 });
+
+test('đoán mật khẩu hiện tại quá 5 lần trong 15 phút thì 429 tiếng Việt; tài khoản khác không bị ảnh hưởng', async () => {
+  const user = await userWithPassword(), other = await userWithPassword();
+  for (let i = 0; i < 5; i += 1) assert.equal((await change(user, { currentPassword: 'doan-sai-' + i, newPassword: 'mat-khau-moi-1' })).status, 400);
+  const blocked = await change(user, { currentPassword: CURRENT, newPassword: 'mat-khau-moi-1' });
+  assert.equal(blocked.status, 429);
+  assert.doesNotMatch(blocked.body.message, /^[\x00-\x7F]*$/, 'thông báo 429 phải là tiếng Việt');
+  assert.equal((await change(other, { currentPassword: 'doan-sai', newPassword: 'mat-khau-moi-1' })).status, 400);
+});

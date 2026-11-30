@@ -90,4 +90,5 @@ test('quá 5 lượt trong 15 phút từ một IP thì 429', async () => {
   // Năm lượt đã dùng ở các test trên; lượt thứ sáu bị chặn.
   const blocked = await forgot({ email: runner.email });
   assert.equal(blocked.status, 429);
+  assert.doesNotMatch(blocked.body.message, /^[\x00-\x7F]*$/, 'thông báo 429 phải là tiếng Việt');
 });

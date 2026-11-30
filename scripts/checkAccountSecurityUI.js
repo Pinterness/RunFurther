@@ -120,7 +120,7 @@ async function changePassword(page, current, next, confirm = next) {
     await expect(main).toHaveURL(/\/account/);
     const otherTab = await openWithToken(await browser.newContext(), runner);
     watch(otherTab);
-    await otherTab.goto(base + '/account', { waitUntil: 'networkidle' });
+    await otherTab.goto(base + '/account#community', { waitUntil: 'networkidle' });
     await expect(otherTab.getByRole('heading', { name: 'Tài khoản & vé' })).toBeVisible();
 
     await main.getByRole('button', { name: 'Bảo mật' }).click();
@@ -128,6 +128,8 @@ async function changePassword(page, current, next, confirm = next) {
     await expect(main.locator(ALERT)).toContainText('Mật khẩu hiện tại không đúng');
     await expect(main).toHaveURL(/\/account/);
     assert.ok(await main.evaluate(() => localStorage.getItem('rf_token')), 'gõ nhầm mật khẩu không được làm mất phiên đăng nhập');
+    await changePassword(main, PASSWORD_1, '1234567');
+    await expect(main.locator(ALERT)).toContainText('ít nhất 8 ký tự');
     await changePassword(main, PASSWORD_1, PASSWORD_2, PASSWORD_2 + 'x');
     await expect(main.locator(ALERT)).toContainText('không khớp');
     const tokenBefore = await main.evaluate(() => localStorage.getItem('rf_token'));
@@ -139,7 +141,8 @@ async function changePassword(page, current, next, confirm = next) {
 
     // 3. Tab thứ hai cầm token cũ: request kế tiếp bị 401 và về màn đăng nhập kèm lời giải thích.
     await otherTab.getByRole('button', { name: 'Cập nhật' }).click();
-    await expect(otherTab).toHaveURL(/\/login\?next=%2Faccount/);
+    // next giữ cả #community, để đăng nhập lại xong về đúng tab đang dùng.
+    await expect(otherTab).toHaveURL(/\/login\?next=%2Faccount%23community$/);
     await expect(otherTab.locator(STATUS)).toContainText('hết hiệu lực');
     assert.equal(await otherTab.evaluate(() => localStorage.getItem('rf_token')), null);
 
@@ -151,6 +154,16 @@ async function changePassword(page, current, next, confirm = next) {
     await expect(main).toHaveURL(/\/account#security$/);
     await expect(main.getByRole('heading', { name: 'Đổi mật khẩu để tiếp tục' })).toBeVisible();
     await expect(main.getByRole('button', { name: 'Vé của tôi' })).toHaveCount(0);
+    // Server trả 403 cho mọi API khác: khung Hỗ trợ không được vì thế mà gửi lại liên tục (chuyên gia đo được 785 lượt/3 giây).
+    let ticketCalls = 0;
+    const countTickets = request => { if (request.url().includes('/api/support/tickets')) ticketCalls += 1; };
+    main.on('request', countTickets);
+    await main.getByRole('button', { name: 'Mở hỗ trợ RunFurther' }).click();
+    await main.getByRole('button', { name: 'Nhân viên hỗ trợ' }).click();
+    await main.waitForTimeout(2000);
+    main.off('request', countTickets);
+    assert.ok(ticketCalls <= 3, `khung Hỗ trợ gửi ${ticketCalls} request trong 2 giây`);
+    await main.getByRole('button', { name: 'Đóng hỗ trợ', exact: true }).click();
     await main.goto(base + '/events', { waitUntil: 'networkidle' });
     await expect(main).toHaveURL(/\/account#security$/);
     await changePassword(main, reset.body.temporaryPassword, PASSWORD_3);
@@ -193,6 +206,7 @@ async function changePassword(page, current, next, confirm = next) {
     await dialog.getByLabel('Lý do').fill('Đăng tin bán BIB lừa đảo');
     await dialog.getByRole('button', { name: 'Khóa tài khoản' }).click();
     await expect(row).toContainText('Đã khóa');
+    await expect.poll(() => adminPage.evaluate(() => document.activeElement?.textContent)).toBe('Mở khóa');
     await expect(row).toContainText('Đăng tin bán BIB lừa đảo');
     const lockedResponse = main.waitForResponse(response => response.url().endsWith('/api/auth/me'));
     await main.goto(base + '/account', { waitUntil: 'networkidle' });
@@ -231,6 +245,10 @@ async function changePassword(page, current, next, confirm = next) {
     await login(main, runner.email, temporary);
     await expect(main).toHaveURL(/\/account#security$/);
     await expect(main.getByRole('heading', { name: 'Đổi mật khẩu để tiếp tục' })).toBeVisible();
+    // Sửa tay cờ trong rf_user cũng không lách được: server trả 403 AUTH_PASSWORD_CHANGE_REQUIRED và trang quay về Bảo mật.
+    await main.evaluate(() => localStorage.setItem('rf_user', JSON.stringify({ ...JSON.parse(localStorage.getItem('rf_user')), mustChangePassword: false })));
+    await main.goto(base + '/account/wallet', { waitUntil: 'networkidle' });
+    await expect(main).toHaveURL(/\/account#security$/);
 
     await paceAuth();
     // 9. Tìm hai lần liên tiếp mà kết quả lần đầu về sau: bảng phải giữ kết quả của lần tìm sau cùng.
@@ -262,6 +280,9 @@ async function changePassword(page, current, next, confirm = next) {
     // 10. Khổ điện thoại: tab Người dùng không làm cả trang cuộn ngang (bảng cuộn trong khung riêng).
     await adminPage.setViewportSize({ width: 390, height: 844 });
     const overflow = await adminPage.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    await search(runner.email);
+    const actionBox = await adminPage.getByRole('row', { name: new RegExp(runner.email) }).getByRole('button', { name: 'Khóa' }).boundingBox();
+    assert.ok(actionBox && actionBox.x >= 0 && actionBox.x + actionBox.width <= 390, `nút Khóa nằm ngoài màn hình 390px: ${JSON.stringify(actionBox)}`);
     assert.ok(overflow <= 0, `tab Người dùng cuộn ngang ${overflow}px ở 390px`);
 
     console.log(`Số request /api/auth: ${authCalls.length}, nhiều nhất trong 60 giây: ${Math.max(...authCalls.map(t => authCalls.filter(u => u >= t && u < t + 60000).length))}`);
