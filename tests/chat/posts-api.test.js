@@ -87,9 +87,11 @@ test('chữ rỗng, sai kiểu hay dài hơn 500 ký tự trả 400 POST_INVALID
   }
 });
 
-test('mỗi người đăng tối đa 20 bài một ngày; bài thứ 21 trả 429 kèm Retry-After', async () => {
+test('mỗi người đăng tối đa 20 bài một ngày; bài thứ 21 trả 429 kèm Retry-After; xóa bài không lấy lại lượt', async () => {
   const author = await member();
-  await Post.insertMany(Array.from({ length: 20 }, (_, i) => ({ authorId: author.id, text: `Bài số ${i + 1}` })));
+  for (let i = 1; i <= 20; i += 1) assert.equal((await post(author, `Bài số ${i}`)).status, 201);
+  const first = (await Post.findOne({ authorId: author.id }).lean())._id;
+  assert.equal((await request(`/posts/${first}`, { method: 'DELETE', as: author })).status, 204);
   const response = await fetch(baseUrl() + '/posts', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${author.token}` },
@@ -98,6 +100,29 @@ test('mỗi người đăng tối đa 20 bài một ngày; bài thứ 21 trả 4
   assert.equal(response.status, 429);
   assert.equal((await response.json()).code, 'POST_DAILY_LIMIT');
   assert.ok(Number(response.headers.get('retry-after')) > 0);
+});
+
+test('10 request song song khi đã có 19 bài hôm nay thì chỉ đúng một bài được tạo', async () => {
+  const author = await member();
+  for (let i = 1; i <= 19; i += 1) await post(author, `Bài số ${i}`);
+  const results = await Promise.all(Array.from({ length: 10 }, (_, i) => post(author, `Song song ${i}`)));
+  assert.equal(results.filter(r => r.status === 201).length, 1, results.map(r => r.status).join());
+  assert.ok(results.filter(r => r.status !== 201).every(r => r.body.code === 'POST_DAILY_LIMIT'));
+  assert.equal(await Post.countDocuments({ authorId: author.id }), 20);
+});
+
+test('đăng bài cùng lúc với tắt hồ sơ không bao giờ để sót bài của người đã tắt hồ sơ', async () => {
+  for (let round = 0; round < 12; round += 1) {
+    const author = await member();
+    await Promise.all([
+      post(author, 'Đăng đúng lúc tắt hồ sơ'),
+      post(author, 'Đăng đúng lúc tắt hồ sơ lần nữa'),
+      request('/community/me', { method: 'DELETE', as: author }),
+    ]);
+    if (!(await CommunityProfile.exists({ userId: author.id }))) {
+      assert.equal(await Post.countDocuments({ authorId: author.id }), 0, `vòng ${round}`);
+    }
+  }
 });
 
 test('bảng tin ẩn bài bị ẩn, bài gắn giải, và bài của người bị khóa tài khoản, dưới 16 tuổi hay có Block hai chiều', async () => {

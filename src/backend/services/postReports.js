@@ -13,6 +13,7 @@ const { REASONS, NOTE_MAX } = require('../models/Report');
 const ChatMember = require('../models/ChatMember');
 const { findVisiblePost } = require('./postService');
 const { loadPeople } = require('./chatService');
+const { lockMember } = require('./memberLock');
 const chatNotifier = require('./chatNotifier');
 const transaction = require('./transaction');
 const { httpError } = require('../lib/errors');
@@ -32,6 +33,11 @@ const present = report => ({ id: String(report._id), status: report.status, reas
  * @returns {Promise<{ status: 200 | 201, report: { id: string, status: string, reason: string } }>}
  */
 async function createReport(userId, rawId, body, { now = new Date() } = {}) {
+  // Đã báo cáo bài này rồi thì trả báo cáo cũ trước khi kiểm bài, để client gửi lại sau khi bài đã bị ẩn vẫn nhận 200.
+  if (typeof rawId === 'string' && OBJECT_ID.test(rawId)) {
+    const existing = await PostReport.findOne({ reporterId: userId, postId: rawId }).lean();
+    if (existing) return { status: 200, report: present(existing) };
+  }
   const post = await findVisiblePost(userId, rawId, now);
   const reason = body?.reason;
   const note = body?.note ?? '';
@@ -124,13 +130,7 @@ async function resolveReport(adminId, rawId, body) {
         { session },
       );
     }
-    if (status === 'LOCKED') {
-      await ChatMember.updateOne(
-        { userId: report.reportedUserId },
-        { $set: { lockedAt: now, lockedBy: admin, lockReportId: report._id } },
-        { upsert: true, session },
-      );
-    }
+    if (status === 'LOCKED') await lockMember(report.reportedUserId, { lockedAt: now, lockedBy: admin, lockReportId: report._id }, session);
     return report;
   });
   if (status === 'LOCKED') chatNotifier.disconnectUser(updated.reportedUserId);

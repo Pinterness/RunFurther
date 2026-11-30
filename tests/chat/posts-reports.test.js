@@ -10,6 +10,10 @@ const { app } = require('../../src/backend/server');
 const Block = require('../../src/backend/models/Block');
 const Post = require('../../src/backend/models/Post');
 const PostReport = require('../../src/backend/models/PostReport');
+const Report = require('../../src/backend/models/Report');
+const ChatMember = require('../../src/backend/models/ChatMember');
+const chatReports = require('../../src/backend/services/chatReports');
+const mongoose = require('mongoose');
 const { senderEligible } = require('../../src/backend/services/chatGate');
 const { createBackendHarness } = require('../helpers/backendHarness');
 const { createChatFixtures } = require('../helpers/chatFixtures');
@@ -64,6 +68,18 @@ test('không báo cáo được bài của chính mình, lý do lạ hay ghi ch�
   }
 });
 
+test('báo cáo lại bài đã bị ẩn trả báo cáo cũ (200) thay vì 404', async () => {
+  const author = await member();
+  const reporter = await member();
+  const id = await newPost(author);
+  const first = (await report(reporter, id)).body.report;
+  await resolve(first.id, 'HIDE');
+  const again = await report(reporter, id);
+  assert.equal(again.status, 200);
+  assert.equal(again.body.report.id, first.id);
+  assert.equal(again.body.report.status, 'HIDDEN');
+});
+
 test('chỉ Super Admin xem được hàng chờ; hàng chờ có bản chụp kể cả khi tác giả đã xóa bài, không lộ id hay email', async () => {
   const author = await member({ fullName: 'Tác Giả Bị Báo' });
   const reporter = await member({ fullName: 'Người Báo Cáo' });
@@ -115,6 +131,39 @@ test('bỏ qua báo cáo thì bài vẫn hiện', async () => {
   const rid = (await report(reporter, id)).body.report.id;
   assert.equal((await resolve(rid, 'DISMISS')).body.report.status, 'DISMISSED');
   assert.ok((await feedIds(reporter)).includes(id));
+});
+
+// Báo cáo chat ghi thẳng vào DB: resolveReport của chat chỉ cần tài liệu báo cáo, không cần cuộc trò chuyện thật.
+const chatReport = (reporter, reported) => Report.create({
+  reporterId: reporter.id, reportedUserId: reported.id, conversationId: new mongoose.Types.ObjectId(),
+  message: { seq: 1, text: 'tin quấy rối', sentAt: new Date() }, reason: 'HARASSMENT',
+});
+
+test('đã bị khóa từ báo cáo chat thì khóa từ báo cáo bài không ghi đè; bỏ khóa vẫn đi qua báo cáo chat', async () => {
+  const author = await member();
+  const reporter = await member();
+  const chat = await chatReport(reporter, author);
+  await chatReports.resolveReport(admin.id, String(chat._id), { action: 'LOCK' });
+  const rid = (await report(reporter, await newPost(author))).body.report.id;
+
+  assert.equal((await resolve(rid, 'LOCK')).body.report.status, 'LOCKED');
+  assert.equal(String((await ChatMember.findOne({ userId: author.id }).lean()).lockReportId), String(chat._id));
+  assert.equal((await unlock(rid)).status, 409);
+  await chatReports.unlockFromReport(String(chat._id));
+  assert.equal((await ChatMember.findOne({ userId: author.id }).lean()).lockedAt, null);
+});
+
+test('đã bị khóa từ báo cáo bài thì khóa từ báo cáo chat không ghi đè; bỏ khóa vẫn đi qua báo cáo bài', async () => {
+  const author = await member();
+  const reporter = await member();
+  const rid = (await report(reporter, await newPost(author))).body.report.id;
+  await resolve(rid, 'LOCK');
+  const chat = await chatReport(reporter, author);
+  await chatReports.resolveReport(admin.id, String(chat._id), { action: 'LOCK' });
+
+  assert.equal(String((await ChatMember.findOne({ userId: author.id }).lean()).lockReportId), rid);
+  await assert.rejects(chatReports.unlockFromReport(String(chat._id)), error => error.statusCode === 409);
+  assert.equal((await unlock(rid)).status, 204);
 });
 
 test('khóa người đăng: ẩn bài, chặn cả đăng bài lẫn nhắn tin; bỏ khóa qua đúng báo cáo đó thì đăng lại được', async () => {

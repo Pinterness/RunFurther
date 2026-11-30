@@ -15,7 +15,8 @@ const PostLike = require('../models/PostLike');
 const { TEXT_MAX } = require('../models/Post');
 const { HANDLE_PATTERN } = require('../models/CommunityProfile');
 const { MIN_AGE, canSeeProfile, blockedWith, visibleOwnerMatch } = require('./communityService');
-const { vnDayStart } = require('./chatLimits');
+const { vnDayStart, secondsToNextDay } = require('./chatLimits');
+const PostDailyCount = require('../models/PostDailyCount');
 const { encodeCursor, decodeCursor, cursorFilter } = require('./postCursor');
 const { blockedBetween } = require('./chatGate');
 const transaction = require('./transaction');
@@ -25,7 +26,7 @@ const errorCodes = require('../lib/errorCodes');
 
 const PAGE_SIZE = 20;
 const PER_DAY = 20;
-const DAY_MS = 24 * 60 * 60 * 1000;
+const VN_OFFSET_MS = 7 * 60 * 60 * 1000; // giờ Việt Nam là UTC+7, không có giờ mùa hè
 
 const SELF_ERRORS = {
   INACTIVE: [errorCodes.POST_LOCKED, 'Tài khoản của bạn hiện không đăng bài được.'],
@@ -98,6 +99,7 @@ async function likePost(userId, rawId, { now = new Date() } = {}) {
   const post = await findVisiblePost(userId, rawId, now);
   try {
     await transaction(async session => {
+      await touchProfile(userId, now, session);
       await PostLike.create([{ postId: post._id, userId }], { session });
       const { matchedCount } = await Post.updateOne({ _id: post._id, hiddenAt: null }, { $inc: { likeCount: 1 } }, { session });
       if (!matchedCount) throw postNotFound();
@@ -142,13 +144,31 @@ function readText(raw) {
   return text;
 }
 
-// Đếm trên chính các bài đã lưu (index { authorId, createdAt }), không đếm trong RAM, để Render ngủ dậy vẫn đúng.
-async function assertDailyQuota(userId, now) {
-  const dayStart = vnDayStart(now);
-  const today = await Post.countDocuments({ authorId: userId, createdAt: { $gte: dayStart } });
-  if (today < PER_DAY) return;
-  const retryAfter = Math.max(1, Math.ceil((dayStart.getTime() + DAY_MS - now.getTime()) / 1000));
-  throw Object.assign(httpError(429, `Bạn đã đăng ${PER_DAY} bài hôm nay. Bạn quay lại vào ngày mai nhé.`, errorCodes.POST_DAILY_LIMIT), { retryAfter });
+// Ngày giờ Việt Nam dạng 'YYYY-MM-DD': vnDayStart là 0 giờ Việt Nam tính bằng UTC, cộng 7 giờ thì ra đúng ngày lịch.
+const vnDay = now => new Date(vnDayStart(now).getTime() + VN_OFFSET_MS).toISOString().slice(0, 10);
+
+/**
+ * Lấy một lượt đăng của hôm nay trong transaction đang chạy. Bộ đếm PostDailyCount chỉ tăng khi count < 20; đã đủ 20
+ * thì bộ lọc không khớp, upsert tạo tài liệu trùng (userId, day) và index unique từ chối, nên đó là hết lượt. Đếm trong
+ * MongoDB chứ không trong RAM, để Render ngủ dậy vẫn đúng; xóa bài không trả lại lượt.
+ */
+async function takeDailySlot(userId, now, session) {
+  try {
+    await PostDailyCount.updateOne({ userId, day: vnDay(now), count: { $lt: PER_DAY } }, { $inc: { count: 1 } }, { upsert: true, session });
+  } catch (error) {
+    if (error?.code !== 11000) throw error;
+    throw Object.assign(
+      httpError(429, `Bạn đã đăng ${PER_DAY} bài hôm nay. Bạn quay lại vào ngày mai nhé.`, errorCodes.POST_DAILY_LIMIT),
+      { retryAfter: secondsToNextDay(now) },
+    );
+  }
+}
+
+// Ghi lên hồ sơ cộng đồng của chính người gọi trong transaction đang chạy (xem CommunityProfile.activeAt). Hồ sơ vừa bị
+// tắt thì không khớp tài liệu nào và cả transaction hủy.
+async function touchProfile(userId, now, session) {
+  const { matchedCount } = await CommunityProfile.updateOne({ userId }, { $set: { activeAt: now } }, { session });
+  if (!matchedCount) throw httpError(403, SELF_ERRORS.PROFILE[1], SELF_ERRORS.PROFILE[0]);
 }
 
 /**
@@ -174,8 +194,12 @@ function presentPost({ post, user, profile, viewerId, liked }) {
 async function createPost(userId, body, { now = new Date() } = {}) {
   const text = readText(body?.text);
   const eligible = await assertEligible(userId, now);
-  await assertDailyQuota(userId, now);
-  const post = await Post.create({ authorId: userId, text });
+  const post = await transaction(async session => {
+    await touchProfile(userId, now, session);
+    await takeDailySlot(userId, now, session);
+    const [created] = await Post.create([{ authorId: userId, text }], { session });
+    return created;
+  });
   return { post: presentPost({ post, user: eligible.user, profile: eligible.profile, viewerId: userId, liked: false }) };
 }
 
