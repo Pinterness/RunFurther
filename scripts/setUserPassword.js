@@ -12,7 +12,8 @@
 //   node --env-file=.env.atlas.local scripts/setUserPassword.js admin@runfurther.vn           (chạy thử)
 //   node --env-file=.env.atlas.local scripts/setUserPassword.js admin@runfurther.vn --apply   (ghi)
 //   set NEW_PASSWORD=                                                                           (xóa biến khỏi cửa sổ cmd)
-// Đổi mật khẩu không thu hồi phiên đăng nhập cũ (JWT còn hạn tới 7 ngày); muốn chặn ngay thì đổi thêm JWT_SECRET.
+// Ghi luôn passwordChangedAt, nên mọi token cấp trước lúc này bị từ chối ở request kế tiếp (services/authToken.js so
+// đúng giá trị này, không so trước sau, nên đồng hồ máy chạy script lệch cũng không sao).
 const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
 
@@ -34,7 +35,7 @@ async function setUserPassword({ email, password, apply = false }) {
   if (!user) throw new Error(`Không có tài khoản ${normalized}. Không đổi gì.`);
   if (!apply) return { mode: 'DRY_RUN', systemRole: user.systemRole, status: user.status };
   const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
-  const result = await users.updateOne({ _id: user._id }, { $set: { passwordHash, updatedAt: new Date() } });
+  const result = await users.updateOne({ _id: user._id }, { $set: { passwordHash, passwordChangedAt: new Date(), mustChangePassword: false, updatedAt: new Date() } });
   if (result.modifiedCount !== 1) throw new Error('Không cập nhật được mật khẩu.');
   return { mode: 'APPLY', systemRole: user.systemRole, status: user.status };
 }
