@@ -43,7 +43,7 @@ async function cancel(req, res, next) {
 
 async function adminList(req, res, next) {
   try {
-    res.json({ withdrawals: await listForAdmin(req.query.status) });
+    res.json({ withdrawals: await listForAdmin(req.query.status, req.userId) });
   } catch (error) {
     next(error);
   }

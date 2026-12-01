@@ -32,7 +32,7 @@ const withdrawalRequestSchema = new mongoose.Schema(
     },
     adminNote: { type: String, trim: true, maxlength: 500 },
     // Mã giao dịch của lần chuyển khoản tay, bắt buộc khi bấm "Đã chuyển" để đối chiếu sao kê.
-    transferRef: { type: String, trim: true, maxlength: 100 },
+    transferRef: { type: String, trim: true, uppercase: true, maxlength: 100 },
     // Super Admin đã nhận xử lý và lúc nhận.
     claimedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     claimedAt: Date,
