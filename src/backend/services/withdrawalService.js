@@ -10,9 +10,13 @@ const { changeBalance } = require('./walletService');
 
 const WITHDRAW_LIMITS = Object.freeze({ min: 50_000 });
 const ACCOUNT_NUMBER_PATTERN = /^\d{6,20}$/;
+const OBJECT_ID_PATTERN = /^[a-f\d]{24}$/i;
 const TEXT_LENGTH = { min: 2, max: 100 };
+const LIST_LIMIT = 50;
 
 const holdKey = (id) => `withdraw-hold:${id}`;
+// Hủy và từ chối dùng chung một khóa hoàn tiền: dù hai thao tác chạy đua nhau, sổ cái chỉ nhận một lần hoàn.
+const refundKey = (id) => `withdraw-refund:${id}`;
 const vnd = (amount) => `${amount.toLocaleString('vi-VN')}đ`;
 
 const cleanText = (value) => (typeof value === 'string' ? value.trim() : '');
@@ -103,4 +107,85 @@ async function createWithdrawal({ userId, amount, bank }) {
   }
 }
 
-module.exports = { WITHDRAW_LIMITS, maskAccountNumber, presentForOwner, createWithdrawal };
+const notFound = () =>
+  httpError(404, 'Không tìm thấy yêu cầu rút tiền.', ERROR_CODES.WITHDRAW_NOT_FOUND);
+
+/**
+ * Chuyển một yêu cầu đang chờ sang trạng thái cuối. Điều kiện status: 'PENDING' nằm ngay trong lệnh cập nhật, nên hai
+ * thao tác chạy cùng lúc (hủy hai lần, hoặc hủy đúng lúc admin từ chối) chỉ có một bên đổi được trạng thái.
+ * @param {object} filter Điều kiện tìm yêu cầu, ví dụ { _id, userId } để chỉ chủ yêu cầu đụng tới được.
+ * @param {object} update Các trường đặt thêm (status, decidedBy, decidedAt...).
+ * @param {import('mongoose').ClientSession} session Transaction đang chạy.
+ * @returns {Promise<object>} Yêu cầu sau khi đổi trạng thái.
+ */
+async function closePending(filter, update, session) {
+  if (!OBJECT_ID_PATTERN.test(String(filter._id))) throw notFound();
+  const closed = await WithdrawalRequest.findOneAndUpdate(
+    { ...filter, status: 'PENDING' },
+    { $set: update },
+    { new: true, session, runValidators: true },
+  );
+  if (closed) return closed;
+  if (!(await WithdrawalRequest.exists(filter).session(session))) throw notFound();
+  throw httpError(
+    409,
+    'Yêu cầu rút tiền này đã được xử lý trước đó.',
+    ERROR_CODES.WITHDRAW_ALREADY_DECIDED,
+  );
+}
+
+/**
+ * Hoàn lại số tiền đã giữ của một yêu cầu bị hủy hoặc bị từ chối.
+ * @param {object} withdrawal Yêu cầu vừa đóng.
+ * @param {import('mongoose').ClientSession} session Transaction đang chạy.
+ * @returns {Promise<number>} Số dư sau khi hoàn.
+ */
+async function refundHold(withdrawal, session) {
+  const ledger = await changeBalance(
+    {
+      userId: withdrawal.userId,
+      amount: withdrawal.amount,
+      type: 'CREDIT',
+      referenceType: 'WITHDRAWAL_REFUND',
+      referenceId: withdrawal._id,
+      key: refundKey(withdrawal._id),
+    },
+    session,
+  );
+  return ledger.balanceAfter;
+}
+
+/**
+ * Người dùng tự hủy yêu cầu còn chờ và nhận lại tiền đã giữ.
+ * @param {{ userId: string, id: string }} input Chủ yêu cầu (từ phiên đăng nhập) và id yêu cầu.
+ * @returns {Promise<{ withdrawal: object, balance: number }>} Yêu cầu đã hủy và số dư sau khi hoàn.
+ */
+function cancelWithdrawal({ userId, id }) {
+  return transaction(async (session) => {
+    const withdrawal = await closePending(
+      { _id: id, userId },
+      { status: 'CANCELLED', decidedBy: userId, decidedAt: new Date() },
+      session,
+    );
+    return { withdrawal, balance: await refundHold(withdrawal, session) };
+  });
+}
+
+/**
+ * Các yêu cầu rút của một người, mới nhất trước, đã che số tài khoản.
+ * @param {string} userId Chủ yêu cầu.
+ * @returns {Promise<object[]>} Tối đa LIST_LIMIT yêu cầu.
+ */
+async function listOwnWithdrawals(userId) {
+  const items = await WithdrawalRequest.find({ userId }).sort({ createdAt: -1, _id: -1 }).limit(LIST_LIMIT).lean();
+  return items.map(presentForOwner);
+}
+
+module.exports = {
+  WITHDRAW_LIMITS,
+  maskAccountNumber,
+  presentForOwner,
+  createWithdrawal,
+  cancelWithdrawal,
+  listOwnWithdrawals,
+};

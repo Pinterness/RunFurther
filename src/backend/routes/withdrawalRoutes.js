@@ -5,6 +5,8 @@ const withdrawals = require('../controllers/withdrawalController');
 
 const router = express.Router();
 
+router.get('/', verifyUserToken, withdrawals.listMine);
 router.post('/', verifyUserToken, withdrawals.create);
+router.post('/:id/cancel', verifyUserToken, withdrawals.cancel);
 
 module.exports = router;

@@ -205,3 +205,87 @@ describe('POST /api/withdrawals: tạo yêu cầu rút và giữ tiền', () => 
     await assertLedgerMatches(user, 100_000);
   });
 });
+
+describe('Người dùng hủy yêu cầu và xem danh sách của mình', () => {
+  const cancel = (user, id) => request(`/withdrawals/${id}/cancel`, { method: 'POST', as: user });
+  const refundsOf = (id) => Ledger.countDocuments({ idempotencyKey: `withdraw-refund:${id}`, type: 'CREDIT' });
+
+  it('hủy khi còn chờ thì hoàn đúng số tiền đã giữ bằng một CREDIT có khóa withdraw-refund', async () => {
+    const user = await createUser({ balance: 150_000 });
+    const { withdrawal } = (await withdraw(user, 100_000)).body;
+
+    const response = await cancel(user, withdrawal._id);
+
+    assert.equal(response.status, 200, JSON.stringify(response.body));
+    assert.equal(response.body.withdrawal.status, 'CANCELLED');
+    assert.equal(response.body.withdrawal.bank.accountNumber, '••••6789');
+    assert.equal(response.body.balance, 150_000);
+    assert.equal(await balanceOf(user), 150_000);
+    assert.equal(await refundsOf(withdrawal._id), 1);
+    await assertLedgerMatches(user, 150_000);
+    // Hủy xong thì gửi được yêu cầu mới.
+    assert.equal((await withdraw(user, 50_000)).status, 201);
+  });
+
+  it('hủy hai lần chỉ hoàn một lần, lần sau trả 409', async () => {
+    const user = await createUser({ balance: 100_000 });
+    const { withdrawal } = (await withdraw(user, 60_000)).body;
+
+    assert.equal((await cancel(user, withdrawal._id)).status, 200);
+    const again = await cancel(user, withdrawal._id);
+
+    assert.deepEqual(
+      { status: again.status, code: again.body.code },
+      { status: 409, code: ERROR_CODES.WITHDRAW_ALREADY_DECIDED },
+    );
+    assert.equal(await refundsOf(withdrawal._id), 1);
+    assert.equal(await balanceOf(user), 100_000);
+  });
+
+  it('bấm hủy hai lần song song cũng chỉ hoàn một lần', async () => {
+    const user = await createUser({ balance: 100_000 });
+    const { withdrawal } = (await withdraw(user, 60_000)).body;
+
+    const results = await Promise.all([cancel(user, withdrawal._id), cancel(user, withdrawal._id)]);
+
+    assert.deepEqual(results.map((r) => r.status).sort(), [200, 409]);
+    assert.equal(await refundsOf(withdrawal._id), 1);
+    assert.equal(await balanceOf(user), 100_000);
+    await assertLedgerMatches(user, 100_000);
+  });
+
+  it('không hủy được yêu cầu của người khác, id sai định dạng cũng chỉ trả 404', async () => {
+    const owner = await createUser({ balance: 100_000 });
+    const stranger = await createUser();
+    const { withdrawal } = (await withdraw(owner, 60_000)).body;
+
+    for (const [user, id] of [[stranger, withdrawal._id], [owner, 'not-an-id'], [owner, '0123456789abcdef01234567']]) {
+      const response = await cancel(user, id);
+      assert.deepEqual(
+        { id, status: response.status, code: response.body.code },
+        { id, status: 404, code: ERROR_CODES.WITHDRAW_NOT_FOUND },
+      );
+    }
+    assert.equal((await WithdrawalRequest.findById(withdrawal._id).lean()).status, 'PENDING');
+    assert.equal(await balanceOf(owner), 40_000);
+  });
+
+  it('GET /api/withdrawals chỉ trả yêu cầu của chính mình, mới nhất trước, số tài khoản bị che', async () => {
+    const user = await createUser({ balance: 300_000 });
+    const other = await createUser({ balance: 300_000 });
+    const first = (await withdraw(user, 50_000)).body.withdrawal;
+    await cancel(user, first._id);
+    const second = (await withdraw(user, 70_000)).body.withdrawal;
+    await withdraw(other, 90_000);
+
+    const response = await request('/withdrawals', { as: user });
+
+    assert.equal(response.status, 200);
+    assert.deepEqual(
+      response.body.withdrawals.map((item) => [item._id, item.status, item.amount]),
+      [[second._id, 'PENDING', 70_000], [first._id, 'CANCELLED', 50_000]],
+    );
+    assert.equal(JSON.stringify(response.body).includes(BANK.accountNumber), false);
+    assert.equal(response.body.minAmount, 50_000);
+  });
+});
