@@ -427,3 +427,82 @@ test('đang có ảnh tự tải mà chọn hình có sẵn thì ảnh cũ trên
   assert.equal(calls[0].form.public_id, `dev/avatars/${user.id}`);
   assert.equal(ok.body.user.avatarUrl, `/avatars/${presetId}.svg`);
 });
+
+// ---------- Task 5: Super Admin gỡ ảnh không phù hợp ----------
+
+const adminRemove = (admin, target) => request(`/admin/platform/users/${target.id}/avatar`, { method: 'DELETE', as: admin });
+const findInAdminList = async (admin, user) => (await request(`/admin/platform/users?q=${encodeURIComponent(user.email)}`, { as: admin })).body.users[0];
+
+test('chỉ Super Admin gỡ được ảnh người khác', async () => {
+  const target = await userWithUpload();
+  for (const role of ['RUNNER', 'ORGANIZER']) {
+    const res = await adminRemove(await createUser({ role, dob: ADULT_DOB }), target);
+    assert.equal(res.status, 403, role);
+  }
+  assert.equal((await User.findById(target.id).lean()).avatar.kind, 'upload');
+});
+
+test('Super Admin gỡ ảnh: xóa trên Cloudinary, avatar về null, ghi ai gỡ và lúc nào; phản hồi cũ không dựng lại được', async () => {
+  const admin = await createUser({ role: 'SUPER_ADMIN', dob: ADULT_DOB });
+  const target = await userWithUpload(1733300000);
+  const before = await findInAdminList(admin, target);
+  assert.match(before.avatarUrl, /^https:\/\/res\.cloudinary\.com\/.+\/dev\/avatars\//);
+  assert.equal(before.avatarKind, 'upload');
+
+  let res;
+  const calls = await withFakeCloudinary({ result: 'ok' }, async () => { res = await adminRemove(admin, target); });
+  assert.equal(res.status, 200);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].form.public_id, `dev/avatars/${target.id}`);
+  assert.equal(calls[0].form.invalidate, 'true');
+  assert.equal(res.body.user.avatarUrl, null);
+  assert.ok(res.body.user.avatarRemovedAt);
+
+  const stored = await User.findById(target.id).lean();
+  assert.equal(stored.avatar, null);
+  assert.equal(String(stored.avatarRemovedBy), admin.id);
+  assert.ok(stored.avatarRemovedAt instanceof Date);
+  // Người bị gỡ gửi lại đúng phản hồi tải lên cũ (chữ ký vẫn đúng) cũng không lấy lại được ảnh.
+  assert.equal((await confirmUpload(target, ownUpload(target, 1733300000))).status, 409);
+});
+
+test('không gỡ được ảnh của chính mình hay của Super Admin khác qua trang quản trị', async () => {
+  const admin = await createUser({ role: 'SUPER_ADMIN', dob: ADULT_DOB });
+  const otherAdmin = await createUser({ role: 'SUPER_ADMIN', dob: ADULT_DOB });
+  for (const target of [admin, otherAdmin]) {
+    await User.updateOne({ _id: target.id }, { $set: { avatar: { kind: 'upload', publicId: `dev/avatars/${target.id}`, version: 5, updatedAt: new Date() } } });
+    const calls = await withFakeCloudinary({ result: 'ok' }, async () => {
+      const res = await adminRemove(admin, target);
+      assert.equal(res.status, 403);
+      assert.equal(res.body.code, 'USER_ADMIN_FORBIDDEN');
+    });
+    assert.equal(calls.length, 0);
+  }
+});
+
+test('chỉ gỡ được ảnh tự tải; hình có sẵn hay chưa có ảnh thì 409, không gọi Cloudinary', async () => {
+  const admin = await createUser({ role: 'SUPER_ADMIN', dob: ADULT_DOB });
+  const withPreset = await createUser({ dob: ADULT_DOB });
+  await request('/auth/me/avatar/preset', { method: 'PUT', body: { presetId: AVATAR_PRESETS[0].id }, as: withPreset });
+  const empty = await createUser({ dob: ADULT_DOB });
+  const calls = await withFakeCloudinary({ result: 'ok' }, async () => {
+    for (const target of [withPreset, empty]) {
+      const res = await adminRemove(admin, target);
+      assert.equal(res.status, 409);
+      assert.equal(res.body.code, 'AVATAR_NOTHING_TO_REMOVE');
+    }
+  });
+  assert.equal(calls.length, 0);
+  assert.equal((await User.findById(withPreset.id).lean()).avatar.kind, 'preset');
+});
+
+test('Cloudinary lỗi khi Super Admin gỡ thì 502, ảnh và nhật ký gỡ giữ nguyên', async () => {
+  const admin = await createUser({ role: 'SUPER_ADMIN', dob: ADULT_DOB });
+  const target = await userWithUpload();
+  let res;
+  await withFakeCloudinary(() => new Response('loi', { status: 503 }), async () => { res = await adminRemove(admin, target); });
+  assert.equal(res.status, 502);
+  const stored = await User.findById(target.id).lean();
+  assert.equal(stored.avatar.kind, 'upload');
+  assert.equal(stored.avatarRemovedBy ?? null, null);
+});

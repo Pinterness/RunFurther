@@ -54,6 +54,9 @@ const userSchema = new mongoose.Schema(
     // Số phiên bản Cloudinary lớn nhất từng nhận, giữ cả khi ảnh bị xóa hay bị gỡ: chặn gửi lại một phản hồi tải lên
     // cũ (chữ ký vẫn đúng) để dựng lại ảnh đã bị Super Admin gỡ.
     avatarMaxVersion: { type: Number, default: undefined },
+    // Lần Super Admin gỡ ảnh đại diện không phù hợp gần nhất: ai gỡ và lúc nào.
+    avatarRemovedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: undefined },
+    avatarRemovedAt: { type: Date, default: undefined },
     systemRole: {
       type: String,
       enum: ["RUNNER", "USER", "ORGANIZER", "SUPER_ADMIN"],

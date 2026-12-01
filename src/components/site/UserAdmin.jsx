@@ -1,6 +1,7 @@
 'use client';
-// Tab "Người dùng" của trang quản trị (P19): hàng chờ quên mật khẩu, tìm tài khoản, khóa hoặc mở khóa kèm lý do, và đặt
-// lại mật khẩu (không gửi mail: mật khẩu tạm hiện đúng một lần để Super Admin báo cho người dùng).
+// Tab "Người dùng" của trang quản trị (P19): hàng chờ quên mật khẩu, tìm tài khoản, khóa hoặc mở khóa kèm lý do, đặt
+// lại mật khẩu (không gửi mail: mật khẩu tạm hiện đúng một lần để Super Admin báo cho người dùng), và gỡ ảnh đại diện
+// tự tải không phù hợp (P29).
 // Không có nút thao tác với chính mình hay với Super Admin khác; server cũng chặn hai trường hợp này.
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../../lib/clientApi';
@@ -19,7 +20,7 @@ export default function UserAdmin({ currentUserId }) {
   const [list, setList] = useState({ users: [], total: 0, pageSize: 20 }), [requests, setRequests] = useState([]);
   // loaded: đã có danh sách lần đầu; các lần tải sau giữ bảng cũ trên màn hình để focus không bị mất.
   const [loading, setLoading] = useState(true), [loaded, setLoaded] = useState(false), [error, setError] = useState(''), [dismissing, setDismissing] = useState(null);
-  // action: { type: 'status', user, status } hoặc { type: 'reset', user }.
+  // action: { type: 'status', user, status }, { type: 'reset', user } hoặc { type: 'avatar', user }.
   const [action, setAction] = useState(null), [reason, setReason] = useState(''), [busy, setBusy] = useState(false), [formError, setFormError] = useState('');
   const [temporary, setTemporary] = useState(''), [copied, setCopied] = useState(false);
   // Số thứ tự lần tải gần nhất: tìm hai lần liên tiếp mà kết quả lần đầu về sau thì bỏ kết quả đó, không để nó đè lên
@@ -68,6 +69,14 @@ export default function UserAdmin({ currentUserId }) {
     } catch (failure) { setFormError(failure.message); setBusy(false); }
   }
 
+  async function submitAvatarRemoval() {
+    setBusy(true); setFormError('');
+    try {
+      await api(`/admin/platform/users/${action.user.id}/avatar`, { method: 'DELETE' });
+      setAction(null); await load();
+    } catch (failure) { setFormError(failure.message); } finally { setBusy(false); }
+  }
+
   async function copy() {
     try { await navigator.clipboard.writeText(temporary); setCopied(true); }
     catch { setFormError('Trình duyệt không cho sao chép tự động. Hãy chọn mật khẩu và sao chép bằng tay.'); }
@@ -112,10 +121,11 @@ export default function UserAdmin({ currentUserId }) {
           <td>{user.email}</td>
           <td>{user.fullName}{user.id === currentUserId && <small> (bạn)</small>}</td>
           <td>{roles[user.systemRole] || user.systemRole}</td>
-          <td><span className="ticket-status">{statuses[user.status] || user.status}</span>{user.mustChangePassword && <small>Đang chờ đổi mật khẩu tạm</small>}{user.statusReason && <small>{user.statusReason} · {dateTime(user.statusChangedAt)}</small>}</td>
+          <td><span className="ticket-status">{statuses[user.status] || user.status}</span>{user.mustChangePassword && <small>Đang chờ đổi mật khẩu tạm</small>}{user.statusReason && <small>{user.statusReason} · {dateTime(user.statusChangedAt)}</small>}{user.avatarRemovedAt && <small>Đã gỡ ảnh đại diện · {dateTime(user.avatarRemovedAt)}</small>}</td>
           <td>{manageable(user) && <div className="organizer-row-actions">
             <button className="quiet-button" onClick={() => open({ type: 'status', user, status: user.status === 'BANNED' ? 'ACTIVE' : 'BANNED' })}>{user.status === 'BANNED' ? 'Mở khóa' : 'Khóa'}</button>
             {user.status === 'ACTIVE' && <button className="text-action" onClick={() => open({ type: 'reset', user })}>Đặt lại mật khẩu</button>}
+            {user.avatarKind === 'upload' && <button className="text-action" onClick={() => open({ type: 'avatar', user })}>Gỡ ảnh đại diện</button>}
           </div>}</td>
         </tr>)}</tbody>
       </table>{!list.users.length && <p className="runner-empty">Không có tài khoản phù hợp.</p>}</div>}
@@ -128,6 +138,15 @@ export default function UserAdmin({ currentUserId }) {
       {formError && <p role="alert" className="notice notice-error">{formError}</p>}
       <div className="form-bottom"><button className="button-primary" disabled={busy || !reason.trim()}>{action.status === 'BANNED' ? 'Khóa tài khoản' : 'Mở khóa tài khoản'}</button></div>
     </form></Modal>}
+
+    {action?.type === 'avatar' && <Modal title={'Gỡ ảnh đại diện: ' + action.user.email} busy={busy} onClose={close}>
+      <div className="avatar-review">
+        {action.user.avatarUrl && <img src={action.user.avatarUrl} alt={'Ảnh đại diện hiện tại của ' + action.user.fullName} width={160} height={160} />}
+        <p className="dialog-copy">Ảnh bị xóa hẳn khỏi máy chủ ảnh và bộ nhớ đệm CDN; người này quay về avatar chữ viết tắt và có thể tải ảnh khác. Người gỡ và thời điểm được lưu lại.</p>
+      </div>
+      {formError && <p role="alert" className="notice notice-error">{formError}</p>}
+      <div className="form-bottom"><button className="button-primary" disabled={busy} onClick={submitAvatarRemoval}>{busy ? 'Đang gỡ...' : 'Gỡ ảnh đại diện'}</button></div>
+    </Modal>}
 
     {action?.type === 'reset' && <Modal title={'Đặt lại mật khẩu: ' + action.user.email} busy={busy} onClose={close}>
       {!temporary ? <>
