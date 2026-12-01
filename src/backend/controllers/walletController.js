@@ -5,6 +5,7 @@ const User = require('../models/User');
 const ERROR_CODES = require('../lib/errorCodes');
 const { assert } = require('../lib/errors');
 const { createTopupRequest, presentTopup, topupConfig, getTopupAccount } = require('../services/topupService');
+const { getReceipt } = require('../services/receiptService');
 
 const LEDGER_PAGE_SIZE = 100;
 const IDEMPOTENCY_KEY_PATTERN = /^[\w-]{8,100}$/;
@@ -83,4 +84,13 @@ async function topUpWallet(req, res, next) {
   }
 }
 
-module.exports = { getWalletSummary, getWalletLedger, topUpWallet };
+// Biên lai in được của đơn vé đã trả (kind = booking) hoặc lệnh nạp ví đã duyệt (kind = topup); chỉ chủ đơn xem được.
+async function getWalletReceipt(req, res, next) {
+  try {
+    res.json({ receipt: await getReceipt({ userId: req.userId, kind: req.params.kind, id: req.params.id }) });
+  } catch (error) {
+    next(error);
+  }
+}
+
+module.exports = { getWalletSummary, getWalletLedger, topUpWallet, getWalletReceipt };
