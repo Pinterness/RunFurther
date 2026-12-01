@@ -1,6 +1,7 @@
 'use client';
-// /admin/withdrawals (P26): hàng chờ rút tiền ví, chỉ cho Super Admin. SePay chỉ nhận tiền vào, nên Super Admin chuyển
-// khoản tay trong app ngân hàng rồi bấm "Đã chuyển" kèm mã giao dịch, hoặc từ chối kèm lý do (tiền tự hoàn vào ví).
+// /admin/withdrawals (P26): hàng chờ rút tiền ví, chỉ cho Super Admin. SePay chỉ nhận tiền vào, nên Super Admin làm tay:
+// bấm "Nhận xử lý" (người dùng không hủy được nữa, số tài khoản đầy đủ hiện ra), chuyển khoản trong app ngân hàng, rồi
+// bấm "Đã chuyển" kèm mã giao dịch; hoặc từ chối kèm lý do (tiền tự hoàn vào ví).
 // Server vẫn tự chặn bằng requireSuperAdmin; kiểm tra ở đây chỉ để không hiện khung trống cho người không có quyền.
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
@@ -26,10 +27,13 @@ function Copyable({ value, label, onCopied }) {
   return <button type="button" className="text-action" onClick={copy} aria-label={`Sao chép ${label}`}>Sao chép</button>;
 }
 
-function WithdrawalCard({ item, onDecide, onCopied }) {
+function WithdrawalCard({ item, onDecide, onClaim, onCopied, busy }) {
   const pending = item.status === 'PENDING';
+  const processing = item.status === 'PROCESSING';
+  // Tài khoản người rút bị khóa: server chặn nhận xử lý và "Đã chuyển", nên chỉ hiện nút Từ chối (tiền về lại ví).
+  const locked = Boolean(item.userId?.status) && item.userId.status !== 'ACTIVE';
   return (
-    <article className="withdraw-card">
+    <article className="withdraw-card" data-status={item.status}>
       <div className="withdraw-card-amount">
         <strong>{formatVnd(item.amount)}</strong>
         <small>{WITHDRAWAL_STATUS_LABELS[item.status] ?? item.status}</small>
@@ -37,19 +41,22 @@ function WithdrawalCard({ item, onDecide, onCopied }) {
       </div>
       <div className="withdraw-account">
         <p><strong>{item.userId?.fullName ?? 'Người dùng'}</strong> <small>{item.userId?.email}</small></p>
+        {locked && (pending || processing) && <p className="withdraw-lock" role="note">Tài khoản người rút đang bị khóa: không chuyển tiền ra, chỉ từ chối để tiền về lại ví.</p>}
         <dl>
           <dt>Ngân hàng</dt><dd>{item.bank.name}</dd>
-          <dt>Số tài khoản</dt><dd><span className="mono">{item.bank.accountNumber}</span> {pending && <Copyable value={item.bank.accountNumber} label="số tài khoản" onCopied={onCopied} />}</dd>
+          <dt>Số tài khoản</dt><dd><span className="mono">{item.bank.accountNumber}</span> {processing && <Copyable value={item.bank.accountNumber} label="số tài khoản" onCopied={onCopied} />}</dd>
           <dt>Chủ tài khoản</dt><dd>{item.bank.accountName}</dd>
-          {pending && <><dt>Nội dung CK</dt><dd><span className="mono">{transferMemo(item)}</span> <Copyable value={transferMemo(item)} label="nội dung chuyển khoản" onCopied={onCopied} /></dd></>}
+          {processing && <><dt>Nội dung CK</dt><dd><span className="mono">{transferMemo(item)}</span> <Copyable value={transferMemo(item)} label="nội dung chuyển khoản" onCopied={onCopied} /></dd></>}
           {item.transferRef && <><dt>Mã giao dịch</dt><dd className="mono">{item.transferRef}</dd></>}
           {item.adminNote && <><dt>Lý do</dt><dd>{item.adminNote}</dd></>}
         </dl>
+        {item.claimedAt && <small className="withdraw-card-meta">Nhận xử lý {formatDateTime(item.claimedAt)}{item.claimedBy?.fullName ? ` · ${item.claimedBy.fullName}` : ''}</small>}
         {item.decidedAt && <small className="withdraw-card-meta">{item.status === 'CANCELLED' ? 'Người dùng tự hủy' : 'Xử lý'} {formatDateTime(item.decidedAt)}{item.decidedBy?.fullName ? ` · ${item.decidedBy.fullName}` : ''}</small>}
       </div>
-      {pending && (
+      {(pending || processing) && (
         <div className="withdraw-card-actions">
-          <button type="button" className="button-dark" onClick={() => onDecide({ item, kind: 'paid' })}>Đã chuyển</button>
+          {pending && !locked && <button type="button" className="button-dark" disabled={busy} onClick={() => onClaim(item)}>{busy ? 'Đang nhận…' : 'Nhận xử lý'}</button>}
+          {processing && !locked && <button type="button" className="button-dark" onClick={() => onDecide({ item, kind: 'paid' })}>Đã chuyển</button>}
           <button type="button" className="quiet-button" onClick={() => onDecide({ item, kind: 'reject' })}>Từ chối</button>
         </div>
       )}
@@ -95,19 +102,33 @@ function DecisionDialog({ decision, onClose, onDone, onStale }) {
 
 function Queue() {
   const [status, setStatus] = useState('PENDING'), [decision, setDecision] = useState(null), [notice, setNotice] = useState('');
+  const [claiming, setClaiming] = useState(null), [claimError, setClaimError] = useState('');
   const query = useApiQuery(status ? `/withdrawals/admin?status=${status}` : '/withdrawals/admin');
   const items = query.data?.withdrawals ?? [];
+  // Nhận xử lý xong thì chuyển sang tab "Đang chuyển", nơi có đủ số tài khoản để chuyển khoản.
+  async function claim(item) {
+    setClaiming(item._id); setNotice(''); setClaimError('');
+    try {
+      await api(`/withdrawals/admin/${item._id}/claim`, { method: 'POST' });
+      setNotice(`Đã nhận xử lý ${formatVnd(item.amount)} của ${item.userId?.fullName ?? 'người dùng'}. Chuyển khoản theo thông tin bên dưới rồi bấm "Đã chuyển".`);
+      if (status === 'PROCESSING') query.reload(); else setStatus('PROCESSING');
+    } catch (requestError) {
+      setClaimError(requestError.message);
+      query.reload();
+    } finally { setClaiming(null); }
+  }
   return (
     <section className="organizer-panel">
-      <p className="organizer-hint">Chuyển khoản trong app ngân hàng của nền tảng, đúng số tiền và tài khoản bên dưới, rồi bấm "Đã chuyển" và nhập mã giao dịch. Tiền đã bị giữ trong ví người dùng từ lúc họ gửi yêu cầu.</p>
+      <p className="organizer-hint">Bấm "Nhận xử lý" trước khi mở app ngân hàng: từ lúc đó người dùng không hủy được nữa, nên không có chuyện vừa chuyển khoản vừa hoàn tiền vào ví. Chuyển đúng số tiền và tài khoản, rồi bấm "Đã chuyển" và nhập mã giao dịch. Tiền đã bị giữ trong ví người dùng từ lúc họ gửi yêu cầu.</p>
       <div className="runner-tabs" role="group" aria-label="Lọc theo trạng thái">
         {WITHDRAWAL_FILTERS.map(([value, label]) => <button type="button" key={label} aria-pressed={status === value} onClick={() => setStatus(value)}>{label}</button>)}
       </div>
       {notice && <p role="status" className="notice">{notice}</p>}
+      {claimError && <p role="alert" className="notice notice-error">{claimError}</p>}
       {query.error && <p role="alert" className="notice notice-error">{query.error.message} <button type="button" onClick={query.reload}>Thử lại</button></p>}
       {query.loading && !query.data ? <p role="status">Đang tải yêu cầu rút…</p>
-        : items.length ? <div className="withdraw-queue">{items.map((item) => <WithdrawalCard key={item._id} item={item} onDecide={(next) => { setNotice(''); setDecision(next); }} onCopied={setNotice} />)}</div>
-        : <p className="runner-empty">{status === 'PENDING' ? 'Không có yêu cầu nào chờ chuyển.' : 'Không có yêu cầu phù hợp.'}</p>}
+        : items.length ? <div className="withdraw-queue">{items.map((item) => <WithdrawalCard key={item._id} item={item} busy={claiming === item._id} onClaim={claim} onDecide={(next) => { setNotice(''); setClaimError(''); setDecision(next); }} onCopied={setNotice} />)}</div>
+        : <p className="runner-empty">{status === 'PENDING' ? 'Không có yêu cầu nào chờ nhận xử lý.' : status === 'PROCESSING' ? 'Không có yêu cầu nào đang chuyển.' : 'Không có yêu cầu phù hợp.'}</p>}
       {decision && <DecisionDialog key={`${decision.item._id}-${decision.kind}`} decision={decision} onClose={() => setDecision(null)} onDone={(message) => { setDecision(null); setNotice(message); query.reload(); }} onStale={query.reload} />}
     </section>
   );
