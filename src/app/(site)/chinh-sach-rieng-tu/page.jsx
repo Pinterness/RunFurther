@@ -6,7 +6,7 @@ import { CONSENT_HISTORY } from '../../../lib/communityConsent.cjs';
 import '../../../components/site/privacy.css';
 
 export const metadata = {
-  title: 'Chính sách quyền riêng tư | RunFurther',
+  title: 'Chính sách quyền riêng tư',
   description: 'Hồ sơ cộng đồng và tin nhắn trên RunFurther lưu gì, lưu bao lâu, ai xem được và cách yêu cầu xóa dữ liệu.',
 };
 

@@ -291,7 +291,7 @@ async function checkUnslopText(page, path) {
     guest.on('pageerror', error => errors.push(error.message));
     await guest.goto(base + '/chinh-sach-rieng-tu');
     await expect(guest).toHaveURL(/\/chinh-sach-rieng-tu$/);
-    await expect(guest).toHaveTitle('Chính sách quyền riêng tư | RunFurther');
+    await expect(guest).toHaveTitle('Chính sách quyền riêng tư · RunFurther');
     await expect(guest.getByRole('heading', { level: 1, name: 'Chính sách quyền riêng tư' })).toBeVisible();
     for (const consentVersion of CONSENT_HISTORY) {
       const entry = guest.locator(`#${consentVersion.version}`);

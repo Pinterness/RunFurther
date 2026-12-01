@@ -5,7 +5,7 @@ import { DEMO_BANNERS } from '../../../lib/imageCredits.cjs';
 import '../../../components/site/privacy.css';
 
 export const metadata = {
-  title: 'Nguồn ảnh | RunFurther',
+  title: 'Nguồn ảnh',
   description: 'Tác giả, giấy phép và nguồn của các ảnh bìa giải chạy trên RunFurther.',
 };
 
