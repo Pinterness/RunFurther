@@ -1,6 +1,7 @@
 // Nghiệp vụ rút tiền ví về ngân hàng. SePay chỉ nhận tiền vào, không chuyển tiền ra, nên rút tiền là thao tác tay của
 // Super Admin. Để không ai tiêu trùng số tiền đang chờ chuyển, tiền bị giữ (DEBIT) ngay khi người dùng gửi yêu cầu.
 // Mọi thay đổi số dư đi qua changeBalance trong một transaction, với idempotencyKey riêng cho từng yêu cầu.
+const User = require('../models/User');
 const Wallet = require('../models/Wallet');
 const WithdrawalRequest = require('../models/WithdrawalRequest');
 const ERROR_CODES = require('../lib/errorCodes');
@@ -14,7 +15,9 @@ const OBJECT_ID_PATTERN = /^[a-f\d]{24}$/i;
 const TEXT_LENGTH = { min: 2, max: 100 };
 const TRANSFER_REF_LENGTH = { min: 3, max: 100 };
 const NOTE_LENGTH = { min: 3, max: 500 };
-const STATUSES = ['PENDING', 'PAID', 'REJECTED', 'CANCELLED'];
+const STATUSES = ['PENDING', 'PROCESSING', 'PAID', 'REJECTED', 'CANCELLED'];
+// Yêu cầu còn mở: tiền đang bị giữ và chưa có kết cục (chờ, hoặc Super Admin đã nhận xử lý).
+const OPEN_STATUSES = ['PENDING', 'PROCESSING'];
 const LIST_LIMIT = 50;
 const ADMIN_LIST_LIMIT = 100;
 
@@ -52,13 +55,13 @@ function parseBank(bank) {
 const maskAccountNumber = (accountNumber) => `••••${String(accountNumber).slice(-4)}`;
 
 /**
- * Dạng trả về cho chủ yêu cầu: số tài khoản bị che, không có người duyệt.
+ * Dạng trả về cho chủ yêu cầu: số tài khoản bị che, không có người nhận xử lý hay người duyệt.
  * @param {object} request Yêu cầu rút (document hoặc object thường).
  * @returns {object} Yêu cầu đã che dữ liệu nhạy cảm.
  */
 function presentForOwner(request) {
   const value = request.toObject?.() ?? request;
-  const { decidedBy, ...rest } = value;
+  const { decidedBy, claimedBy, ...rest } = value;
   return { ...rest, bank: { ...value.bank, accountNumber: maskAccountNumber(value.bank.accountNumber) } };
 }
 
@@ -103,7 +106,7 @@ async function createWithdrawal({ userId, amount, bank }) {
     if (isPendingDuplicate(error)) {
       throw httpError(
         409,
-        'Bạn đang có một yêu cầu rút tiền chờ xử lý. Hãy chờ xử lý xong hoặc hủy yêu cầu đó trước.',
+        'Bạn đang có một yêu cầu rút tiền chưa xong. Hãy chờ xử lý xong hoặc hủy yêu cầu đó (khi còn chờ) trước.',
         ERROR_CODES.WITHDRAW_PENDING_EXISTS,
       );
     }
@@ -117,29 +120,31 @@ const notFound = () =>
 const assertId = (id) => {
   if (!OBJECT_ID_PATTERN.test(String(id))) throw notFound();
 };
+const alreadyDecided = () =>
+  httpError(409, 'Yêu cầu rút tiền này đã được xử lý trước đó.', ERROR_CODES.WITHDRAW_ALREADY_DECIDED);
 
 /**
- * Chuyển một yêu cầu đang chờ sang trạng thái cuối. Điều kiện status: 'PENDING' nằm ngay trong lệnh cập nhật, nên hai
- * thao tác chạy cùng lúc (hủy hai lần, hoặc hủy đúng lúc admin từ chối) chỉ có một bên đổi được trạng thái.
+ * Chuyển trạng thái một yêu cầu, chỉ khi nó đang ở một trong các trạng thái `from`. Điều kiện nằm ngay trong lệnh cập
+ * nhật, nên hai thao tác chạy cùng lúc (hủy đúng lúc admin nhận xử lý, "Đã chuyển" đúng lúc "Từ chối") chỉ có một bên
+ * đổi được; bên kia nhận 409.
  * @param {object} filter Điều kiện tìm yêu cầu, ví dụ { _id, userId } để chỉ chủ yêu cầu đụng tới được.
+ * @param {string[]} from Các trạng thái được phép đi ra.
  * @param {object} update Các trường đặt thêm (status, decidedBy, decidedAt...).
  * @param {import('mongoose').ClientSession} session Transaction đang chạy.
+ * @param {Record<string, () => Error>} [conflicts] Lỗi riêng theo trạng thái hiện tại, thay cho "đã được xử lý".
  * @returns {Promise<object>} Yêu cầu sau khi đổi trạng thái.
  */
-async function closePending(filter, update, session) {
+async function moveFrom(filter, from, update, session, conflicts = {}) {
   assertId(filter._id);
-  const closed = await WithdrawalRequest.findOneAndUpdate(
-    { ...filter, status: 'PENDING' },
+  const moved = await WithdrawalRequest.findOneAndUpdate(
+    { ...filter, status: { $in: from } },
     { $set: update },
     { new: true, session, runValidators: true },
   );
-  if (closed) return closed;
-  if (!(await WithdrawalRequest.exists(filter).session(session))) throw notFound();
-  throw httpError(
-    409,
-    'Yêu cầu rút tiền này đã được xử lý trước đó.',
-    ERROR_CODES.WITHDRAW_ALREADY_DECIDED,
-  );
+  if (moved) return moved;
+  const current = await WithdrawalRequest.findOne(filter).select('status').session(session).lean();
+  if (!current) throw notFound();
+  throw (conflicts[current.status] ?? alreadyDecided)();
 }
 
 /**
@@ -165,17 +170,26 @@ async function refundHold(withdrawal, session) {
 }
 
 /**
- * Người dùng tự hủy yêu cầu còn chờ và nhận lại tiền đã giữ.
+ * Người dùng tự hủy yêu cầu và nhận lại tiền đã giữ, chỉ khi yêu cầu còn chờ. Khi Super Admin đã nhận xử lý (có thể
+ * đang chuyển khoản trong app ngân hàng) thì không hủy được nữa, nếu không nền tảng sẽ trả tiền hai lần.
  * @param {{ userId: string, id: string }} input Chủ yêu cầu (từ phiên đăng nhập) và id yêu cầu.
  * @returns {Promise<{ withdrawal: object, balance: number }>} Yêu cầu đã hủy và số dư sau khi hoàn.
  */
 function cancelWithdrawal({ userId, id }) {
   return transaction(async (session) => {
-    const withdrawal = await closePending(
+    const withdrawal = await moveFrom(
       { _id: id, userId },
+      ['PENDING'],
       // Không ghi decidedBy: ô đó dành cho Super Admin đã quyết định, hàng chờ hiện tên người trong ô này.
       { status: 'CANCELLED', decidedAt: new Date() },
       session,
+      {
+        PROCESSING: () => httpError(
+          409,
+          'Super Admin đang chuyển khoản cho yêu cầu này nên không hủy được nữa. Nếu cần, hãy liên hệ hỗ trợ.',
+          ERROR_CODES.WITHDRAW_PROCESSING,
+        ),
+      },
     );
     return { withdrawal, balance: await refundHold(withdrawal, session) };
   });
@@ -192,8 +206,8 @@ async function listOwnWithdrawals(userId) {
 }
 
 /**
- * Hàng chờ của Super Admin: đủ số tài khoản và tên người rút để chuyển khoản tay. Đang chờ thì cũ nhất trước (xử lý
- * theo thứ tự gửi), các trạng thái khác thì mới nhất trước.
+ * Hàng chờ của Super Admin, kèm trạng thái tài khoản người rút để biết yêu cầu nào không được chuyển tiền. Đang chờ
+ * hoặc đang chuyển thì cũ nhất trước (xử lý theo thứ tự gửi), các trạng thái khác thì mới nhất trước.
  * @param {unknown} status Bộ lọc trạng thái từ query; bỏ trống là tất cả.
  * @returns {Promise<object[]>} Tối đa ADMIN_LIST_LIMIT yêu cầu.
  */
@@ -204,9 +218,10 @@ async function listForAdmin(status) {
     'Bộ lọc trạng thái không hợp lệ.',
     ERROR_CODES.INVALID_QUERY,
   );
-  const order = status === 'PENDING' ? 1 : -1;
+  const order = OPEN_STATUSES.includes(status) ? 1 : -1;
   return WithdrawalRequest.find(status ? { status } : {})
-    .populate('userId', 'fullName email')
+    .populate('userId', 'fullName email status')
+    .populate('claimedBy', 'fullName')
     .populate('decidedBy', 'fullName')
     .sort({ createdAt: order, _id: order })
     .limit(ADMIN_LIST_LIMIT)
@@ -219,8 +234,18 @@ function requiredText(value, { min, max }, message, code) {
   return text;
 }
 
-// Người duyệt không được là chủ yêu cầu (tách quyền, giống quy tắc không tự duyệt lệnh nạp của chính mình).
-async function assertNotOwnRequest(id, adminId, session) {
+/**
+ * Kiểm trước mọi quyết định của Super Admin:
+ * - người duyệt không phải chủ yêu cầu (tách quyền, giống quy tắc không tự duyệt lệnh nạp của chính mình);
+ * - với thao tác làm tiền thật đi ra (nhận xử lý, đã chuyển): tài khoản và ví của người rút còn hoạt động. Tài khoản bị
+ *   khóa hay ví bị tạm khóa thì chỉ được từ chối, tiền về lại ví.
+ * @param {string} id Id yêu cầu.
+ * @param {string} adminId Super Admin đang thao tác.
+ * @param {import('mongoose').ClientSession} session Transaction đang chạy.
+ * @param {{ paysOut?: boolean }} [options] paysOut: thao tác dẫn tới chuyển tiền ra.
+ * @returns {Promise<void>}
+ */
+async function assertCanDecide(id, adminId, session, { paysOut = false } = {}) {
   assertId(id);
   const withdrawal = await WithdrawalRequest.findById(id).select('userId').session(session).lean();
   if (!withdrawal) throw notFound();
@@ -230,11 +255,35 @@ async function assertNotOwnRequest(id, adminId, session) {
     'Bạn không thể tự duyệt yêu cầu rút tiền của chính mình.',
     ERROR_CODES.WITHDRAW_SELF_DECISION,
   );
+  if (!paysOut) return;
+  const [user, wallet] = await Promise.all([
+    User.findById(withdrawal.userId).select('status').session(session).lean(),
+    Wallet.findOne({ userId: withdrawal.userId }).select('status').session(session).lean(),
+  ]);
+  assert(
+    user?.status === 'ACTIVE' && wallet?.status === 'ACTIVE',
+    409,
+    'Tài khoản hoặc ví của người rút đang bị khóa, nên không chuyển tiền ra. Hãy từ chối để tiền về lại ví.',
+    ERROR_CODES.WITHDRAW_ACCOUNT_LOCKED,
+  );
 }
 
 /**
- * Super Admin xác nhận đã chuyển khoản tay. Không động tới số dư, vì tiền đã bị giữ từ lúc người dùng gửi yêu cầu.
- * Bắt buộc mã giao dịch ngân hàng và lưu ai bấm, lúc nào, để đối chiếu khi có khiếu nại.
+ * Super Admin nhận xử lý một yêu cầu đang chờ, trước khi mở app ngân hàng chuyển khoản. Từ lúc này người dùng không tự
+ * hủy được nữa, và chỉ người nhận xử lý mới thấy đủ số tài khoản để chuyển.
+ * @param {{ adminId: string, id: string }} input Super Admin và id yêu cầu.
+ * @returns {Promise<object>} Yêu cầu ở trạng thái PROCESSING.
+ */
+function claimWithdrawal({ adminId, id }) {
+  return transaction(async (session) => {
+    await assertCanDecide(id, adminId, session, { paysOut: true });
+    return moveFrom({ _id: id }, ['PENDING'], { status: 'PROCESSING', claimedBy: adminId, claimedAt: new Date() }, session);
+  });
+}
+
+/**
+ * Super Admin xác nhận đã chuyển khoản tay, chỉ sau khi đã nhận xử lý. Không động tới số dư, vì tiền đã bị giữ từ lúc
+ * người dùng gửi yêu cầu. Bắt buộc mã giao dịch ngân hàng và lưu ai bấm, lúc nào, để đối chiếu khi có khiếu nại.
  * @param {{ adminId: string, id: string, transferRef: unknown }} input Người duyệt, id yêu cầu, mã giao dịch.
  * @returns {Promise<object>} Yêu cầu đã chuyển sang PAID.
  */
@@ -246,17 +295,26 @@ function markWithdrawalPaid({ adminId, id, transferRef }) {
     ERROR_CODES.WITHDRAW_TRANSFER_REF_REQUIRED,
   );
   return transaction(async (session) => {
-    await assertNotOwnRequest(id, adminId, session);
-    return closePending(
+    await assertCanDecide(id, adminId, session, { paysOut: true });
+    return moveFrom(
       { _id: id },
+      ['PROCESSING'],
       { status: 'PAID', transferRef: ref, decidedBy: adminId, decidedAt: new Date() },
       session,
+      {
+        PENDING: () => httpError(
+          409,
+          'Hãy bấm "Nhận xử lý" trước khi chuyển khoản, để người dùng không hủy được trong lúc bạn chuyển.',
+          ERROR_CODES.WITHDRAW_NOT_CLAIMED,
+        ),
+      },
     );
   });
 }
 
 /**
- * Super Admin từ chối và hoàn lại tiền đã giữ. Lý do được lưu và hiện cho người dùng.
+ * Super Admin từ chối và hoàn lại tiền đã giữ, khi yêu cầu đang chờ hoặc đã nhận xử lý (ví dụ ngân hàng báo sai số tài
+ * khoản). Lý do được lưu và hiện cho người dùng.
  * @param {{ adminId: string, id: string, adminNote: unknown }} input Người duyệt, id yêu cầu, lý do.
  * @returns {Promise<{ withdrawal: object, balance: number }>} Yêu cầu đã từ chối và số dư của người rút sau khi hoàn.
  */
@@ -268,9 +326,10 @@ function rejectWithdrawal({ adminId, id, adminNote }) {
     ERROR_CODES.WITHDRAW_NOTE_REQUIRED,
   );
   return transaction(async (session) => {
-    await assertNotOwnRequest(id, adminId, session);
-    const withdrawal = await closePending(
+    await assertCanDecide(id, adminId, session);
+    const withdrawal = await moveFrom(
       { _id: id },
+      OPEN_STATUSES,
       { status: 'REJECTED', adminNote: note, decidedBy: adminId, decidedAt: new Date() },
       session,
     );
@@ -286,6 +345,7 @@ module.exports = {
   cancelWithdrawal,
   listOwnWithdrawals,
   listForAdmin,
+  claimWithdrawal,
   markWithdrawalPaid,
   rejectWithdrawal,
 };
