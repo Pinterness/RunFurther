@@ -1,7 +1,7 @@
 'use client';
 import { API_BASE_URL, readApiJson } from '../../../../../lib/apiUrl';
 
-import { useState, useEffect, use } from 'react';
+import { useState, useEffect, useRef, use } from 'react';
 import Link from 'next/link';
 import { Clock3, CircleCheck } from 'lucide-react';
 import '../../../../../components/site/checkout.css';
@@ -14,9 +14,13 @@ import NationalitySelect from '../../../../../components/site/NationalitySelect'
 import { registrationPhase } from '../../../../../lib/eventPhase';
 import { formatPrice } from '../../../../../lib/format';
 
-export default function RegistrationPage({ params }) {
+export default function RegistrationPage({ params, searchParams }) {
   const unwrappedParams = use(params);
   const eventSlug = unwrappedParams.eventSlug;
+  // "Tiếp tục thanh toán" ở Vé của tôi (/account) mở trang này kèm ?booking=<mã đơn> để vào thẳng bước thanh toán.
+  const resumeParam = use(searchParams)?.booking;
+  const resumeBookingId = typeof resumeParam === 'string' && /^[a-f0-9]{24}$/i.test(resumeParam) ? resumeParam : null;
+  const resumeTried = useRef(false);
 
   const [loading, setLoading] = useState(true);
   const [event, setEvent] = useState(null);
@@ -136,6 +140,39 @@ export default function RegistrationPage({ params }) {
     }
     loadEventData();
   }, [eventSlug]);
+
+  // Mở lại đơn giữ chỗ cũ: chờ tải xong giải và hồ sơ (để cự ly đã tải không ghi đè cự ly của đơn), rồi đọc đơn
+  // qua GET /bookings/:id. API chỉ trả đơn của chính người đăng nhập. Đơn đã thanh toán thì hiện vé; đơn hết hạn
+  // hoặc đã hủy thì báo và để lại form để đặt lại.
+  useEffect(() => {
+    if (!resumeBookingId || resumeTried.current || loading || profileLoading || profileState !== 'loaded') return;
+    resumeTried.current = true;
+    // Chỉ thử một lần (resumeTried), nên không hủy kết quả khi deps đổi; React bỏ qua setState sau khi trang đã đóng.
+    async function resumeBooking() {
+      try {
+        const data = await api('/bookings/' + resumeBookingId);
+        const { booking } = data;
+        if (booking.eventId?.slug && booking.eventId.slug !== eventSlug) throw new Error('Đơn này thuộc giải khác. Mở lại từ Vé của tôi trong trang tài khoản.');
+        const category = categories.find(item => item._id === (booking.categoryId?._id ?? booking.categoryId)) ?? booking.categoryId;
+        if (category && typeof category === 'object') setSelectedCat(category);
+        if (booking.status === 'PAID' && data.registration) {
+          setConfirmData({ ...data, bibNumber: data.registration.bibNumber });
+          setStep(3);
+          return;
+        }
+        if (booking.status !== 'HOLD' || data.holdSecondsRemaining <= 0) {
+          setErrorMessage(`Đơn ${booking.orderCode} đã hết thời gian giữ chỗ hoặc đã hủy. Bạn có thể đặt lại bằng form bên dưới.`);
+          return;
+        }
+        setBookingData(data);
+        setSecondsLeft(data.holdSecondsRemaining);
+        setStep(2);
+      } catch (error) {
+        setErrorMessage(error.status === 404 ? 'Không tìm thấy đơn này trong tài khoản của bạn.' : error.message);
+      }
+    }
+    resumeBooking();
+  }, [resumeBookingId, loading, profileLoading, profileState, categories, eventSlug]);
 
   // 10-minute hold countdown timer
   useEffect(() => {
