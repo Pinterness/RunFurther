@@ -1,5 +1,19 @@
 const mongoose = require("mongoose");
 
+// Ảnh đại diện (P29). Không lưu file hay Buffer: ảnh tự tải nằm trên Cloudinary, DB chỉ giữ mã ảnh (publicId) và số
+// phiên bản Cloudinary trả về; hình có sẵn chỉ giữ mã hình. Đường dẫn hiển thị được dựng lại khi trả về
+// (services/avatar.js), nên document chỉ tăng vài chục byte và đổi kiểu cắt ảnh sau này không phải sửa dữ liệu cũ.
+const avatarSchema = new mongoose.Schema(
+  {
+    kind: { type: String, enum: ['upload', 'preset'], required: true },
+    presetId: { type: String, maxlength: 40 },
+    publicId: { type: String, maxlength: 120 },
+    version: { type: Number, min: 1 },
+    updatedAt: { type: Date, required: true },
+  },
+  { _id: false },
+);
+
 const userSchema = new mongoose.Schema(
   {
     email: {
@@ -32,6 +46,8 @@ const userSchema = new mongoose.Schema(
       default: null,
     },
     avatarTheme: { type: String, enum: ['forest', 'clay', 'ocean', 'plum'], default: 'forest' },
+    // null: chưa có ảnh, giao diện vẽ chữ viết tắt theo avatarTheme như trước.
+    avatar: { type: avatarSchema, default: null },
     systemRole: {
       type: String,
       enum: ["RUNNER", "USER", "ORGANIZER", "SUPER_ADMIN"],

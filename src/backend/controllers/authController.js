@@ -7,6 +7,7 @@ const { profileData, serializeProfile } = require('../services/runnerProfileServ
 const { signAccessToken } = require('../services/authToken');
 const { PASSWORD_MIN_LENGTH, hashPassword } = require('../services/password');
 const chatNotifier = require('../services/chatNotifier');
+const { avatarUrlOf, ownAvatar } = require('../services/avatar');
 const { assert } = require('../lib/errors');
 const errorCodes = require('../lib/errorCodes');
 
@@ -23,6 +24,8 @@ function serializeUser(user) {
     fullName: user.fullName,
     phone: user.phone,
     avatarTheme: user.avatarTheme || 'forest',
+    avatarUrl: avatarUrlOf(user.avatar),
+    avatar: ownAvatar(user.avatar),
     walletId: user.walletId,
     systemRole: user.systemRole,
     status: user.status,
@@ -182,4 +185,4 @@ async function requestPasswordReset(req, res, next) {
   } catch (error) { return next(error); }
 }
 
-module.exports = { register, login, getCurrentUser, updateCurrentUser, changePassword, requestPasswordReset };
+module.exports = { register, login, getCurrentUser, updateCurrentUser, changePassword, requestPasswordReset, serializeUser };

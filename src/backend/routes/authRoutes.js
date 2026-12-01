@@ -1,5 +1,6 @@
 const express = require('express');
 const { register, login, getCurrentUser, updateCurrentUser, changePassword, requestPasswordReset } = require('../controllers/authController');
+const avatar = require('../controllers/avatarController');
 const rateLimit = require('../middlewares/rateLimit');
 const { verifyUserToken } = require('../middlewares/authMiddleware');
 
@@ -9,6 +10,7 @@ router.post('/register', register);
 router.post('/login', login);
 router.get('/me', verifyUserToken, getCurrentUser);
 router.patch('/me', verifyUserToken, updateCurrentUser);
+router.put('/me/avatar/preset', verifyUserToken, avatar.choosePreset);
 // Mỗi tài khoản 5 lượt mỗi 15 phút: người cầm token lấy trộm không đoán được mật khẩu hiện tại bằng cách thử nhiều lần.
 router.patch('/password', verifyUserToken, rateLimit(5, 15 * 60 * 1000, req => String(req.userId)), changePassword);
 // Công khai nên chặn chặt hơn mức chung 30 lượt/phút của /api/auth: 5 lượt mỗi 15 phút mỗi IP.
