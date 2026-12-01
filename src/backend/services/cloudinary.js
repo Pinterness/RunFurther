@@ -103,6 +103,33 @@ function avatarDeliveryUrl(publicId, version) {
   return `https://res.cloudinary.com/${encodeURIComponent(cloudName)}/image/upload/${DISPLAY_TRANSFORM}/v${version}/${publicId}`;
 }
 
+const DESTROY_TIMEOUT_MS = 10_000;
+
+/**
+ * Xóa hẳn một ảnh trên Cloudinary (Upload API destroy). Ký kèm invalidate=true: mặc định của destroy là false, khi đó
+ * bản đã phát qua CDN vẫn mở được dù ảnh gốc đã xóa. "not found" coi như đã xóa. Lỗi nào khác cũng ném 502, để nơi
+ * gọi không đổi DB khi ảnh vẫn còn trên Cloudinary.
+ * @param {string} publicId Mã ảnh.
+ */
+async function destroyImage(publicId) {
+  const { cloudName, apiKey, apiSecret } = cloudinaryConfig();
+  const params = { public_id: publicId, invalidate: 'true', timestamp: Math.floor(Date.now() / 1000) };
+  const body = new URLSearchParams({ ...params, api_key: apiKey, signature: signParams(params, apiSecret) });
+  let result;
+  try {
+    const response = await fetch(`https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudName)}/image/destroy`, {
+      method: 'POST', body, signal: AbortSignal.timeout(DESTROY_TIMEOUT_MS),
+    });
+    result = response.ok ? (await response.json())?.result : null;
+  } catch {
+    result = null; // Mạng lỗi, quá giờ hay phản hồi không phải JSON: xử lý như lỗi bên dưới.
+  }
+  if (result !== 'ok' && result !== 'not found') {
+    throw httpError(502, 'Chưa xóa được ảnh trên máy chủ ảnh. Ảnh đại diện vẫn giữ nguyên, vui lòng thử lại sau.', errorCodes.AVATAR_DELETE_FAILED);
+  }
+}
+
 module.exports = {
   signParams, avatarFolder, avatarPublicId, cloudinaryConfig, uploadSignature, responseSignature, isGenuineUpload, avatarDeliveryUrl,
+  destroyImage,
 };

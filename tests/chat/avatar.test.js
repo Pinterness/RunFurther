@@ -318,3 +318,112 @@ test('gửi lại phản hồi cũ sau khi ảnh bị gỡ thì 409; ảnh mới
   assert.equal((await User.findById(user.id).lean()).avatar, null);
   assert.equal((await confirmUpload(user, ownUpload(user, 1733100001))).status, 200);
 });
+
+// ---------- Task 4: xóa ảnh ----------
+
+/**
+ * Thay fetch trong lúc chạy `run`: request tới api.cloudinary.com nhận phản hồi `reply` (hàm hoặc giá trị), request khác
+ * đi tiếp như cũ. Trả danh sách request Cloudinary đã nhận, đọc sẵn body dạng form.
+ */
+async function withFakeCloudinary(reply, run) {
+  const original = global.fetch;
+  const calls = [];
+  global.fetch = async (input, options = {}) => {
+    const url = String(input);
+    if (!url.startsWith('https://api.cloudinary.com/')) return original(input, options);
+    calls.push({ url, method: options.method, form: Object.fromEntries(new URLSearchParams(String(options.body))) });
+    const answer = typeof reply === 'function' ? await reply() : reply;
+    return answer instanceof Response ? answer : Response.json(answer);
+  };
+  try { await run(); } finally { global.fetch = original; }
+  return calls;
+}
+const removeAvatar = user => request('/auth/me/avatar', { method: 'DELETE', as: user });
+async function userWithUpload(version = 1733200000) {
+  const user = await createUser({ dob: ADULT_DOB });
+  assert.equal((await confirmUpload(user, ownUpload(user, version))).status, 200);
+  return user;
+}
+
+test('chưa đăng nhập thì không xóa được ảnh (401)', async () => {
+  assert.equal((await request('/auth/me/avatar', { method: 'DELETE' })).status, 401);
+});
+
+test('xóa ảnh tự tải: gọi destroy có ký kèm invalidate=true, rồi mới đặt avatar về null', async () => {
+  const user = await userWithUpload();
+  let res;
+  const calls = await withFakeCloudinary({ result: 'ok' }, async () => { res = await removeAvatar(user); });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.user.avatarUrl, null);
+  assert.equal(calls.length, 1);
+  const [call] = calls;
+  assert.equal(call.url, `https://api.cloudinary.com/v1_1/${CLOUD.name}/image/destroy`);
+  assert.equal(call.method, 'POST');
+  assert.equal(call.form.public_id, `dev/avatars/${user.id}`);
+  assert.equal(call.form.invalidate, 'true');
+  assert.equal(call.form.api_key, CLOUD.key);
+  const expected = crypto.createHash('sha1')
+    .update(`invalidate=true&public_id=dev/avatars/${user.id}&timestamp=${call.form.timestamp}${CLOUD.secret}`).digest('hex');
+  assert.equal(call.form.signature, expected);
+  assert.ok(!JSON.stringify(call).includes(CLOUD.secret), 'secret không được gửi đi');
+  const stored = await User.findById(user.id).lean();
+  assert.equal(stored.avatar, null);
+  assert.equal(stored.avatarMaxVersion, 1733200000, 'mốc phiên bản giữ lại để chặn gửi lại phản hồi cũ');
+  // Phản hồi tải lên cũ không dựng lại được ảnh đã xóa.
+  assert.equal((await confirmUpload(user, ownUpload(user, 1733200000))).status, 409);
+});
+
+test('Cloudinary báo ảnh không còn (not found) thì vẫn coi là đã xóa', async () => {
+  const user = await userWithUpload();
+  let res;
+  await withFakeCloudinary({ result: 'not found' }, async () => { res = await removeAvatar(user); });
+  assert.equal(res.status, 200);
+  assert.equal((await User.findById(user.id).lean()).avatar, null);
+});
+
+test('Cloudinary lỗi thì trả 502 rõ ràng, không âm thầm xóa trường trong DB', async () => {
+  const replies = [
+    () => new Response('loi', { status: 500 }),
+    { error: { message: 'Invalid Signature' } },
+    { result: 'error' },
+    () => { throw new TypeError('fetch failed'); },
+  ];
+  for (const reply of replies) {
+    const user = await userWithUpload();
+    let res;
+    await withFakeCloudinary(reply, async () => { res = await removeAvatar(user); });
+    assert.equal(res.status, 502);
+    assert.equal(res.body.code, 'AVATAR_DELETE_FAILED');
+    assert.equal((await User.findById(user.id).lean()).avatar.kind, 'upload');
+  }
+});
+
+test('xóa hình có sẵn hay khi chưa có ảnh thì không gọi Cloudinary', async () => {
+  const withPreset = await createUser({ dob: ADULT_DOB });
+  await request('/auth/me/avatar/preset', { method: 'PUT', body: { presetId: AVATAR_PRESETS[0].id }, as: withPreset });
+  const empty = await createUser({ dob: ADULT_DOB });
+  const results = [];
+  const calls = await withFakeCloudinary({ result: 'ok' }, async () => {
+    results.push(await removeAvatar(withPreset), await removeAvatar(empty));
+  });
+  assert.equal(calls.length, 0);
+  for (const res of results) { assert.equal(res.status, 200); assert.equal(res.body.user.avatarUrl, null); }
+  assert.equal((await User.findById(withPreset.id).lean()).avatar, null);
+});
+
+test('đang có ảnh tự tải mà chọn hình có sẵn thì ảnh cũ trên Cloudinary bị xóa trước', async () => {
+  const user = await userWithUpload();
+  const presetId = AVATAR_PRESETS[1].id;
+  const choose = () => request('/auth/me/avatar/preset', { method: 'PUT', body: { presetId }, as: user });
+  let failed;
+  await withFakeCloudinary({ error: { message: 'loi' } }, async () => { failed = await choose(); });
+  assert.equal(failed.status, 502);
+  assert.equal((await User.findById(user.id).lean()).avatar.kind, 'upload');
+
+  let ok;
+  const calls = await withFakeCloudinary({ result: 'ok' }, async () => { ok = await choose(); });
+  assert.equal(ok.status, 200);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].form.public_id, `dev/avatars/${user.id}`);
+  assert.equal(ok.body.user.avatarUrl, `/avatars/${presetId}.svg`);
+});

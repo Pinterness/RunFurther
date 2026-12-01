@@ -4,6 +4,7 @@ const RunnerProfile = require('../models/RunnerProfile');
 const { serializeUser } = require('./authController');
 const { isAvatarPreset } = require('../../lib/avatarPresets.cjs');
 const { uploadSignature, cloudinaryConfig, avatarPublicId, isGenuineUpload } = require('../services/cloudinary');
+const { replaceAvatar } = require('../services/avatar');
 const { isAtLeastAge } = require('../lib/age');
 const { assert } = require('../lib/errors');
 const errorCodes = require('../lib/errorCodes');
@@ -16,11 +17,8 @@ async function choosePreset(req, res, next) {
   try {
     const presetId = req.body?.presetId;
     assert(isAvatarPreset(presetId), 400, 'Hình đại diện không có trong bộ hình có sẵn.', errorCodes.AVATAR_INVALID);
-    const user = await User.findByIdAndUpdate(
-      req.userId,
-      { $set: { avatar: { kind: 'preset', presetId, updatedAt: new Date() } } },
-      { new: true, runValidators: true },
-    );
+    // Đang có ảnh tự tải thì ảnh đó bị xóa hẳn trên Cloudinary trước, không nằm lại khi người dùng đã thôi dùng.
+    const user = await replaceAvatar(req.userId, { kind: 'preset', presetId, updatedAt: new Date() });
     assert(user, 404, 'Không tìm thấy tài khoản.');
     res.json({ user: serializeUser(user) });
   } catch (error) { next(error); }
@@ -70,4 +68,13 @@ async function confirmUpload(req, res, next) {
   } catch (error) { next(error); }
 }
 
-module.exports = { choosePreset, requestSignature, confirmUpload };
+/** DELETE /api/auth/me/avatar: xóa ảnh đại diện, quay về chữ viết tắt. Ảnh tự tải bị xóa hẳn trên Cloudinary. */
+async function removeOwnAvatar(req, res, next) {
+  try {
+    const user = await replaceAvatar(req.userId, null);
+    assert(user, 404, 'Không tìm thấy tài khoản.');
+    res.json({ user: serializeUser(user) });
+  } catch (error) { next(error); }
+}
+
+module.exports = { choosePreset, requestSignature, confirmUpload, removeOwnAvatar };
