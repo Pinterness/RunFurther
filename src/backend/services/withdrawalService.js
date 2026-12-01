@@ -157,6 +157,7 @@ async function refundHold(withdrawal, session) {
       referenceType: 'WITHDRAWAL_REFUND',
       referenceId: withdrawal._id,
       key: refundKey(withdrawal._id),
+      allowInactive: true,
     },
     session,
   );
@@ -172,7 +173,8 @@ function cancelWithdrawal({ userId, id }) {
   return transaction(async (session) => {
     const withdrawal = await closePending(
       { _id: id, userId },
-      { status: 'CANCELLED', decidedBy: userId, decidedAt: new Date() },
+      // Không ghi decidedBy: ô đó dành cho Super Admin đã quyết định, hàng chờ hiện tên người trong ô này.
+      { status: 'CANCELLED', decidedAt: new Date() },
       session,
     );
     return { withdrawal, balance: await refundHold(withdrawal, session) };

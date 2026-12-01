@@ -157,7 +157,7 @@ export default function WalletWithdraw({ balance, onChanged }) {
     <section className="panel withdraw-panel" aria-labelledby="withdraw-title">
       <div className="withdraw-title">
         <h2 id="withdraw-title">Rút tiền về ngân hàng</h2>
-        <p>Tiền bán BIB trên marketplace và tiền hoàn vé nằm trong ví; rút về tài khoản ngân hàng của bạn tại đây.</p>
+        <p>Tiền trong ví, ví dụ tiền bán BIB trên marketplace, rút về tài khoản ngân hàng của bạn tại đây.</p>
       </div>
       {notice && <p role="status" className="notice">{notice}</p>}
       {query.error && <p role="alert" className="notice notice-error">{query.error.message} <button type="button" onClick={query.reload}>Thử lại</button></p>}

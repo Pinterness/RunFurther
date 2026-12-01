@@ -152,6 +152,23 @@ async function withdrawScenario(browser, base) {
   await checkViewports(runner, 'withdraw-history');
   assert.equal(await ledgerMatches(runnerAccount, 300_000), 150_000);
 
+  // 5. Admin đang mở hộp "Từ chối" thì người dùng tự hủy: admin nhận báo đã xử lý, thẻ cũ biến khỏi hàng chờ.
+  await runner.goto(`${WEB_URL}/account/wallet`);
+  await submitWithdrawal(runner, 50_000);
+  await admin.goto(`${WEB_URL}/admin/withdrawals`);
+  await admin.locator('.withdraw-card').first().getByRole('button', { name: 'Từ chối' }).click();
+  await admin.getByRole('dialog').getByLabel('Lý do từ chối (người dùng sẽ thấy)').fill('Thử bấm sau khi người dùng đã hủy.');
+  await runner.getByRole('button', { name: 'Hủy yêu cầu' }).click();
+  await runner.getByRole('dialog').getByRole('button', { name: 'Hủy yêu cầu' }).click();
+  await expect(balanceCard(runner)).toHaveText(vnd(150_000));
+  await admin.getByRole('dialog').getByRole('button', { name: 'Từ chối và hoàn tiền' }).click();
+  await expect(admin.getByRole('dialog').getByRole('alert')).toContainText('đã được xử lý');
+  await admin.getByRole('dialog').getByRole('button', { name: 'Đóng' }).click();
+  await expect(admin.getByText('Không có yêu cầu nào chờ chuyển.')).toBeVisible();
+  await admin.getByRole('button', { name: 'Người dùng hủy' }).click();
+  await expect(admin.locator('.withdraw-card').first()).toContainText('Người dùng tự hủy');
+  assert.equal(await ledgerMatches(runnerAccount, 300_000), 150_000);
+
   assert.deepEqual([...runner.errors, ...admin.errors], []);
 }
 

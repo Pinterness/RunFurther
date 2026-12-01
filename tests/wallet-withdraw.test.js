@@ -271,6 +271,17 @@ describe('Người dùng hủy yêu cầu và xem danh sách của mình', () =>
     assert.equal(await balanceOf(owner), 40_000);
   });
 
+  it('tự hủy chỉ ghi giờ hủy, không ghi người dùng vào ô người duyệt', async () => {
+    const user = await createUser({ balance: 100_000 });
+    const { withdrawal } = (await withdraw(user, 60_000)).body;
+
+    await cancel(user, withdrawal._id);
+
+    const saved = await WithdrawalRequest.findById(withdrawal._id).lean();
+    assert.equal(saved.decidedBy, undefined);
+    assert.ok(saved.decidedAt instanceof Date);
+  });
+
   it('GET /api/withdrawals chỉ trả yêu cầu của chính mình, mới nhất trước, số tài khoản bị che', async () => {
     const user = await createUser({ balance: 300_000 });
     const other = await createUser({ balance: 300_000 });
@@ -426,6 +437,25 @@ describe('Super Admin duyệt hoặc từ chối yêu cầu rút', () => {
     assert.equal(await refundsOf(withdrawal._id), 1);
     assert.equal(await balanceOf(user), 100_000);
     await assertLedgerMatches(user, 100_000);
+  });
+
+  it('ví bị tạm khóa sau khi gửi yêu cầu: vẫn hủy hay từ chối được và tiền đang giữ về lại ví', async () => {
+    const admin = await createUser({ role: 'SUPER_ADMIN' });
+    const canceller = await createUser({ balance: 100_000 });
+    const rejected = await createUser({ balance: 100_000 });
+    const first = (await withdraw(canceller, 70_000)).body.withdrawal;
+    const second = (await withdraw(rejected, 70_000)).body.withdrawal;
+    await Wallet.updateMany({ userId: { $in: [canceller.id, rejected.id] } }, { $set: { status: 'SUSPENDED' } });
+
+    const cancelled = await cancel(canceller, first._id);
+    const refused = await reject(admin, second._id);
+
+    assert.deepEqual([cancelled.status, refused.status], [200, 200], JSON.stringify([cancelled.body, refused.body]));
+    assert.equal(await balanceOf(canceller), 100_000);
+    assert.equal(await balanceOf(rejected), 100_000);
+    // Ví vẫn bị khóa: hoàn tiền không tự mở khóa ví.
+    assert.equal((await Wallet.findOne({ userId: canceller.id }).lean()).status, 'SUSPENDED');
+    await assertLedgerMatches(canceller, 100_000);
   });
 
   it('Super Admin không tự duyệt yêu cầu rút của chính mình', async () => {
@@ -601,5 +631,24 @@ describe('Biên lai: GET /api/wallet/receipts/:kind/:id', () => {
       );
     }
     assert.equal((await receipt(null, 'booking', booking._id)).status, 401);
+  });
+
+  it('Vé của tôi chỉ bật lối vào biên lai khi đơn gốc của vé là của chính người xem (vé mua lại trên marketplace thì không)', async () => {
+    const seller = await createUser();
+    const buyer = await createUser();
+    const sold = await paidBooking(seller);
+    const kept = await paidBooking(seller);
+    // Chuyển nhượng BIB đổi chủ vé sang người mua, còn đơn gốc vẫn của người bán (marketplaceController.buyListing).
+    await Registration.updateOne({ 'payment.bookingId': sold._id }, { $set: { userId: buyer.id } });
+
+    const buyerTickets = (await request('/registrations/me', { as: buyer })).body.registrations;
+    const sellerTickets = (await request('/registrations/me', { as: seller })).body.registrations;
+
+    assert.deepEqual(buyerTickets.map((ticket) => ticket.receiptAvailable), [false]);
+    assert.deepEqual(
+      sellerTickets.map((ticket) => [String(ticket.payment.bookingId), ticket.receiptAvailable]),
+      [[String(kept._id), true]],
+    );
+    assert.equal((await receipt(buyer, 'booking', sold._id)).status, 404);
   });
 });

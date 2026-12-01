@@ -11,6 +11,7 @@ const POLL_INTERVAL_MS = 15_000;
 const LEDGER_LABELS = {
   TOPUP: 'Nạp ví',
   REGISTRATION: 'Thanh toán vé',
+  MARKETPLACE: 'Chuyển nhượng BIB',
   WITHDRAWAL: 'Giữ tiền rút về ngân hàng',
   WITHDRAWAL_REFUND: 'Hoàn tiền rút (hủy hoặc bị từ chối)',
 };

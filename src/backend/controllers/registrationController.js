@@ -1,5 +1,6 @@
 const mongoose = require("mongoose");
 const Registration = require("../models/Registration");
+const Booking = require("../models/Booking");
 const Event = require("../models/Event");
 const EventCategory = require("../models/EventCategory");
 const { availableEvent } = require("../services/eventPolicy");
@@ -15,6 +16,11 @@ async function listMyRegistrations(req, res, next) {
       .populate("categoryId", "name code distance")
       .sort({ createdAt: -1 })
       .lean();
+    // receiptAvailable: vé có biên lai mở được (P26). Vé mua lại trên marketplace đổi chủ sang người mua, nhưng đơn gốc
+    // vẫn của người bán, nên chỉ bật khi đơn gốc đã trả là của chính người xem.
+    const bookingIds = registrations.map((item) => item.payment?.bookingId).filter(Boolean);
+    const ownPaid = new Set((await Booking.distinct("_id", { _id: { $in: bookingIds }, userId: req.userId, status: "PAID" })).map(String));
+    for (const item of registrations) item.receiptAvailable = ownPaid.has(String(item.payment?.bookingId));
 
     return res.status(200).json({ registrations });
   } catch (error) {

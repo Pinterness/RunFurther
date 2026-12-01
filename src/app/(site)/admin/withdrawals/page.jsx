@@ -45,7 +45,7 @@ function WithdrawalCard({ item, onDecide, onCopied }) {
           {item.transferRef && <><dt>Mã giao dịch</dt><dd className="mono">{item.transferRef}</dd></>}
           {item.adminNote && <><dt>Lý do</dt><dd>{item.adminNote}</dd></>}
         </dl>
-        {item.decidedAt && <small className="withdraw-card-meta">Xử lý {formatDateTime(item.decidedAt)}{item.decidedBy?.fullName ? ` · ${item.decidedBy.fullName}` : ''}</small>}
+        {item.decidedAt && <small className="withdraw-card-meta">{item.status === 'CANCELLED' ? 'Người dùng tự hủy' : 'Xử lý'} {formatDateTime(item.decidedAt)}{item.decidedBy?.fullName ? ` · ${item.decidedBy.fullName}` : ''}</small>}
       </div>
       {pending && (
         <div className="withdraw-card-actions">
@@ -57,7 +57,7 @@ function WithdrawalCard({ item, onDecide, onCopied }) {
   );
 }
 
-function DecisionDialog({ decision, onClose, onDone }) {
+function DecisionDialog({ decision, onClose, onDone, onStale }) {
   const { item, kind } = decision;
   const config = DECISIONS[kind];
   const [value, setValue] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState('');
@@ -67,7 +67,11 @@ function DecisionDialog({ decision, onClose, onDone }) {
     try {
       await api(`/withdrawals/admin/${item._id}/${kind}`, { method: 'POST', body: JSON.stringify({ [config.field]: value }) });
       onDone(kind === 'paid' ? `Đã ghi nhận chuyển ${formatVnd(item.amount)} cho ${item.userId?.fullName ?? 'người dùng'}.` : `Đã từ chối; ${formatVnd(item.amount)} đã về lại ví người dùng.`);
-    } catch (requestError) { setError(requestError.message); } finally { setBusy(false); }
+    } catch (requestError) {
+      setError(requestError.message);
+      // Yêu cầu đã được xử lý ở nơi khác (người dùng vừa hủy) hoặc không còn: tải lại để thẻ cũ không còn nút bấm.
+      if ([404, 409].includes(requestError.status)) onStale();
+    } finally { setBusy(false); }
   }
   return (
     <Modal title={config.title} busy={busy} onClose={onClose}>
@@ -104,7 +108,7 @@ function Queue() {
       {query.loading && !query.data ? <p role="status">Đang tải yêu cầu rút…</p>
         : items.length ? <div className="withdraw-queue">{items.map((item) => <WithdrawalCard key={item._id} item={item} onDecide={(next) => { setNotice(''); setDecision(next); }} onCopied={setNotice} />)}</div>
         : <p className="runner-empty">{status === 'PENDING' ? 'Không có yêu cầu nào chờ chuyển.' : 'Không có yêu cầu phù hợp.'}</p>}
-      {decision && <DecisionDialog key={`${decision.item._id}-${decision.kind}`} decision={decision} onClose={() => setDecision(null)} onDone={(message) => { setDecision(null); setNotice(message); query.reload(); }} />}
+      {decision && <DecisionDialog key={`${decision.item._id}-${decision.kind}`} decision={decision} onClose={() => setDecision(null)} onDone={(message) => { setDecision(null); setNotice(message); query.reload(); }} onStale={query.reload} />}
     </section>
   );
 }
