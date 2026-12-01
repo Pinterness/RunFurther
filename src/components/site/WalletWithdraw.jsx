@@ -3,12 +3,13 @@ import { useRef, useState } from 'react';
 import { api } from '../../lib/clientApi';
 import { formatDateTime, formatVnd } from '../../lib/format';
 import { useApiQuery } from '../../lib/useApiQuery';
-import { DEFAULT_WITHDRAW_MIN, WITHDRAWAL_STATUS_LABELS } from '../../lib/withdrawals';
+import { DEFAULT_WITHDRAW_MIN, OPEN_WITHDRAWAL_STATUSES, WITHDRAWAL_STATUS_LABELS } from '../../lib/withdrawals';
 import Modal from './Modal';
 import './withdraw.css';
 
 const BLANK = { amount: '', bankName: '', accountNumber: '', accountName: '' };
-// Ba chặng của một yêu cầu đang chờ: tiền đã rời số dư khả dụng ngay ở chặng 2, nên không ai tiêu trùng được.
+// Ba chặng của một yêu cầu còn mở: tiền đã rời số dư khả dụng ngay ở chặng 2, nên không ai tiêu trùng được. Chặng 3
+// sáng lên khi Super Admin đã nhận xử lý; từ lúc đó không hủy được nữa (admin có thể đang chuyển khoản).
 const STEPS = ['Gửi yêu cầu', 'Đang giữ tiền', 'Super Admin chuyển khoản'];
 
 function WithdrawForm({ balance, minAmount, onCreated }) {
@@ -79,18 +80,21 @@ function WithdrawForm({ balance, minAmount, onCreated }) {
 }
 
 function PendingCard({ withdrawal, onCancel }) {
+  const processing = withdrawal.status === 'PROCESSING';
   return (
-    <article className="withdraw-hold" aria-label="Yêu cầu rút đang chờ">
+    <article className="withdraw-hold" aria-label="Yêu cầu rút đang mở" data-status={withdrawal.status}>
       <div className="withdraw-hold-head">
-        <span>Đang giữ để chuyển</span>
+        <span>{processing ? 'Super Admin đang chuyển khoản' : 'Đang giữ để chuyển'}</span>
         <strong>{formatVnd(withdrawal.amount)}</strong>
       </div>
       <ol className="withdraw-steps">
-        {STEPS.map((step, index) => <li key={step} data-done={index < 2}>{step}</li>)}
+        {STEPS.map((step, index) => <li key={step} data-done={index < (processing ? 3 : 2)}>{step}</li>)}
       </ol>
       <p className="withdraw-dest">{withdrawal.bank.name} · {withdrawal.bank.accountNumber} · {withdrawal.bank.accountName}</p>
       <p className="withdraw-meta">Gửi lúc {formatDateTime(withdrawal.createdAt)}</p>
-      <button type="button" className="quiet-button" onClick={onCancel}>Hủy yêu cầu</button>
+      {processing
+        ? <p className="withdraw-meta">Super Admin đã nhận xử lý và có thể đang chuyển tiền, nên yêu cầu không hủy được nữa. Tiền thường về tài khoản trong ngày làm việc.</p>
+        : <button type="button" className="quiet-button" onClick={onCancel}>Hủy yêu cầu</button>}
     </article>
   );
 }
@@ -130,7 +134,7 @@ export default function WalletWithdraw({ balance, onChanged }) {
   const [error, setError] = useState('');
   const items = query.data?.withdrawals ?? [];
   const minAmount = query.data?.minAmount ?? DEFAULT_WITHDRAW_MIN;
-  const pending = items.find((item) => item.status === 'PENDING');
+  const pending = items.find((item) => OPEN_WITHDRAWAL_STATUSES.includes(item.status));
 
   function changed(message) {
     setNotice(message);
@@ -169,7 +173,7 @@ export default function WalletWithdraw({ balance, onChanged }) {
       ) : (
         <WithdrawForm balance={balance} minAmount={minAmount} onCreated={(created) => changed(`Đã gửi yêu cầu rút ${formatVnd(created.withdrawal.amount)}. Số tiền này đang được giữ.`)} />
       )}
-      <History items={items.filter((item) => item.status !== 'PENDING')} />
+      <History items={items.filter((item) => !OPEN_WITHDRAWAL_STATUSES.includes(item.status))} />
       {confirming && (
         <Modal title="Hủy yêu cầu rút tiền?" busy={busy} onClose={() => setConfirming(null)}>
           <p className="dialog-copy">{formatVnd(confirming.amount)} sẽ về lại ví ngay và dùng được để mua vé. Muốn rút lại thì gửi yêu cầu mới.</p>

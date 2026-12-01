@@ -91,15 +91,16 @@ async function submitWithdrawal(page, amount) {
   await panel.getByLabel('Số tài khoản').fill('0123456789');
   await panel.getByLabel('Tên chủ tài khoản').fill('NGUYEN VAN RUT');
   await panel.getByRole('button', { name: 'Gửi yêu cầu rút tiền' }).click();
-  await expect(panel.getByRole('article', { name: 'Yêu cầu rút đang chờ' })).toContainText(vnd(amount));
-  await expect(panel.getByRole('article', { name: 'Yêu cầu rút đang chờ' })).toContainText('••••6789');
+  await expect(panel.getByRole('article', { name: 'Yêu cầu rút đang mở' })).toContainText(vnd(amount));
+  await expect(panel.getByRole('article', { name: 'Yêu cầu rút đang mở' })).toContainText('••••6789');
   return panel;
 }
 
 async function decide(admin, button, field, value) {
   await admin.goto(`${WEB_URL}/admin/withdrawals`);
   const card = admin.locator('.withdraw-card').first();
-  await expect(card).toContainText('0123456789');
+  // Lúc còn chờ, số tài khoản bị che; đủ số chỉ hiện sau khi nhận xử lý.
+  await expect(card).toContainText('••••6789');
   await card.getByRole('button', { name: button }).click();
   const dialog = admin.getByRole('dialog');
   await dialog.getByLabel(field).fill(value);
@@ -140,9 +141,27 @@ async function withdrawScenario(browser, base) {
   await expect(balanceCard(runner)).toHaveText(vnd(300_000));
   assert.equal(await ledgerMatches(runnerAccount, 300_000), 300_000);
 
-  // 4. Gửi 150.000đ, Super Admin bấm "Đã chuyển" kèm mã giao dịch: tiền không về lại, lịch sử có mã giao dịch.
+  // 4. Gửi 150.000đ. Super Admin bấm "Nhận xử lý" trước: lúc đó mới thấy đủ số tài khoản, người dùng thấy "đang chuyển
+  //    khoản" và mất nút hủy. Rồi admin bấm "Đã chuyển" kèm mã giao dịch: tiền không về lại, lịch sử có mã giao dịch.
   await submitWithdrawal(runner, 150_000);
-  await decide(admin, 'Đã chuyển', 'Mã giao dịch ngân hàng', 'FT26335999001');
+  await admin.goto(`${WEB_URL}/admin/withdrawals`);
+  const waiting = admin.locator('.withdraw-card').first();
+  await expect(waiting).toContainText('••••6789');
+  await expect(waiting.getByRole('button', { name: 'Đã chuyển' })).toHaveCount(0);
+  await waiting.getByRole('button', { name: 'Nhận xử lý' }).click();
+  await expect(admin.getByRole('status')).toContainText('Đã nhận xử lý');
+  const claimed = admin.locator('.withdraw-card[data-status="PROCESSING"]').first();
+  await expect(claimed).toContainText('0123456789');
+  await expect(claimed).toContainText('Nhận xử lý');
+  await checkViewports(admin, 'withdraw-admin-processing');
+  await runner.reload();
+  await expect(runner.getByRole('article', { name: 'Yêu cầu rút đang mở' })).toContainText('Super Admin đang chuyển khoản');
+  await expect(runner.getByRole('button', { name: 'Hủy yêu cầu' })).toHaveCount(0);
+  await checkViewports(runner, 'withdraw-processing');
+  await claimed.getByRole('button', { name: 'Đã chuyển' }).click();
+  await admin.getByRole('dialog').getByLabel('Mã giao dịch ngân hàng').fill('FT26335999001');
+  await admin.getByRole('dialog').getByRole('button', { name: 'Lưu: đã chuyển' }).click();
+  await expect(admin.getByRole('status')).toContainText('Đã ghi nhận chuyển');
   await admin.getByRole('button', { name: 'Đã chuyển', exact: true }).click();
   await expect(admin.locator('.withdraw-card').first()).toContainText('FT26335999001');
   await runner.reload();
@@ -164,10 +183,29 @@ async function withdrawScenario(browser, base) {
   await admin.getByRole('dialog').getByRole('button', { name: 'Từ chối và hoàn tiền' }).click();
   await expect(admin.getByRole('dialog').getByRole('alert')).toContainText('đã được xử lý');
   await admin.getByRole('dialog').getByRole('button', { name: 'Đóng' }).click();
-  await expect(admin.getByText('Không có yêu cầu nào chờ chuyển.')).toBeVisible();
+  await expect(admin.getByText('Không có yêu cầu nào chờ nhận xử lý.')).toBeVisible();
   await admin.getByRole('button', { name: 'Người dùng hủy' }).click();
   await expect(admin.locator('.withdraw-card').first()).toContainText('Người dùng tự hủy');
   assert.equal(await ledgerMatches(runnerAccount, 300_000), 150_000);
+
+  // 6. Tài khoản người rút bị khóa sau khi gửi: thẻ của admin cảnh báo, không có "Nhận xử lý", chỉ từ chối để tiền về ví.
+  const lockedAccount = await createUser('Người Bị Khóa', 'RUNNER', 100_000);
+  const sent = await fetch(`${base}/api/withdrawals`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${lockedAccount.token}` },
+    body: JSON.stringify({ amount: 60_000, bank: { name: 'Vietcombank', accountNumber: '9988776655', accountName: 'NGUOI BI KHOA' } }),
+  });
+  assert.equal(sent.status, 201);
+  await User.updateOne({ _id: lockedAccount.id }, { $set: { status: 'BANNED' } });
+  await admin.goto(`${WEB_URL}/admin/withdrawals`);
+  const lockedCard = admin.locator('.withdraw-card', { hasText: 'Người Bị Khóa' });
+  await expect(lockedCard.getByRole('note')).toContainText('đang bị khóa');
+  await expect(lockedCard.getByRole('button', { name: 'Nhận xử lý' })).toHaveCount(0);
+  await lockedCard.getByRole('button', { name: 'Từ chối' }).click();
+  await admin.getByRole('dialog').getByLabel('Lý do từ chối (người dùng sẽ thấy)').fill('Tài khoản đang bị khóa.');
+  await admin.getByRole('dialog').getByRole('button', { name: 'Từ chối và hoàn tiền' }).click();
+  await expect(admin.getByRole('status')).toContainText('Đã từ chối');
+  assert.equal(await ledgerMatches(lockedAccount, 100_000), 100_000);
 
   assert.deepEqual([...runner.errors, ...admin.errors], []);
 }

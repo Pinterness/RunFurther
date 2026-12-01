@@ -75,12 +75,20 @@
 .withdraw-account dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
 .withdraw-account .mono { font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace; letter-spacing: .04em; }
 .withdraw-card-actions { display: grid; gap: 8px; justify-items: stretch; }
+/* Yêu cầu đã nhận xử lý: viền cam để admin thấy ngay việc đang dở (đã có đủ số tài khoản, chờ bấm "Đã chuyển"). */
+.withdraw-card[data-status='PROCESSING'] { border-color: var(--accent); box-shadow: inset 4px 0 0 var(--accent); }
+.withdraw-lock { margin: 4px 0 8px; padding: 8px 12px; border-radius: var(--radius-control); background: var(--error-surface); color: var(--error-text); font-size: 13px; font-weight: 600; }
+/* Phiếu giữ tiền khi Super Admin đã nhận xử lý: chặng 3 sáng, không còn nút hủy. */
+.withdraw-hold[data-status='PROCESSING'] .withdraw-hold-head span { color: #fff; }
 
 @media (max-width: 800px) {
   .wallet-page .withdraw-panel .withdraw-form { grid-template-columns: minmax(0, 1fr); }
   .withdraw-card { grid-template-columns: minmax(0, 1fr); }
   .withdraw-steps { grid-template-columns: minmax(0, 1fr); }
   .withdraw-hold { padding: 22px; }
+  /* Màn hẹp: huy hiệu trạng thái xuống dòng riêng, để số tiền và tên ngân hàng không bị bẻ từng chữ. */
+  .withdraw-row { flex-direction: column; gap: 6px; }
+  .withdraw-status { align-self: flex-start; }
 }
 
 /* Nút "Sao chép" nằm cùng dòng với số tài khoản: bỏ gạch chân và khoảng đệm của .text-action để dòng không bị lệch. */

@@ -6,6 +6,7 @@ const {
   listOwnWithdrawals,
   presentForOwner,
   listForAdmin,
+  claimWithdrawal,
   markWithdrawalPaid,
   rejectWithdrawal,
 } = require('../services/withdrawalService');
@@ -42,7 +43,15 @@ async function cancel(req, res, next) {
 
 async function adminList(req, res, next) {
   try {
-    res.json({ withdrawals: await listForAdmin(req.query.status) });
+    res.json({ withdrawals: await listForAdmin(req.query.status, req.userId) });
+  } catch (error) {
+    next(error);
+  }
+}
+
+async function adminClaim(req, res, next) {
+  try {
+    res.json({ withdrawal: await claimWithdrawal({ adminId: req.userId, id: req.params.id }) });
   } catch (error) {
     next(error);
   }
@@ -74,4 +83,4 @@ async function adminReject(req, res, next) {
   }
 }
 
-module.exports = { create, listMine, cancel, adminList, adminMarkPaid, adminReject };
+module.exports = { create, listMine, cancel, adminList, adminClaim, adminMarkPaid, adminReject };

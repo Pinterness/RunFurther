@@ -15,6 +15,7 @@ const userWrites = [
 
 // Super Admin: hàng chờ và quyết định. Khai báo trước các route có :id để "/admin" không bị hiểu là một id.
 router.get('/admin', superAdmin, withdrawals.adminList);
+router.post('/admin/:id/claim', superAdmin, withdrawals.adminClaim);
 router.post('/admin/:id/paid', superAdmin, withdrawals.adminMarkPaid);
 router.post('/admin/:id/reject', superAdmin, withdrawals.adminReject);
 
