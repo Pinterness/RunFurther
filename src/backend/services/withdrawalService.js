@@ -12,7 +12,11 @@ const WITHDRAW_LIMITS = Object.freeze({ min: 50_000 });
 const ACCOUNT_NUMBER_PATTERN = /^\d{6,20}$/;
 const OBJECT_ID_PATTERN = /^[a-f\d]{24}$/i;
 const TEXT_LENGTH = { min: 2, max: 100 };
+const TRANSFER_REF_LENGTH = { min: 3, max: 100 };
+const NOTE_LENGTH = { min: 3, max: 500 };
+const STATUSES = ['PENDING', 'PAID', 'REJECTED', 'CANCELLED'];
 const LIST_LIMIT = 50;
+const ADMIN_LIST_LIMIT = 100;
 
 const holdKey = (id) => `withdraw-hold:${id}`;
 // Hủy và từ chối dùng chung một khóa hoàn tiền: dù hai thao tác chạy đua nhau, sổ cái chỉ nhận một lần hoàn.
@@ -109,6 +113,10 @@ async function createWithdrawal({ userId, amount, bank }) {
 
 const notFound = () =>
   httpError(404, 'Không tìm thấy yêu cầu rút tiền.', ERROR_CODES.WITHDRAW_NOT_FOUND);
+// Id sai định dạng trả 404 như id không tồn tại, thay vì để Mongoose ném CastError thành lỗi 500.
+const assertId = (id) => {
+  if (!OBJECT_ID_PATTERN.test(String(id))) throw notFound();
+};
 
 /**
  * Chuyển một yêu cầu đang chờ sang trạng thái cuối. Điều kiện status: 'PENDING' nằm ngay trong lệnh cập nhật, nên hai
@@ -119,7 +127,7 @@ const notFound = () =>
  * @returns {Promise<object>} Yêu cầu sau khi đổi trạng thái.
  */
 async function closePending(filter, update, session) {
-  if (!OBJECT_ID_PATTERN.test(String(filter._id))) throw notFound();
+  assertId(filter._id);
   const closed = await WithdrawalRequest.findOneAndUpdate(
     { ...filter, status: 'PENDING' },
     { $set: update },
@@ -181,6 +189,93 @@ async function listOwnWithdrawals(userId) {
   return items.map(presentForOwner);
 }
 
+/**
+ * Hàng chờ của Super Admin: đủ số tài khoản và tên người rút để chuyển khoản tay. Đang chờ thì cũ nhất trước (xử lý
+ * theo thứ tự gửi), các trạng thái khác thì mới nhất trước.
+ * @param {unknown} status Bộ lọc trạng thái từ query; bỏ trống là tất cả.
+ * @returns {Promise<object[]>} Tối đa ADMIN_LIST_LIMIT yêu cầu.
+ */
+async function listForAdmin(status) {
+  assert(
+    status === undefined || STATUSES.includes(status),
+    400,
+    'Bộ lọc trạng thái không hợp lệ.',
+    ERROR_CODES.INVALID_QUERY,
+  );
+  const order = status === 'PENDING' ? 1 : -1;
+  return WithdrawalRequest.find(status ? { status } : {})
+    .populate('userId', 'fullName email')
+    .populate('decidedBy', 'fullName')
+    .sort({ createdAt: order, _id: order })
+    .limit(ADMIN_LIST_LIMIT)
+    .lean();
+}
+
+function requiredText(value, { min, max }, message, code) {
+  const text = cleanText(value);
+  assert(text.length >= min && text.length <= max, 400, message, code);
+  return text;
+}
+
+// Người duyệt không được là chủ yêu cầu (tách quyền, giống quy tắc không tự duyệt lệnh nạp của chính mình).
+async function assertNotOwnRequest(id, adminId, session) {
+  assertId(id);
+  const withdrawal = await WithdrawalRequest.findById(id).select('userId').session(session).lean();
+  if (!withdrawal) throw notFound();
+  assert(
+    String(withdrawal.userId) !== String(adminId),
+    403,
+    'Bạn không thể tự duyệt yêu cầu rút tiền của chính mình.',
+    ERROR_CODES.WITHDRAW_SELF_DECISION,
+  );
+}
+
+/**
+ * Super Admin xác nhận đã chuyển khoản tay. Không động tới số dư, vì tiền đã bị giữ từ lúc người dùng gửi yêu cầu.
+ * Bắt buộc mã giao dịch ngân hàng và lưu ai bấm, lúc nào, để đối chiếu khi có khiếu nại.
+ * @param {{ adminId: string, id: string, transferRef: unknown }} input Người duyệt, id yêu cầu, mã giao dịch.
+ * @returns {Promise<object>} Yêu cầu đã chuyển sang PAID.
+ */
+function markWithdrawalPaid({ adminId, id, transferRef }) {
+  const ref = requiredText(
+    transferRef,
+    TRANSFER_REF_LENGTH,
+    'Nhập mã giao dịch của lần chuyển khoản (3–100 ký tự) để đối chiếu sao kê.',
+    ERROR_CODES.WITHDRAW_TRANSFER_REF_REQUIRED,
+  );
+  return transaction(async (session) => {
+    await assertNotOwnRequest(id, adminId, session);
+    return closePending(
+      { _id: id },
+      { status: 'PAID', transferRef: ref, decidedBy: adminId, decidedAt: new Date() },
+      session,
+    );
+  });
+}
+
+/**
+ * Super Admin từ chối và hoàn lại tiền đã giữ. Lý do được lưu và hiện cho người dùng.
+ * @param {{ adminId: string, id: string, adminNote: unknown }} input Người duyệt, id yêu cầu, lý do.
+ * @returns {Promise<{ withdrawal: object, balance: number }>} Yêu cầu đã từ chối và số dư của người rút sau khi hoàn.
+ */
+function rejectWithdrawal({ adminId, id, adminNote }) {
+  const note = requiredText(
+    adminNote,
+    NOTE_LENGTH,
+    'Nhập lý do từ chối (3–500 ký tự); người dùng sẽ thấy lý do này.',
+    ERROR_CODES.WITHDRAW_NOTE_REQUIRED,
+  );
+  return transaction(async (session) => {
+    await assertNotOwnRequest(id, adminId, session);
+    const withdrawal = await closePending(
+      { _id: id },
+      { status: 'REJECTED', adminNote: note, decidedBy: adminId, decidedAt: new Date() },
+      session,
+    );
+    return { withdrawal, balance: await refundHold(withdrawal, session) };
+  });
+}
+
 module.exports = {
   WITHDRAW_LIMITS,
   maskAccountNumber,
@@ -188,4 +283,7 @@ module.exports = {
   createWithdrawal,
   cancelWithdrawal,
   listOwnWithdrawals,
+  listForAdmin,
+  markWithdrawalPaid,
+  rejectWithdrawal,
 };
