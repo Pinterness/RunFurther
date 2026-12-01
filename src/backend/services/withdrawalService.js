@@ -60,7 +60,11 @@ const maskAccountNumber = (accountNumber) => {
   const digits = String(accountNumber);
   return `••••${digits.slice(digits.length >= 10 ? -4 : -2)}`;
 };
-const maskBank = (item) => ({ ...item, bank: { ...item.bank, accountNumber: maskAccountNumber(item.bank.accountNumber) } });
+// Nhận document hoặc object thường; trả bản sao đã che số tài khoản.
+const maskBank = (request) => {
+  const item = request.toObject?.() ?? request;
+  return { ...item, bank: { ...item.bank, accountNumber: maskAccountNumber(item.bank.accountNumber) } };
+};
 
 /**
  * Dạng trả về cho chủ yêu cầu: số tài khoản bị che, không có người nhận xử lý hay người duyệt.
@@ -324,12 +328,13 @@ const transferRefUsed = () =>
  * @returns {Promise<object>} Yêu cầu đã chuyển sang PAID.
  */
 async function markWithdrawalPaid({ adminId, id, transferRef }) {
+  // Chuẩn hóa trước khi so trùng: "FT 555 666", "ft555666" hay có ký tự vô hình đều là cùng mã FT555666.
   const ref = requiredText(
-    transferRef,
+    typeof transferRef === 'string' ? transferRef.replace(/[\s\p{Cc}\p{Cf}]/gu, '').toUpperCase() : transferRef,
     TRANSFER_REF_LENGTH,
     'Nhập mã giao dịch của lần chuyển khoản (3–100 ký tự) để đối chiếu sao kê.',
     ERROR_CODES.WITHDRAW_TRANSFER_REF_REQUIRED,
-  ).toUpperCase();
+  );
   try {
     return await transaction(async (session) => {
       await assertNotOwnRequest(id, adminId, session);
@@ -393,6 +398,7 @@ function rejectWithdrawal({ adminId, id, adminNote }) {
 module.exports = {
   WITHDRAW_LIMITS,
   maskAccountNumber,
+  maskBank,
   presentForOwner,
   createWithdrawal,
   cancelWithdrawal,

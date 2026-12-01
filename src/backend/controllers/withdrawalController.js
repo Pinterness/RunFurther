@@ -5,6 +5,7 @@ const {
   cancelWithdrawal,
   listOwnWithdrawals,
   presentForOwner,
+  maskBank,
   listForAdmin,
   claimWithdrawal,
   markWithdrawalPaid,
@@ -77,7 +78,8 @@ async function adminReject(req, res, next) {
       id: req.params.id,
       adminNote: req.body?.adminNote,
     });
-    res.json({ withdrawal });
+    // Admin từ chối có thể chưa từng nhận xử lý, nên không trả số tài khoản đầy đủ.
+    res.json({ withdrawal: maskBank(withdrawal) });
   } catch (error) {
     next(error);
   }

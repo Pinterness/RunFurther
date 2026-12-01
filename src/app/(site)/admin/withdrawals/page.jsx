@@ -73,6 +73,10 @@ function DecisionDialog({ decision, onClose, onDone, onStale }) {
   const { item, kind } = decision;
   const config = DECISIONS[kind];
   const [value, setValue] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState('');
+  // Từ chối yêu cầu đang chuyển là đường duy nhất còn lại có thể trả hai lần (đã chuyển tiền mà vẫn hoàn vào ví), nên
+  // bắt admin xác nhận chưa chuyển khoản.
+  const confirmNotSent = kind === 'reject' && item.status === 'PROCESSING';
+  const [notSent, setNotSent] = useState(false);
   async function submit(event) {
     event.preventDefault();
     setBusy(true); setError('');
@@ -91,6 +95,7 @@ function DecisionDialog({ decision, onClose, onDone, onStale }) {
         <p className="dialog-copy">{kind === 'paid'
           ? `Chỉ bấm khi đã chuyển ${formatVnd(item.amount)} tới ${item.bank.name} ${item.bank.accountNumber} (${item.bank.accountName}). Hệ thống lưu tên bạn và giờ bấm.`
           : `${formatVnd(item.amount)} đang giữ sẽ được hoàn ngay vào ví của ${item.userId?.fullName ?? 'người dùng'}.`}</p>
+        {confirmNotSent && <p className="withdraw-lock">Chỉ từ chối khi bạn CHƯA chuyển tiền. Nếu đã chuyển, hãy bấm "Đã chuyển" kèm mã giao dịch; từ chối lúc này là nền tảng mất tiền hai lần.</p>}
         <div className="runner-fields">
           <label className="field-wide">{config.label}
             {kind === 'paid'
@@ -99,7 +104,8 @@ function DecisionDialog({ decision, onClose, onDone, onStale }) {
           </label>
         </div>
         {error && <p role="alert" className="notice notice-error">{error}</p>}
-        <div className="form-bottom"><button className="button-primary" disabled={busy || value.trim().length < config.min}>{busy ? 'Đang lưu…' : config.button}</button></div>
+        {confirmNotSent && <label className="withdraw-confirm"><input type="checkbox" required checked={notSent} onChange={(event) => setNotSent(event.target.checked)} /> Tôi chưa chuyển khoản cho yêu cầu này</label>}
+        <div className="form-bottom"><button className="button-primary" disabled={busy || value.trim().length < config.min || (confirmNotSent && !notSent)}>{busy ? 'Đang lưu…' : config.button}</button></div>
       </form>
     </Modal>
   );
