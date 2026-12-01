@@ -71,6 +71,8 @@ async function getMyAchievements(req, res, next) {
       .populate("categoryId", "name code distance")
       .sort({ "eventId.dateInfo.raceDate": -1 })
       .lean();
+    // history trả nguyên vé, nên cũng che mã giao dịch của người bán ở vé mua lại như /me và /:id.
+    await markReceipts(registrations, req.userId);
 
     let totalKm = 0;
     let completedRaces = 0;

@@ -158,6 +158,14 @@ async function withdrawScenario(browser, base) {
   await expect(runner.getByRole('article', { name: 'Yêu cầu rút đang mở' })).toContainText('Super Admin đang chuyển khoản');
   await expect(runner.getByRole('button', { name: 'Hủy yêu cầu' })).toHaveCount(0);
   await checkViewports(runner, 'withdraw-processing');
+  // Từ chối một yêu cầu đang chuyển phải xác nhận "chưa chuyển khoản", nếu không nút lưu bị khóa.
+  await claimed.getByRole('button', { name: 'Từ chối' }).click();
+  const rejectDialog = admin.getByRole('dialog');
+  await rejectDialog.getByLabel('Lý do từ chối (người dùng sẽ thấy)').fill('Thử hộp xác nhận.');
+  await expect(rejectDialog.getByRole('button', { name: 'Từ chối và hoàn tiền' })).toBeDisabled();
+  await rejectDialog.getByLabel('Tôi chưa chuyển khoản cho yêu cầu này').check();
+  await expect(rejectDialog.getByRole('button', { name: 'Từ chối và hoàn tiền' })).toBeEnabled();
+  await rejectDialog.getByRole('button', { name: 'Đóng' }).click();
   await claimed.getByRole('button', { name: 'Đã chuyển' }).click();
   await admin.getByRole('dialog').getByLabel('Mã giao dịch ngân hàng').fill('FT26335999001');
   await admin.getByRole('dialog').getByRole('button', { name: 'Lưu: đã chuyển' }).click();

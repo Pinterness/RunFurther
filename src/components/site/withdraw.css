@@ -77,6 +77,8 @@
 .withdraw-card-actions { display: grid; gap: 8px; justify-items: stretch; }
 /* Yêu cầu đã nhận xử lý: viền cam để admin thấy ngay việc đang dở (đã có đủ số tài khoản, chờ bấm "Đã chuyển"). */
 .withdraw-card[data-status='PROCESSING'] { border-color: var(--accent); box-shadow: inset 4px 0 0 var(--accent); }
+.withdraw-confirm { display: flex; align-items: center; gap: 10px; margin: 12px 0; font-weight: 600; }
+.withdraw-confirm input { width: 18px; height: 18px; }
 .withdraw-lock { margin: 4px 0 8px; padding: 8px 12px; border-radius: var(--radius-control); background: var(--error-surface); color: var(--error-text); font-size: 13px; font-weight: 600; }
 /* Phiếu giữ tiền khi Super Admin đã nhận xử lý: chặng 3 sáng, không còn nút hủy. */
 .withdraw-hold[data-status='PROCESSING'] .withdraw-hold-head span { color: #fff; }

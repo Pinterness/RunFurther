@@ -863,4 +863,71 @@ describe('Gia cố dữ liệu ngân hàng và mã giao dịch', () => {
     const empty = await withdraw(await createUser({ balance: 300_000 }), 50_000, { ...BANK, accountName: '​‮​' });
     assert.deepEqual({ status: empty.status, code: empty.body.code }, { status: 400, code: 'WITHDRAW_INVALID_BANK' });
   });
+
+  it('phản hồi "Từ chối" không trả số tài khoản đầy đủ (admin từ chối có thể chưa từng nhận xử lý)', async () => {
+    const admin = await createUser({ role: 'SUPER_ADMIN' });
+    const user = await createUser({ balance: 100_000 });
+    const { withdrawal } = (await withdraw(user, 50_000)).body;
+
+    const rejected = await request(`/withdrawals/admin/${withdrawal._id}/reject`, { method: 'POST', as: admin, body: { adminNote: 'Sai tên chủ tài khoản.' } });
+
+    assert.equal(rejected.status, 200);
+    assert.equal(JSON.stringify(rejected.body).includes(BANK.accountNumber), false);
+    assert.equal(rejected.body.withdrawal.bank.accountNumber, '••••6789');
+  });
+
+  it('mã giao dịch bỏ khoảng trắng và ký tự vô hình trước khi so trùng', async () => {
+    const admin = await createUser({ role: 'SUPER_ADMIN' });
+    const ids = [];
+    for (let index = 0; index < 3; index += 1) {
+      const user = await createUser({ balance: 100_000 });
+      const { withdrawal } = (await withdraw(user, 50_000)).body;
+      await claim(admin, withdrawal._id);
+      ids.push(withdrawal._id);
+    }
+
+    assert.equal((await markPaid(admin, ids[0], 'FT 555 666')).status, 200);
+    assert.equal((await WithdrawalRequest.findById(ids[0]).lean()).transferRef, 'FT555666');
+    for (const [id, variant] of [[ids[1], 'ft555666'], [ids[2], 'FT​555 666']]) {
+      const reused = await markPaid(admin, id, variant);
+      assert.deepEqual({ variant, status: reused.status, code: reused.body.code }, { variant, status: 409, code: 'WITHDRAW_TRANSFER_REF_USED' });
+    }
+  });
+});
+
+describe('Thành tích của tôi không lộ thanh toán của người bán', () => {
+  const Event = require('../src/backend/models/Event');
+  const EventCategory = require('../src/backend/models/EventCategory');
+  const Booking = require('../src/backend/models/Booking');
+  const Registration = require('../src/backend/models/Registration');
+
+  it('GET /api/registrations/achievements/me bỏ mã giao dịch của vé mua lại, giữ vé của chính mình', async () => {
+    const seller = await createUser();
+    const buyer = await createUser();
+    const event = await Event.create({
+      slug: 'giai-thanh-tich-ban-lai', name: 'Giải Thành Tích', status: 'REGISTRATION_OPEN', location: { city: 'Huế', venue: 'Kinh thành' },
+      dateInfo: { raceDate: new Date('2030-06-01T00:00:00Z'), registrationStart: new Date('2030-01-01T00:00:00Z'), registrationEnd: new Date('2030-05-01T00:00:00Z') },
+    });
+    const category = await EventCategory.create({ eventId: event._id, code: '10K', name: '10 km', distance: 10, price: 300_000, quotaTotal: 50 });
+    const ticket = async (owner, bookingOwner, ref) => {
+      const booking = await Booking.create({
+        orderCode: `RUNTHANHTICH${ref}`, userId: bookingOwner.id, eventId: event._id, categoryId: category._id,
+        runnerInfo: { fullName: 'Người Chạy', email: 'chay@test.local', phone: '0905000222' },
+        price: 300_000, totalAmount: 300_000, finalAmount: 300_000, status: 'PAID', expiresAt: new Date(),
+      });
+      await Registration.create({
+        userId: owner.id, eventId: event._id, categoryId: category._id, bibNumber: `10K-${ref}`, qrToken: `qr-thanh-tich-${ref}`,
+        runnerProfile: { fullName: 'Người Chạy', email: 'chay@test.local', phone: '0905000222' },
+        payment: { bookingId: booking._id, transactionId: `FT-NGUOI-BAN-${ref}`, paymentMethod: 'VIETQR', paidAmount: 300_000 },
+      });
+    };
+    await ticket(buyer, seller, 'A');
+    await ticket(buyer, buyer, 'B');
+
+    const response = await request('/registrations/achievements/me', { as: buyer });
+
+    assert.equal(response.status, 200);
+    assert.equal(JSON.stringify(response.body).includes('FT-NGUOI-BAN-A'), false);
+    assert.equal(JSON.stringify(response.body).includes('FT-NGUOI-BAN-B'), true);
+  });
 });
