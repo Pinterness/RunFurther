@@ -73,4 +73,36 @@ function uploadSignature(userId, now = new Date()) {
   };
 }
 
-module.exports = { signParams, avatarFolder, avatarPublicId, cloudinaryConfig, uploadSignature };
+/**
+ * Chữ ký Cloudinary gửi kèm phản hồi tải lên (tài liệu "Verifying signatures in the JSON response"): SHA-1 của
+ * "public_id=<mã>&version=<số>" cộng API secret.
+ */
+function responseSignature(publicId, version, secret) {
+  return crypto.createHash('sha1').update(`public_id=${publicId}&version=${version}${secret}`).digest('hex');
+}
+
+/**
+ * Phản hồi tải lên có đúng do Cloudinary ký không. So bằng timingSafeEqual để thời gian so không lộ chữ ký đúng có
+ * bao nhiêu ký tự đầu trùng. Chỉ nhận đúng 40 ký tự hex thường, như Cloudinary trả.
+ */
+function isGenuineUpload(publicId, version, signature) {
+  const { apiSecret } = cloudinaryConfig();
+  if (typeof signature !== 'string' || !/^[0-9a-f]{40}$/.test(signature)) return false;
+  const expected = Buffer.from(responseSignature(publicId, version, apiSecret), 'hex');
+  return crypto.timingSafeEqual(expected, Buffer.from(signature, 'hex'));
+}
+
+// Ảnh hiển thị: cắt vuông 256px quanh khuôn mặt, định dạng và chất lượng tự chọn theo trình duyệt (thường là webp).
+// Ảnh đã qua biến đổi thì Cloudinary bỏ metadata EXIF (có thể chứa toạ độ GPS nơi chụp).
+const DISPLAY_TRANSFORM = 'c_fill,g_face,w_256,h_256,f_auto,q_auto';
+
+/** URL hiển thị của ảnh tự tải; null khi server chưa cấu hình cloud name (giao diện quay về chữ viết tắt). */
+function avatarDeliveryUrl(publicId, version) {
+  const cloudName = process.env.CLOUDINARY_CLOUD_NAME?.trim();
+  if (!cloudName || !publicId || !version) return null;
+  return `https://res.cloudinary.com/${encodeURIComponent(cloudName)}/image/upload/${DISPLAY_TRANSFORM}/v${version}/${publicId}`;
+}
+
+module.exports = {
+  signParams, avatarFolder, avatarPublicId, cloudinaryConfig, uploadSignature, responseSignature, isGenuineUpload, avatarDeliveryUrl,
+};

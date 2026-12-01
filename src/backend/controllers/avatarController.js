@@ -3,7 +3,7 @@ const User = require('../models/User');
 const RunnerProfile = require('../models/RunnerProfile');
 const { serializeUser } = require('./authController');
 const { isAvatarPreset } = require('../../lib/avatarPresets.cjs');
-const { uploadSignature, cloudinaryConfig } = require('../services/cloudinary');
+const { uploadSignature, cloudinaryConfig, avatarPublicId, isGenuineUpload } = require('../services/cloudinary');
 const { isAtLeastAge } = require('../lib/age');
 const { assert } = require('../lib/errors');
 const errorCodes = require('../lib/errorCodes');
@@ -47,4 +47,27 @@ async function requestSignature(req, res, next) {
   } catch (error) { next(error); }
 }
 
-module.exports = { choosePreset, requestSignature };
+/**
+ * PUT /api/auth/me/avatar { public_id, version, signature }: lưu ảnh vừa tải, sau khi kiểm phản hồi đúng là của
+ * Cloudinary (server tự ký lại từ public_id và version). Nhờ vậy người dùng không gắn được một URL bất kỳ, hay ảnh của
+ * người khác, làm avatar.
+ */
+async function confirmUpload(req, res, next) {
+  try {
+    const { public_id: publicId, version, signature } = req.body ?? {};
+    assert(publicId === avatarPublicId(String(req.userId)), 403, 'Ảnh này không thuộc tài khoản của bạn.', errorCodes.AVATAR_FORBIDDEN);
+    assert(Number.isSafeInteger(version) && version > 0, 400, 'Thông tin ảnh vừa tải không hợp lệ.', errorCodes.AVATAR_INVALID);
+    assert(isGenuineUpload(publicId, version, signature), 400, 'Không xác minh được ảnh vừa tải. Vui lòng tải lại.', errorCodes.AVATAR_SIGNATURE_INVALID);
+    // Chỉ nhận phiên bản mới hơn mọi phiên bản đã từng lưu; điều kiện nằm ngay trong lệnh ghi nên hai request đồng thời
+    // cũng không ghi đè ngược.
+    const user = await User.findOneAndUpdate(
+      { _id: req.userId, avatarMaxVersion: { $not: { $gte: version } } },
+      { $set: { avatar: { kind: 'upload', publicId, version, updatedAt: new Date() }, avatarMaxVersion: version } },
+      { new: true, runValidators: true },
+    );
+    assert(user, 409, 'Ảnh này đã cũ hoặc đã bị gỡ. Hãy tải một ảnh mới.', errorCodes.AVATAR_STALE);
+    res.json({ user: serializeUser(user) });
+  } catch (error) { next(error); }
+}
+
+module.exports = { choosePreset, requestSignature, confirmUpload };

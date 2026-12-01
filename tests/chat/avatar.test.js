@@ -219,3 +219,102 @@ test('từ 16 tuổi trở lên không cần tick, và không lưu thời điể
   assert.equal((await askSignature(user)).status, 200);
   assert.equal((await User.findById(user.id).lean()).avatarGuardianAckAt ?? null, null);
 });
+
+// ---------- Task 3: xác nhận sau khi tải ----------
+
+const crypto = require('node:crypto');
+const { responseSignature } = require('../../src/backend/services/cloudinary');
+// Chữ ký Cloudinary gửi kèm phản hồi tải lên, tính độc lập theo tài liệu "Verifying signatures in the JSON response".
+const cloudSigned = (publicId, version, secret = CLOUD.secret) =>
+  crypto.createHash('sha1').update(`public_id=${publicId}&version=${version}${secret}`).digest('hex');
+const confirmUpload = (user, body) => request('/auth/me/avatar', { method: 'PUT', body, as: user });
+const ownUpload = (user, version) => ({ public_id: `dev/avatars/${user.id}`, version, signature: cloudSigned(`dev/avatars/${user.id}`, version) });
+
+// Trang "Verifying signatures in the JSON response" (đọc 12-02) ghi chuỗi đưa vào SHA-1 là
+// "public_id=sample&version=1315060510abcd" nhưng in kết quả b4ad47fb…, mà SHA-1 của đúng chuỗi đó là 912d90b6…: con số
+// in trong tài liệu sai, chuỗi thì đúng. Vì vậy test neo chữ ký phản hồi vào quy tắc ký chung (đã khớp 2 vector chính
+// thức ở trên) và vào chuỗi in trong tài liệu; chữ ký phản hồi thật của Cloudinary được kiểm ở tiêu chí "Cloudinary thật".
+test('chữ ký phản hồi theo đúng quy tắc ký chung của Cloudinary với public_id và version', () => {
+  assert.equal(responseSignature('sample', 1315060510, 'abcd'), signParams({ version: 1315060510, public_id: 'sample' }, 'abcd'));
+  assert.equal(responseSignature('sample', 1315060510, 'abcd'), '912d90b6fe28aa6820cf928bc440a65a0f36e002');
+});
+
+test('chưa đăng nhập thì không xác nhận được ảnh (401)', async () => {
+  const res = await request('/auth/me/avatar', { method: 'PUT', body: { public_id: 'dev/avatars/x', version: 1, signature: 'x' } });
+  assert.equal(res.status, 401);
+});
+
+test('phản hồi đúng chữ ký thì lưu mã ảnh, số phiên bản và trả URL đã cắt vuông quanh mặt', async () => {
+  const user = await createUser({ dob: ADULT_DOB });
+  const res = await confirmUpload(user, ownUpload(user, 1733100000));
+  assert.equal(res.status, 200);
+  assert.equal(res.body.user.avatarUrl,
+    `https://res.cloudinary.com/${CLOUD.name}/image/upload/c_fill,g_face,w_256,h_256,f_auto,q_auto/v1733100000/dev/avatars/${user.id}`);
+  assert.deepEqual(res.body.user.avatar, { kind: 'upload' });
+  const stored = await User.findById(user.id).lean();
+  assert.equal(stored.avatar.kind, 'upload');
+  assert.equal(stored.avatar.publicId, `dev/avatars/${user.id}`);
+  assert.equal(stored.avatar.version, 1733100000);
+  assert.equal(stored.avatarMaxVersion, 1733100000);
+  // Đổi ảnh: phiên bản mới hơn thì thay.
+  assert.equal((await confirmUpload(user, ownUpload(user, 1733100500))).status, 200);
+  assert.equal((await User.findById(user.id).lean()).avatar.version, 1733100500);
+});
+
+test('public_id không phải <thư mục>/<userId của mình> thì 403, kể cả chữ ký đúng', async () => {
+  const user = await createUser({ dob: ADULT_DOB });
+  const other = await createUser({ dob: ADULT_DOB });
+  for (const publicId of [`dev/avatars/${other.id}`, `avatars/${user.id}`, `dev/avatars/${user.id}/x`, user.id, `dev/avatars/${user.id} `]) {
+    const res = await confirmUpload(user, { public_id: publicId, version: 1733100000, signature: cloudSigned(publicId, 1733100000) });
+    assert.equal(res.status, 403, publicId);
+    assert.equal(res.body.code, 'AVATAR_FORBIDDEN');
+  }
+  assert.equal((await User.findById(user.id).lean()).avatar ?? null, null);
+});
+
+test('chữ ký sai, thiếu hay sai độ dài thì 400 và không lưu gì', async () => {
+  const user = await createUser({ dob: ADULT_DOB });
+  const good = ownUpload(user, 1733100000);
+  const flipped = good.signature.slice(0, -1) + (good.signature.endsWith('0') ? '1' : '0');
+  const forged = [
+    flipped,
+    good.signature.slice(0, 20),
+    good.signature + '00',
+    good.signature.toUpperCase(),
+    cloudSigned(good.public_id, 1733100000, 'secret-khac'),
+    cloudSigned(good.public_id, 1733100001),
+    '',
+    undefined,
+    ['a'],
+  ];
+  for (const signature of forged) {
+    const res = await confirmUpload(user, { ...good, signature });
+    assert.equal(res.status, 400, JSON.stringify(signature));
+    assert.equal(res.body.code, 'AVATAR_SIGNATURE_INVALID');
+  }
+  assert.equal((await User.findById(user.id).lean()).avatar ?? null, null);
+});
+
+test('version phải là số nguyên dương, không nhận chuỗi hay số lẻ', async () => {
+  const user = await createUser({ dob: ADULT_DOB });
+  for (const version of ['1733100000', 0, -5, 1.5, null, undefined, Number.MAX_SAFE_INTEGER + 2]) {
+    const res = await confirmUpload(user, { ...ownUpload(user, version), version });
+    assert.equal(res.status, 400, String(version));
+    assert.equal(res.body.code, 'AVATAR_INVALID');
+  }
+});
+
+test('gửi lại phản hồi cũ sau khi ảnh bị gỡ thì 409; ảnh mới hơn vẫn nhận', async () => {
+  const user = await createUser({ dob: ADULT_DOB });
+  const old = ownUpload(user, 1733100000);
+  assert.equal((await confirmUpload(user, old)).status, 200);
+  // Super Admin gỡ ảnh (task 5 làm qua API; ở đây đặt thẳng DB): avatar về null, mốc phiên bản lớn nhất vẫn giữ.
+  await User.updateOne({ _id: user.id }, { $set: { avatar: null } });
+  for (const replay of [old, ownUpload(user, 1733099999)]) {
+    const res = await confirmUpload(user, replay);
+    assert.equal(res.status, 409);
+    assert.equal(res.body.code, 'AVATAR_STALE');
+  }
+  assert.equal((await User.findById(user.id).lean()).avatar, null);
+  assert.equal((await confirmUpload(user, ownUpload(user, 1733100001))).status, 200);
+});

@@ -51,6 +51,9 @@ const userSchema = new mongoose.Schema(
     // Người dưới 16 tuổi tự xác nhận "Bố mẹ đã biết mình đổi ảnh đại diện" ở lần tải ảnh đầu (lời tự xác nhận, không
     // phải xác minh phụ huynh). Giữ lại cả khi xóa ảnh.
     avatarGuardianAckAt: { type: Date, default: undefined },
+    // Số phiên bản Cloudinary lớn nhất từng nhận, giữ cả khi ảnh bị xóa hay bị gỡ: chặn gửi lại một phản hồi tải lên
+    // cũ (chữ ký vẫn đúng) để dựng lại ảnh đã bị Super Admin gỡ.
+    avatarMaxVersion: { type: Number, default: undefined },
     systemRole: {
       type: String,
       enum: ["RUNNER", "USER", "ORGANIZER", "SUPER_ADMIN"],
