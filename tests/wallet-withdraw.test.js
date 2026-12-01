@@ -4,8 +4,9 @@ const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 
 process.env.JWT_SECRET = 'isolated-withdraw-test-secret';
-// Bộ giới hạn tần suất đếm theo tài khoản; test gọi nhiều lần nên nâng ngưỡng lên.
-process.env.WITHDRAW_RATE_LIMIT = '1000';
+// Bộ giới hạn tần suất đếm theo tài khoản, mỗi test dùng tài khoản mới; 40 lần/phút đủ cho mọi test trừ test giới hạn.
+const RATE_LIMIT = 40;
+process.env.WITHDRAW_RATE_LIMIT = String(RATE_LIMIT);
 
 const { app } = require('../src/backend/server');
 const ERROR_CODES = require('../src/backend/lib/errorCodes');
@@ -438,5 +439,25 @@ describe('Super Admin duyệt hoặc từ chối yêu cầu rút', () => {
       { status: 403, code: 'WITHDRAW_SELF_DECISION' },
     );
     assert.equal((await WithdrawalRequest.findById(withdrawal._id).lean()).status, 'PENDING');
+  });
+});
+
+describe('Giới hạn tần suất gửi yêu cầu rút', () => {
+  it('một tài khoản gửi quá ngưỡng trong một phút thì nhận 429, tài khoản khác không bị ảnh hưởng', async () => {
+    const spammer = await createUser({ balance: 100_000 });
+    const other = await createUser({ balance: 100_000 });
+
+    for (let attempt = 1; attempt <= RATE_LIMIT; attempt += 1) {
+      assert.equal((await withdraw(spammer, 1)).status, 400);
+    }
+    const blocked = await withdraw(spammer, 60_000);
+    const blockedCancel = await request('/withdrawals/0123456789abcdef01234567/cancel', { method: 'POST', as: spammer });
+
+    assert.equal(blocked.status, 429);
+    assert.equal(blockedCancel.status, 429);
+    assert.equal(await WithdrawalRequest.countDocuments({ userId: spammer.id }), 0);
+    assert.equal((await withdraw(other, 60_000)).status, 201);
+    // Xem danh sách (GET) không bị tính vào giới hạn.
+    assert.equal((await request('/withdrawals', { as: spammer })).status, 200);
   });
 });
