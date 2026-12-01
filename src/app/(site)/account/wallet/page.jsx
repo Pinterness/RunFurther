@@ -118,6 +118,15 @@ function PaymentHistory({ payments }) {
       ]
         .filter(Boolean)
         .join(' · ')}
+      {/* Lệnh nạp đã duyệt có biên lai in được. */}
+      {payment.kind === 'TOPUP' && payment.status === 'APPROVED' && (
+        <>
+          {' · '}
+          <Link className="text-action" href={`/receipts/topup/${payment._id}`}>
+            Biên lai
+          </Link>
+        </>
+      )}
     </p>
   ));
 }

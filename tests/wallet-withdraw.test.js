@@ -461,3 +461,145 @@ describe('Giới hạn tần suất gửi yêu cầu rút', () => {
     assert.equal((await request('/withdrawals', { as: spammer })).status, 200);
   });
 });
+
+describe('Biên lai: GET /api/wallet/receipts/:kind/:id', () => {
+  const Event = require('../src/backend/models/Event');
+  const EventCategory = require('../src/backend/models/EventCategory');
+  const Booking = require('../src/backend/models/Booking');
+  const Registration = require('../src/backend/models/Registration');
+  const PaymentRequest = require('../src/backend/models/PaymentRequest');
+  let sequence = 0;
+  const receipt = (user, kind, id) => request(`/wallet/receipts/${kind}/${id}`, user ? { as: user } : {});
+
+  // Mã giao dịch ngân hàng có index unique nên mỗi đơn mẫu dùng mã riêng FT-<mã đơn>.
+  // Một đơn vé đã trả bằng chuyển khoản, SePay tự xác nhận: giá vé 500.000đ, hai dịch vụ thêm, giảm 20.000đ bằng RunPoints.
+  async function paidBooking(user, { status = 'PAID', paymentMethod = 'VIETQR' } = {}) {
+    sequence += 1;
+    const event = await Event.create({
+      slug: `giai-bien-lai-${sequence}`, name: 'Giải Bán Đảo Sơn Trà', status: 'REGISTRATION_OPEN', location: { city: 'Đà Nẵng', venue: 'Bãi Bụt' },
+      dateInfo: { raceDate: new Date('2030-05-01T00:00:00Z'), registrationStart: new Date('2030-01-01T00:00:00Z'), registrationEnd: new Date('2030-04-01T00:00:00Z') },
+    });
+    const category = await EventCategory.create({ eventId: event._id, code: '21K', name: 'Bán marathon 21 km', distance: 21, price: 500_000, quotaTotal: 100 });
+    const booking = await Booking.create({
+      orderCode: `RUNBIENLAI${sequence}`, userId: user.id, eventId: event._id, categoryId: category._id,
+      runnerInfo: { fullName: 'Lê Thị Chạy', email: 'chay@test.local', phone: '0905000111' },
+      addons: { photoPackage: true, pastaParty: true },
+      price: 500_000, totalAmount: 750_000, pointsDiscount: 20_000, finalAmount: 730_000,
+      paymentMethod, status, expiresAt: new Date(Date.now() + 600_000),
+      bankSnapshot: { bankBin: '970422', bankName: 'MBBank', accountNo: '999988887777', accountName: 'BTC SON TRA' },
+    });
+    if (status === 'PAID') {
+      await Registration.create({
+        userId: user.id, eventId: event._id, categoryId: category._id, bibNumber: `21K-${sequence}`, qrToken: `qr-bi-mat-bien-lai-${sequence}`,
+        runnerProfile: { fullName: 'Lê Thị Chạy', email: 'chay@test.local', phone: '0905000111' },
+        payment: { bookingId: booking._id, transactionId: `FT-${booking.orderCode}`, paymentMethod, paidAmount: 730_000 },
+      });
+      await PaymentRequest.create({
+        userId: user.id, bookingId: booking._id, kind: 'BOOKING', amount: 730_000, status: 'APPROVED',
+        requestKey: `BOOKING-${booking._id}`, bankReference: `FT-${booking.orderCode}`, confirmationSource: 'SEPAY', reviewedAt: new Date(),
+      });
+    }
+    return booking;
+  }
+
+  async function topup(user, status = 'APPROVED') {
+    sequence += 1;
+    const approved = status === 'APPROVED'
+      ? { bankReference: `FT26335TOPUP${sequence}`, receivedAmount: 200_000, reviewedAt: new Date('2026-12-01T03:00:00Z'), confirmationSource: 'MANUAL' }
+      : {};
+    return PaymentRequest.create({
+      userId: user.id, kind: 'TOPUP', amount: 200_000, status, requestKey: `TOPUP-${user.id}-bien-lai-${sequence}`,
+      transferCode: `NAPBL${String(sequence).padStart(6, '2')}`, ...approved,
+    });
+  }
+
+  it('chủ đơn xem được biên lai đơn vé với đủ giải, cự ly, dịch vụ thêm, giảm giá RunPoints và mã giao dịch SePay', async () => {
+    const user = await createUser({ fullName: 'Lê Thị Chạy' });
+    const booking = await paidBooking(user);
+
+    const response = await receipt(user, 'booking', booking._id);
+
+    assert.equal(response.status, 200, JSON.stringify(response.body));
+    const { receipt: body } = response.body;
+    assert.equal(body.kind, 'booking');
+    assert.equal(body.receiptNo, `BL-${booking.orderCode}`);
+    assert.deepEqual(body.buyer, { fullName: 'Lê Thị Chạy', email: user.email });
+    assert.deepEqual(
+      { event: body.event.name, city: body.event.city, category: body.category.name, runner: body.runnerName },
+      { event: 'Giải Bán Đảo Sơn Trà', city: 'Đà Nẵng', category: 'Bán marathon 21 km', runner: 'Lê Thị Chạy' },
+    );
+    assert.deepEqual(body.lines, [
+      { label: 'Vé Bán marathon 21 km · Giải Bán Đảo Sơn Trà', amount: 500_000 },
+      { label: 'Dịch vụ thêm: Gói ảnh, Pasta party', amount: 250_000 },
+    ]);
+    assert.deepEqual(
+      { subtotal: body.subtotal, pointsDiscount: body.pointsDiscount, total: body.total },
+      { subtotal: 750_000, pointsDiscount: 20_000, total: 730_000 },
+    );
+    assert.deepEqual(
+      { method: body.paymentMethod, ref: body.bankReference, source: body.confirmationSource },
+      { method: 'VIETQR', ref: `FT-${booking.orderCode}`, source: 'SEPAY' },
+    );
+    assert.ok(body.issuedAt);
+    // Biên lai không mang theo mã QR vé hay tài khoản nhận tiền của ban tổ chức.
+    for (const secret of ['qr-bi-mat-bien-lai', '999988887777', 'bankSnapshot', 'qrToken']) {
+      assert.equal(JSON.stringify(response.body).includes(secret), false, secret);
+    }
+  });
+
+  it('đơn trả bằng ví thì không có mã giao dịch ngân hàng', async () => {
+    const user = await createUser();
+    const booking = await paidBooking(user, { paymentMethod: 'WALLET' });
+    await PaymentRequest.deleteMany({ bookingId: booking._id });
+
+    const { body } = await receipt(user, 'booking', booking._id);
+
+    assert.deepEqual(
+      { method: body.receipt?.paymentMethod, ref: body.receipt?.bankReference },
+      { method: 'WALLET', ref: null },
+    );
+  });
+
+  it('chủ lệnh nạp xem được biên lai nạp ví đã duyệt', async () => {
+    const user = await createUser();
+    const payment = await topup(user);
+
+    const response = await receipt(user, 'topup', payment._id);
+
+    assert.equal(response.status, 200, JSON.stringify(response.body));
+    const { receipt: body } = response.body;
+    assert.deepEqual(
+      { kind: body.kind, receiptNo: body.receiptNo, total: body.total, ref: body.bankReference, method: body.paymentMethod },
+      { kind: 'topup', receiptNo: `BL-${payment.transferCode}`, total: 200_000, ref: payment.bankReference, method: 'BANK_TRANSFER' },
+    );
+    assert.deepEqual(body.lines, [{ label: `Nạp tiền vào ví RunFurther · mã ${payment.transferCode}`, amount: 200_000 }]);
+    assert.equal(body.issuedAt, '2026-12-01T03:00:00.000Z');
+  });
+
+  it('người khác, đơn chưa trả, lệnh nạp chưa duyệt, loại lạ hay id sai đều trả 404; chưa đăng nhập trả 401', async () => {
+    const owner = await createUser();
+    const stranger = await createUser();
+    const booking = await paidBooking(owner);
+    const holding = await paidBooking(owner, { status: 'HOLD' });
+    const approved = await topup(owner);
+    const pending = await topup(owner, 'PENDING');
+
+    const cases = [
+      [stranger, 'booking', booking._id],
+      [stranger, 'topup', approved._id],
+      [owner, 'booking', holding._id],
+      [owner, 'topup', pending._id],
+      [owner, 'topup', booking._id],
+      [owner, 'invoice', booking._id],
+      [owner, 'booking', 'not-an-id'],
+    ];
+    for (const [user, kind, id] of cases) {
+      const response = await receipt(user, kind, id);
+      assert.deepEqual(
+        { kind, id: String(id), status: response.status, code: response.body?.code },
+        { kind, id: String(id), status: 404, code: 'RECEIPT_NOT_FOUND' },
+      );
+    }
+    assert.equal((await receipt(null, 'booking', booking._id)).status, 401);
+  });
+});
