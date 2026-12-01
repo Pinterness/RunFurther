@@ -94,6 +94,7 @@ input::placeholder, textarea::placeholder { color: #69715f; }
 .lookup-page .form-card { max-width: 600px; }
 .lookup-result { margin-top: 28px; border-top: 1px solid var(--border); padding-top: 24px; }
 .lookup-result p { margin-top: 6px; }
+.lookup-count { margin-top: 24px; font-weight: 600; }
 .login-page .onboarding-form { display: flex; flex-direction: column; justify-content: center; }
 .login-page .onboarding-form h1 { font-size: clamp(28px, 3vw, 38px); line-height: 1.12; font-weight: 650; letter-spacing: -.045em; }
 .login-page .onboarding-form > .section-index { color: var(--accent-strong); }

@@ -1,3 +1,4 @@
+const mongoose = require("mongoose");
 const Registration = require("../models/Registration");
 const Event = require("../models/Event");
 const EventCategory = require("../models/EventCategory");
@@ -87,11 +88,34 @@ async function getMyAchievements(req, res, next) {
   }
 }
 
+const LOOKUP_LIMIT = 10;
+
+// Che họ tên cho trang tra cứu công khai: giữ nguyên tên gọi (chữ cuối), các chữ trước chỉ còn chữ cái đầu.
+// "Trần Thị Bích Ngọc" thành "T. T. B. Ngọc": đủ để chủ vé nhận ra, người lạ nhập thử SĐT không biết họ tên đầy đủ.
+function maskFullName(fullName = '') {
+  const words = String(fullName).trim().split(/\s+/).filter(Boolean);
+  if (words.length < 2) return words[0] || '';
+  return [...words.slice(0, -1).map(word => `${Array.from(word)[0]}.`), words.at(-1)].join(' ');
+}
+
+// Ai cũng gọi được API tra cứu, nên chỉ trả các trường dưới đây; không có qrToken, SĐT, email hay mã đăng ký.
+function publicLookupTicket(registration) {
+  return {
+    fullName: maskFullName(registration.runnerProfile?.fullName),
+    eventName: registration.eventId?.name,
+    category: registration.categoryId?.name,
+    distance: registration.categoryId?.distance,
+    bibNumber: registration.bibNumber,
+    status: registration.status,
+    raceKitIssued: Boolean(registration.logistics?.raceKitIssued),
+  };
+}
+
 async function lookupTicket(req, res, next) {
   try {
     const { query, eventId } = req.query;
     if (typeof query !== 'string' || !query.trim() || query.length > 120) {
-      return res.status(400).json({ message: "Query parameter is required." });
+      return res.status(400).json({ message: "Nhập BIB, email hoặc số điện thoại đăng ký (tối đa 120 ký tự)." });
     }
 
     const trimmed = query.trim();
@@ -104,38 +128,29 @@ async function lookupTicket(req, res, next) {
       ],
     };
 
-    if (eventId) {
+    if (eventId !== undefined) {
+      // Chỉ nhận đúng chuỗi 24 ký tự hex; isValidObjectId còn nhận mọi chuỗi 12 ký tự nên không dùng.
+      if (typeof eventId !== 'string' || !mongoose.isObjectIdOrHexString(eventId)) {
+        return res.status(400).json({ message: "Mã giải không hợp lệ." });
+      }
       filter.eventId = eventId;
     }
 
-    const registration = await Registration.findOne(filter)
-      .populate("eventId", "name slug dateInfo location")
-      .populate("categoryId", "name code distance")
+    // Một SĐT hoặc email có thể đứng tên nhiều vé (mua cho nhiều giải), nên trả danh sách, vé mới nhất trước.
+    const registrations = await Registration.find(filter)
+      .sort({ createdAt: -1 })
+      .limit(LOOKUP_LIMIT)
+      .populate("eventId", "name")
+      .populate("categoryId", "name distance")
       .lean();
 
-    if (!registration) {
+    if (!registrations.length) {
       return res
         .status(404)
         .json({ message: "Không tìm thấy thông tin đăng ký phù hợp." });
     }
 
-    // Sanitize sensitive info for public lookup
-    const safeData = {
-      id: registration._id,
-      bibNumber: registration.bibNumber,
-      eventName: registration.eventId?.name,
-      category: registration.categoryId?.name,
-      distance: registration.categoryId?.distance,
-      fullName: registration.runnerProfile?.fullName,
-      status: registration.status,
-      logistics: {
-        shirtSize: registration.logistics?.shirtSize,
-        hasCheckedIn: registration.logistics?.hasCheckedIn,
-        raceKitIssued: registration.logistics?.raceKitIssued,
-      },
-    };
-
-    return res.status(200).json({ ticket: safeData });
+    return res.status(200).json({ tickets: registrations.map(publicLookupTicket) });
   } catch (error) {
     return next(error);
   }
