@@ -1,9 +1,23 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
-  <!-- Logo ba vạch của RunFurther trên nền xanh rừng; Next tự gắn <link rel="icon"> từ file này. -->
-  <rect width="64" height="64" rx="14" fill="#1b3327"/>
-  <g fill="#f26a3d">
-    <path d="M17 48 26 16h6l-9 32z"/>
-    <path d="M28 48 37 16h6l-9 32z"/>
-    <path d="M39 48 48 16h6l-9 32z"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 640" width="64" height="64">
+  <title>RunFurther — người chạy</title>
+  <style>
+    .sticker { fill: #111; }
+    @media (prefers-color-scheme: dark) { .sticker { fill: transparent; } }
+  </style>
+  <rect class="sticker" x="8" y="8" width="624" height="624" rx="116"/>
+  <!-- One silhouette for both themes. Broad thumb/finger contours survive small sizes. -->
+  <g fill="#fff" transform="translate(-55 -113)">
+    <!-- Trailing leg and shoe. -->
+    <path d="M367 383C380 380 404 391 414 407L387 448C369 474 350 498 322 520L246 627L240 640L249 658C252 666 251 677 255 684Q257 693 247 694L221 693Q210 692 208 680L202 658L191 642Q186 630 197 625L219 616L229 618L286 523Q303 496 324 475L347 424Z"/>
+    <!-- Leading thigh, calf, ankle and shoe. -->
+    <path d="M394 378C426 391 468 411 503 437Q532 456 518 477L442 559L429 575L429 588L443 610Q450 623 439 626Q427 624 418 616L386 588Q374 577 381 568L395 559L407 561L465 478L471 468L416 449L367 426Z"/>
+    <!-- Rear shoulder, bent elbow and relaxed hand. -->
+    <path d="M429 248Q390 249 337 271Q329 274 325 284L299 341L293 359Q289 369 292 379L295 389Q298 396 302 392Q306 399 311 394Q315 399 319 391L321 380Q323 375 320 371L314 365L345 300L405 291L432 277Z"/>
+    <!-- Torso and pelvis. -->
+    <path d="M427 248Q445 242 463 250Q480 257 483 278Q486 305 476 327L457 357L426 400Q417 415 403 425L366 429Q346 421 351 402Q357 382 376 365L391 343L405 289L416 261Z"/>
+    <!-- Front arm, wrist, thumb and grouped fingers; no fine internal strokes. -->
+    <path d="M467 274Q481 271 484 291L487 336L529 310L534 302L533 297Q533 291 538 292L544 298L542 290Q544 284 549 290L553 295Q558 292 560 299L560 304Q566 306 564 312Q569 317 563 322L551 329L541 331L491 369Q477 379 469 364L452 315L452 290Z"/>
+    <!-- Human profile, short hair and neck. -->
+    <path d="M459 244L461 228Q453 216 452 202Q449 186 461 179Q475 170 491 177Q506 183 516 176Q520 184 514 190L517 204L516 210L522 220Q525 224 518 226L517 233Q516 239 509 237L497 232L479 255L474 268L450 255Z"/>
   </g>
 </svg>

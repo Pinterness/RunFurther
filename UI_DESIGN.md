@@ -235,3 +235,9 @@ Giữ bảng màu và cấu trúc hiện có. Hộp thư hỗ trợ và tri th�
 ## Bộ lọc giải chạy
 
 Nhãn rõ cho từ khóa/thành phố/sắp xếp. Chọn khoảng cự ly bằng radio có vùng bấm 44px, trạng thái chọn rõ và focus bàn phím. Mobile xếp một cột, input 16px. Hiển thị số kết quả và liên kết xóa bộ lọc; chỉ cập nhật sau khi người dùng xác nhận tìm kiếm để tránh danh sách đổi liên tục lúc gõ.
+
+## Favicon người chạy — 01/12/2026
+
+Thay biểu tượng ba vạch bằng dáng người chạy thon gọn theo mẫu đã chọn: đầu nghiêng, bàn tay có nét ngón cái, giày và khớp tay/chân rõ. Giữ silhouette trắng, không thêm đường nét nhỏ bên trong. Theme sáng có sticker đen bo góc; theme tối bỏ nền, chỉ còn người trắng. Hai theme dùng cùng hình SVG, đổi theo `prefers-color-scheme` của trình duyệt/hệ thống.
+
+Đã xem kích thước 16/32/48/64px. ICO dự phòng và biểu tượng lưu màn hình chính dùng nền tối cố định để luôn giữ tương phản; chúng không tự đổi theme.

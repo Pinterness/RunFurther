@@ -665,3 +665,11 @@ Bộ lọc cự ly dùng khoảng nửa kín [min,max), nên 21,1 và 42,195 km 
 Tìm kiếm regex không dấu chạy trực tiếp trên dữ liệu hiện có, không yêu cầu migration. Đây vẫn là phép quét tập giải công khai phù hợp bộ lọc; nếu dữ liệu tăng lớn cần đo latency và chuyển sang chỉ mục tìm kiếm chuyên dụng. Không coi sắp xếp là thay thế debounce hay chỉ mục.
 
 Kiểm chứng: 112 test backend, 220 test trợ lý và 13 test cảnh chạy đạt; production build thành công. `scripts/checkEventSearchUI.js` đạt ở 1440/768/390/360px: gõ không điều hướng, gửi giữ URL/bộ lọc, radio cự ly, xóa bộ lọc và không tràn ngang. Dùng API fixture/MongoDB tạm, không thay dữ liệu thật.
+
+## Favicon theo theme — 01/12/2026
+
+Nhánh `feat/runner-favicon` dựa trên GitHub main `d503ea1`. `src/app/icon.svg` là nguồn vector chỉnh sửa được, bám theo mẫu người chạy đã chọn. CSS media `prefers-color-scheme: dark` làm nền sticker trong suốt; màu người luôn trắng. Next.js file-based metadata tự gắn icon cho cả hai root layout site/staff, không thêm JS phía client hoặc cấu hình metadata trùng lặp.
+
+`src/app/favicon.ico` có các kích thước 16/32/48px dự phòng; `src/app/apple-icon.png` 180px cho biểu tượng màn hình chính. Sinh lại cả hai từ SVG bằng `node scripts/buildFavicon.cjs` (sharp đã có sẵn). Các raster fallback giữ nền tối cố định. Không đổi dependency, biến môi trường hoặc API.
+
+Kiểm chứng: build production thành công; Chromium kiểm thẻ SVG/ICO/Apple ở `/login` và cổng nhân sự, màu nền SVG sáng/tối, mã HTTP và kích thước từng ảnh. Xem trực quan tại 16/32/48/64px. Không truy cập DB thật; CI sẽ kiểm tra hồi quy theo workflow của main.
