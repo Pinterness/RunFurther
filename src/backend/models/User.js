@@ -48,6 +48,9 @@ const userSchema = new mongoose.Schema(
     avatarTheme: { type: String, enum: ['forest', 'clay', 'ocean', 'plum'], default: 'forest' },
     // null: chưa có ảnh, giao diện vẽ chữ viết tắt theo avatarTheme như trước.
     avatar: { type: avatarSchema, default: null },
+    // Người dưới 16 tuổi tự xác nhận "Bố mẹ đã biết mình đổi ảnh đại diện" ở lần tải ảnh đầu (lời tự xác nhận, không
+    // phải xác minh phụ huynh). Giữ lại cả khi xóa ảnh.
+    avatarGuardianAckAt: { type: Date, default: undefined },
     systemRole: {
       type: String,
       enum: ["RUNNER", "USER", "ORGANIZER", "SUPER_ADMIN"],

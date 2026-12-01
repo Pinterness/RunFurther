@@ -26,6 +26,7 @@ function serializeUser(user) {
     avatarTheme: user.avatarTheme || 'forest',
     avatarUrl: avatarUrlOf(user.avatar),
     avatar: ownAvatar(user.avatar),
+    avatarGuardianAckAt: user.avatarGuardianAckAt ?? null,
     walletId: user.walletId,
     systemRole: user.systemRole,
     status: user.status,

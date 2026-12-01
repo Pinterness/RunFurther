@@ -7,14 +7,51 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 process.env.JWT_SECRET = 'isolated-avatar-test-secret';
+// Tài khoản Cloudinary giả cho test; secret này chỉ dùng để kiểm cách ký, không có thật.
+const CLOUD = { name: 'runfurther-test', key: '111122223333', secret: 'test-secret-khong-co-that' };
+process.env.CLOUDINARY_CLOUD_NAME = CLOUD.name;
+process.env.CLOUDINARY_API_KEY = CLOUD.key;
+process.env.CLOUDINARY_API_SECRET = CLOUD.secret;
 
 const { app } = require('../../src/backend/server');
 const User = require('../../src/backend/models/User');
 const { AVATAR_PRESETS } = require('../../src/lib/avatarPresets.cjs');
+const { signParams, avatarFolder } = require('../../src/backend/services/cloudinary');
 const { createBackendHarness } = require('../helpers/backendHarness');
+const { yearsAgo } = require('../helpers/dates');
+
+const http = require('node:http');
 
 const harness = createBackendHarness({ app, dbName: 'runfurther_avatar' });
-const { request, createUser } = harness;
+const { createUser } = harness;
+const ADULT_DOB = '1995-03-10';
+
+// server.js giới hạn chung 30 lượt mỗi phút mỗi IP cho mọi đường /api/auth, mà file này gọi nhiều hơn thế trong một
+// phút. Vì vậy mỗi người dùng (và mỗi lượt khách chưa đăng nhập) gửi từ một địa chỉ loopback riêng 127.0.x.y, giống
+// thực tế mỗi người một IP; giới hạn của production giữ nguyên.
+const clientIps = new Map();
+let nextIp = 2;
+function ipOf(user) {
+  const key = user?.id ?? `khach-${nextIp}`;
+  if (!clientIps.has(key)) { clientIps.set(key, `127.0.${Math.floor(nextIp / 250)}.${(nextIp % 250) + 2}`); nextIp += 1; }
+  return clientIps.get(key);
+}
+function request(apiPath, { method = 'GET', body, as } = {}) {
+  const url = new URL(harness.baseUrl() + apiPath);
+  const payload = body === undefined ? null : JSON.stringify(body);
+  const headers = { 'Content-Type': 'application/json', ...(as ? { Authorization: `Bearer ${as.token}` } : {}) };
+  return new Promise((resolve, reject) => {
+    const req = http.request({ host: url.hostname, port: url.port, path: url.pathname + url.search, method, headers, localAddress: ipOf(as) }, res => {
+      let text = '';
+      res.setEncoding('utf8');
+      res.on('data', chunk => { text += chunk; });
+      res.on('end', () => resolve({ status: res.statusCode, body: text ? JSON.parse(text) : null }));
+    });
+    req.on('error', reject);
+    req.end(payload ?? undefined);
+  });
+}
+const askSignature = (user, body = {}) => request('/auth/me/avatar/signature', { method: 'POST', body, as: user });
 
 before(() => harness.start());
 after(() => harness.stop());
@@ -75,4 +112,110 @@ test('bộ hình có sẵn: 12 mã khác nhau, có nhãn tiếng Việt, mỗi m
     assert.match(svg, /^<svg[\s>]/);
     assert.doesNotMatch(svg, /<script|on\w+=|href=["']?(?!#)/i, id);
   }
+});
+
+// ---------- Task 2: ký tải lên ----------
+
+test('hàm ký khớp vector chính thức của Cloudinary: chỉ có timestamp', () => {
+  // Tài liệu "Generating authentication signatures": secret abcd, timestamp 1315060510.
+  assert.equal(signParams({ timestamp: 1315060510 }, 'abcd'), 'a21ad0f63beb4de2e5575204b79ab90bffb02c10');
+});
+
+test('hàm ký khớp vector chính thức của Cloudinary: nhiều tham số được sắp theo abc', () => {
+  const params = { timestamp: 1315060510, public_id: 'sample_image', eager: 'w_400,h_300,c_pad|w_260,h_200,c_crop' };
+  assert.equal(signParams(params, 'abcd'), 'bfd09f95f331f558cbd1320e67aa8d488770583e');
+});
+
+test('hàm ký bỏ file, cloud_name, resource_type, api_key và signature khỏi chuỗi ký', () => {
+  const params = { timestamp: 1315060510, file: 'data:...', cloud_name: 'demo', resource_type: 'image', api_key: '1234', signature: 'cu' };
+  assert.equal(signParams(params, 'abcd'), 'a21ad0f63beb4de2e5575204b79ab90bffb02c10');
+});
+
+test('thư mục ảnh theo môi trường: production là avatars/, còn lại là dev/avatars/', () => {
+  assert.equal(avatarFolder('production'), 'avatars');
+  for (const env of ['development', 'test', undefined, '']) assert.equal(avatarFolder(env), 'dev/avatars');
+});
+
+test('chưa đăng nhập thì không xin được chữ ký tải lên (401)', async () => {
+  const res = await request('/auth/me/avatar/signature', { method: 'POST', body: {} });
+  assert.equal(res.status, 401);
+});
+
+test('chữ ký tải lên do server chọn đủ tham số cố định, ký đúng và không lộ secret', async () => {
+  const user = await createUser({ dob: ADULT_DOB });
+  const before = Math.floor(Date.now() / 1000);
+  const res = await askSignature(user);
+  assert.equal(res.status, 200);
+  assert.equal(res.body.uploadUrl, `https://api.cloudinary.com/v1_1/${CLOUD.name}/image/upload`);
+  const { fields } = res.body;
+  assert.equal(fields.api_key, CLOUD.key);
+  assert.equal(fields.public_id, `dev/avatars/${user.id}`);
+  assert.equal(fields.overwrite, 'true');
+  assert.equal(fields.invalidate, 'true');
+  assert.equal(fields.allowed_formats, 'jpg,png,webp');
+  assert.equal(fields.transformation, 'c_limit,w_1024,h_1024');
+  assert.ok(fields.timestamp >= before && fields.timestamp <= before + 5);
+  // Ký lại độc lập theo đúng quy tắc của tài liệu (không dùng hàm của server) để so.
+  const { api_key: _key, signature, ...signed } = fields;
+  const expected = require('node:crypto').createHash('sha1')
+    .update(Object.keys(signed).sort().map(k => `${k}=${signed[k]}`).join('&') + CLOUD.secret).digest('hex');
+  assert.equal(signature, expected);
+  assert.ok(!JSON.stringify(res.body).includes(CLOUD.secret));
+});
+
+test('người dùng không xin được chữ ký cho public_id, thư mục hay biến đổi khác', async () => {
+  const user = await createUser({ dob: ADULT_DOB });
+  const other = await createUser({ dob: ADULT_DOB });
+  const res = await askSignature(user, {
+    public_id: `dev/avatars/${other.id}`, folder: 'avatars', transformation: '', allowed_formats: 'svg,html', overwrite: 'false', eager: 'w_10',
+  });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.fields.public_id, `dev/avatars/${user.id}`);
+  assert.equal(res.body.fields.allowed_formats, 'jpg,png,webp');
+  assert.equal(res.body.fields.overwrite, 'true');
+  assert.equal(res.body.fields.transformation, 'c_limit,w_1024,h_1024');
+  assert.deepEqual(Object.keys(res.body.fields).sort(),
+    ['allowed_formats', 'api_key', 'invalidate', 'overwrite', 'public_id', 'signature', 'timestamp', 'transformation']);
+});
+
+test('thiếu biến CLOUDINARY_* thì báo tải ảnh tạm tắt (503), không ký bằng secret rỗng', async () => {
+  const user = await createUser({ dob: ADULT_DOB });
+  const saved = process.env.CLOUDINARY_API_SECRET;
+  delete process.env.CLOUDINARY_API_SECRET;
+  try {
+    const res = await askSignature(user);
+    assert.equal(res.status, 503);
+    assert.equal(res.body.code, 'AVATAR_UPLOAD_UNAVAILABLE');
+  } finally { process.env.CLOUDINARY_API_SECRET = saved; }
+});
+
+test('mỗi tài khoản xin tối đa 10 chữ ký mỗi giờ, lần thứ 11 bị 429', async () => {
+  const user = await createUser({ dob: ADULT_DOB });
+  for (let i = 0; i < 10; i += 1) assert.equal((await askSignature(user)).status, 200);
+  assert.equal((await askSignature(user)).status, 429);
+  // Tài khoản khác không bị ảnh hưởng.
+  assert.equal((await askSignature(await createUser({ dob: ADULT_DOB }))).status, 200);
+});
+
+test('dưới 16 tuổi: lần tải đầu phải tick "Bố mẹ đã biết", server lưu thời điểm tick', async () => {
+  const kid = await createUser({ dob: yearsAgo(12) });
+  const denied = await askSignature(kid);
+  assert.equal(denied.status, 400);
+  assert.equal(denied.body.code, 'AVATAR_GUARDIAN_REQUIRED');
+  assert.equal((await askSignature(kid, { guardianAck: 'true' })).status, 400, 'chỉ nhận đúng true');
+
+  const ok = await askSignature(kid, { guardianAck: true });
+  assert.equal(ok.status, 200);
+  const stored = await User.findById(kid.id).lean();
+  assert.ok(stored.avatarGuardianAckAt instanceof Date);
+  // Đã tick một lần thì các lần sau không hỏi lại.
+  assert.equal((await askSignature(kid)).status, 200);
+  const me = await request('/auth/me', { as: kid });
+  assert.ok(me.body.user.avatarGuardianAckAt);
+});
+
+test('từ 16 tuổi trở lên không cần tick, và không lưu thời điểm tick', async () => {
+  const user = await createUser({ dob: yearsAgo(16) });
+  assert.equal((await askSignature(user)).status, 200);
+  assert.equal((await User.findById(user.id).lean()).avatarGuardianAckAt ?? null, null);
 });

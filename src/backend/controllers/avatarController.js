@@ -1,9 +1,15 @@
 // Ảnh đại diện của chính người dùng (P29). Route nằm ở authRoutes.js dưới /api/auth/me/avatar, đã qua verifyUserToken.
 const User = require('../models/User');
+const RunnerProfile = require('../models/RunnerProfile');
 const { serializeUser } = require('./authController');
 const { isAvatarPreset } = require('../../lib/avatarPresets.cjs');
+const { uploadSignature, cloudinaryConfig } = require('../services/cloudinary');
+const { isAtLeastAge } = require('../lib/age');
 const { assert } = require('../lib/errors');
 const errorCodes = require('../lib/errorCodes');
+
+// Dưới tuổi này thì lần tải ảnh đầu phải có xác nhận "Bố mẹ đã biết" (Nghị định 13/2023, điều 20).
+const GUARDIAN_AGE = 16;
 
 /** PUT /api/auth/me/avatar/preset { presetId }: chọn một hình có sẵn, chỉ nhận mã nằm trong danh sách trắng. */
 async function choosePreset(req, res, next) {
@@ -20,4 +26,25 @@ async function choosePreset(req, res, next) {
   } catch (error) { next(error); }
 }
 
-module.exports = { choosePreset };
+/**
+ * POST /api/auth/me/avatar/signature { guardianAck? }: chữ ký để trình duyệt tải ảnh thẳng lên Cloudinary. Mọi tham số
+ * (mã ảnh, định dạng, kích thước) do server chọn; body chỉ được đọc trường guardianAck.
+ */
+async function requestSignature(req, res, next) {
+  try {
+    cloudinaryConfig(); // Thiếu cấu hình thì báo 503 trước khi lưu xác nhận nào.
+    const [user, runner] = await Promise.all([
+      User.findById(req.userId).select('avatarGuardianAckAt').lean(),
+      RunnerProfile.findOne({ userId: req.userId }).select('dob').lean(),
+    ]);
+    assert(user, 404, 'Không tìm thấy tài khoản.');
+    if (!user.avatarGuardianAckAt && !isAtLeastAge(runner?.dob, GUARDIAN_AGE)) {
+      assert(req.body?.guardianAck === true, 400, 'Bạn dưới 16 tuổi: hãy tick ô "Bố mẹ đã biết mình đổi ảnh đại diện" trước khi tải ảnh.', errorCodes.AVATAR_GUARDIAN_REQUIRED);
+      await User.updateOne({ _id: req.userId, avatarGuardianAckAt: null }, { $set: { avatarGuardianAckAt: new Date() } });
+    }
+    res.set('Cache-Control', 'no-store');
+    res.json(uploadSignature(String(req.userId)));
+  } catch (error) { next(error); }
+}
+
+module.exports = { choosePreset, requestSignature };
