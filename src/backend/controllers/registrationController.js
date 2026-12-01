@@ -20,7 +20,12 @@ async function listMyRegistrations(req, res, next) {
     // vẫn của người bán, nên chỉ bật khi đơn gốc đã trả là của chính người xem.
     const bookingIds = registrations.map((item) => item.payment?.bookingId).filter(Boolean);
     const ownPaid = new Set((await Booking.distinct("_id", { _id: { $in: bookingIds }, userId: req.userId, status: "PAID" })).map(String));
-    for (const item of registrations) item.receiptAvailable = ownPaid.has(String(item.payment?.bookingId));
+    for (const item of registrations) {
+      item.receiptAvailable = ownPaid.has(String(item.payment?.bookingId));
+      // Vé mua lại: mã giao dịch ngân hàng là của người bán, không đưa cho người mua. Giữ paidAmount vì trang
+      // marketplace dùng nó để tính giá bán lại tối đa.
+      if (!item.receiptAvailable && item.payment) delete item.payment.transactionId;
+    }
 
     return res.status(200).json({ registrations });
   } catch (error) {

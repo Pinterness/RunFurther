@@ -729,6 +729,23 @@ describe('Biên lai: GET /api/wallet/receipts/:kind/:id', () => {
     );
     assert.equal((await receipt(buyer, 'booking', sold._id)).status, 404);
   });
+
+  it('vé mua lại trên marketplace không lộ mã giao dịch ngân hàng của người bán; giá đã trả vẫn còn để tính giá bán lại', async () => {
+    const seller = await createUser();
+    const buyer = await createUser();
+    const sold = await paidBooking(seller);
+    await Registration.updateOne({ 'payment.bookingId': sold._id }, { $set: { userId: buyer.id } });
+    const kept = await paidBooking(seller);
+
+    const [bought] = (await request('/registrations/me', { as: buyer })).body.registrations;
+    const [own] = (await request('/registrations/me', { as: seller })).body.registrations;
+
+    assert.equal(bought.payment.transactionId, undefined);
+    assert.equal(JSON.stringify(bought).includes(`FT-${sold.orderCode}`), false);
+    assert.equal(bought.payment.paidAmount, 730_000);
+    // Vé của chính mình vẫn giữ nguyên thông tin thanh toán.
+    assert.equal(own.payment.transactionId, `FT-${kept.orderCode}`);
+  });
 });
 
 describe('Gia cố dữ liệu ngân hàng và mã giao dịch', () => {
