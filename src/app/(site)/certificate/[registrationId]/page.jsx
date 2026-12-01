@@ -3,7 +3,7 @@ import { use, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { api } from '../../../../lib/clientApi';
 import { certificateState } from '../../../../lib/certificate';
-import { formatDate } from '../../../../lib/format';
+import { distanceNote, formatDate } from '../../../../lib/format';
 import '../../../../components/site/certificate.css';
 
 const OBJECT_ID = /^[a-f0-9]{24}$/i;
@@ -44,7 +44,7 @@ export default function CertificatePage({ params }) {
   const event = registration?.eventId;
   // Tên tab cũng là tên file gợi ý khi chọn "Lưu dưới dạng PDF".
   useEffect(() => {
-    if (phase === 'READY') document.title = `Chứng nhận hoàn thành · ${runner} · ${event?.name} · RunFurther`;
+    if (phase === 'READY') document.title = ['Chứng nhận hoàn thành', runner, event?.name, 'RunFurther'].filter(Boolean).join(' · ');
   }, [phase, runner, event?.name]);
 
   if (phase === 'loading') return <div className="runner-shell" role="status">Đang tải chứng nhận...</div>;
@@ -73,7 +73,7 @@ export default function CertificatePage({ params }) {
       <div className="certificate-body">
         <p className="certificate-lead">Chứng nhận vận động viên</p>
         <h1 className="certificate-runner">{runner}</h1>
-        <p className="certificate-line">đã hoàn thành cự ly <strong>{category?.name}{category?.distance && !String(category?.name).includes(String(category.distance)) ? ` (${category.distance} km)` : ''}</strong> tại</p>
+        <p className="certificate-line">đã hoàn thành cự ly <strong>{category?.name}{distanceNote(category?.name, category?.distance)}</strong> tại</p>
         <h2 className="certificate-event">{event?.name}</h2>
         <p className="certificate-when">{formatDate(event?.dateInfo?.raceDate)}{place ? ` · ${place}` : ''}</p>
       </div>

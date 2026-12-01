@@ -6,13 +6,14 @@ import RunnerFields from '../../../components/site/RunnerFields';
 import VolunteerApplications from '../../../components/site/VolunteerApplications';
 import TicketCard from '../../../components/site/TicketCard';
 import { ClosedBookings, HoldingBookings } from '../../../components/site/MyBookings';
+import { loadPaymentReviews } from '../../../lib/bookingGroups';
 import CommunitySettings from '../../../components/site/CommunitySettings';
 import PasswordSettings from '../../../components/site/PasswordSettings';
 import { api, blankProfile, rememberUser } from '../../../lib/clientApi';
 
 export default function AccountPage() {
   const [user, setUser] = useState(null), [draft, setDraft] = useState({}), [profile, setProfile] = useState({ ...blankProfile });
-  const [tickets, setTickets] = useState([]), [bookings, setBookings] = useState([]), [wallet, setWallet] = useState(null), [achievements, setAchievements] = useState(null);
+  const [tickets, setTickets] = useState([]), [bookings, setBookings] = useState([]), [wallet, setWallet] = useState(null), [achievements, setAchievements] = useState(null), [payments, setPayments] = useState([]);
   const [loading, setLoading] = useState(true), [guest, setGuest] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState(''), [saving, setSaving] = useState(false), [tab, setTab] = useState('tickets');
   async function load() {
     setLoading(true); setError('');
@@ -20,12 +21,15 @@ export default function AccountPage() {
     try {
       const account = await api('/auth/me');
       setGuest(false); setUser(account.user); setDraft(account.user); setProfile(account.profile); rememberUser(account.user);
-      const responses = await Promise.allSettled([api('/registrations/me'), api('/bookings/me'), api('/wallet'), api('/registrations/achievements/me')]);
+      const responses = await Promise.allSettled([api('/registrations/me'), api('/bookings/me'), api('/wallet'), api('/registrations/achievements/me'), loadPaymentReviews(api)]);
       if (responses[0].status === 'fulfilled') setTickets(responses[0].value.registrations);
       if (responses[1].status === 'fulfilled') setBookings(responses[1].value.bookings);
       if (responses[2].status === 'fulfilled') setWallet(responses[2].value);
       if (responses[3].status === 'fulfilled') setAchievements(responses[3].value.achievements);
-      if (responses.some(r => r.status === 'rejected')) setError('Một phần dữ liệu chưa tải được. Vui lòng thử lại.');
+      // Yêu cầu đối soát chuyển khoản: cho biết đơn nào đang chờ chủ giải xác nhận hoặc đã bị từ chối.
+      if (responses[4].status === 'fulfilled') setPayments(responses[4].value);
+      // Danh sách đối soát là dữ liệu phụ: lỗi thì các nhóm đơn vẫn hiện, chỉ thiếu nhãn đối soát, nên không báo lỗi.
+      if (responses.slice(0, 4).some(r => r.status === 'rejected')) setError('Một phần dữ liệu chưa tải được. Vui lòng thử lại.');
     } catch (error) { if (error.status === 401) setGuest(true); else setError(error.message); }
     finally { setLoading(false); }
   }
@@ -65,8 +69,8 @@ export default function AccountPage() {
     <div className="runner-metrics"><div><span>{achievements?.completedRaces ?? '—'}</span><small>Giải đã hoàn thành</small></div><div><span>{achievements?.totalKm ?? '—'}<em> km</em></span><small>Quãng đường hoàn thành</small></div><div><span>{wallet ? Number(wallet.wallet.balance).toLocaleString('vi-VN') : '—'}<em> đ</em></span><Link href="/account/wallet">Ví của tôi</Link></div><div><span>{wallet?.runPoints.balance ?? '—'}</span><small>RunPoints tích lũy</small></div></div>
     <div className="runner-toolbar"><div className="runner-tabs account-tabs" aria-label="Nội dung tài khoản"><button aria-pressed={tab === 'tickets'} onClick={() => setTab('tickets')}>Vé của tôi <span>{tickets.length}</span></button><button aria-pressed={tab === 'profile'} onClick={() => setTab('profile')}>Hồ sơ người chạy</button><button aria-pressed={tab === 'volunteers'} onClick={() => setTab('volunteers')}>Tình nguyện viên</button><button aria-pressed={tab === 'community'} onClick={() => setTab('community')}>Cộng đồng</button><button aria-pressed={tab === 'security'} onClick={() => setTab('security')}>Bảo mật</button></div><button className="quiet-button" onClick={load} disabled={loading || saving}>{loading ? 'Đang tải...' : 'Cập nhật'}</button></div>
     {error && <p role="alert" className="notice notice-error">{error}</p>}{notice && <p role="status" className="notice" ref={noticeRef} tabIndex={-1}>{notice}</p>}
-    {tab === 'security' ? <PasswordSettings onChanged={passwordChanged} /> : tab === 'community' ? <CommunitySettings onOpenRunnerProfile={() => setTab('profile')} /> : tab === 'volunteers' ? <VolunteerApplications /> : tab === 'tickets' ? <div className="runner-content-grid"><section><div className="section-heading"><h2>Vé tham gia giải</h2><p>Đơn đang giữ chỗ, vé đã cấp kèm BIB và mã QR, và các đơn đã hết hạn.</p></div><HoldingBookings bookings={bookings} /><h3 className="booking-group-title">Đã cấp vé</h3>{tickets.length ?<div className="runner-ticket-list">{tickets.map(ticket => <TicketCard ticket={ticket} key={ticket._id} />)}</div> : <div className="runner-empty"><span className="empty-track" aria-hidden="true">START</span><h3>Bạn chưa có vé</h3><p>Chọn một giải chạy. Sau khi thanh toán được xác nhận, vé sẽ xuất hiện tại đây.</p><Link className="button-dark" href="/events">Khám phá giải chạy</Link></div>}
-      <ClosedBookings bookings={bookings} />
+    {tab === 'security' ? <PasswordSettings onChanged={passwordChanged} /> : tab === 'community' ? <CommunitySettings onOpenRunnerProfile={() => setTab('profile')} /> : tab === 'volunteers' ? <VolunteerApplications /> : tab === 'tickets' ? <div className="runner-content-grid"><section><div className="section-heading"><h2>Vé tham gia giải</h2><p>Đơn đang giữ chỗ, vé đã cấp kèm BIB và mã QR, và các đơn đã hết hạn hoặc bị từ chối.</p></div><HoldingBookings bookings={bookings} payments={payments} /><h3 className="booking-group-title">Đã cấp vé</h3>{tickets.length ?<div className="runner-ticket-list">{tickets.map(ticket => <TicketCard ticket={ticket} key={ticket._id} />)}</div> : <div className="runner-empty"><span className="empty-track" aria-hidden="true">START</span><h4>Bạn chưa có vé</h4><p>Chọn một giải chạy. Sau khi thanh toán được xác nhận, vé sẽ xuất hiện tại đây.</p><Link className="button-dark" href="/events">Khám phá giải chạy</Link></div>}
+      <ClosedBookings bookings={bookings} payments={payments} />
     </section><aside className="runner-side"><h3>Thông tin người chạy</h3><p>Lưu ngày sinh, size áo và liên hệ khẩn cấp để không phải nhập lại mỗi lần đăng ký.</p><button className="text-action" onClick={() => setTab('profile')}>Hoàn thiện hồ sơ</button><hr /><Link href="/marketplace" className="side-link">Chuyển nhượng BIB</Link><Link href="/lookup" className="side-link">Tra cứu đăng ký</Link></aside></div> : <form className="profile-editor" onSubmit={save}><section><div className="section-heading"><h2>Thông tin cá nhân</h2><p>Thông tin được dùng cho các lượt mua vé mới. Vé đã cấp giữ nguyên thông tin lúc đăng ký.</p></div><div className="runner-fields"><label htmlFor="profile-name">Họ và tên<input id="profile-name" required maxLength={120} value={draft.fullName || ''} onChange={e => setDraft({ ...draft, fullName: e.target.value })} /></label><label htmlFor="profile-phone">Số điện thoại<input id="profile-phone" type="tel" required maxLength={30} value={draft.phone || ''} onChange={e => setDraft({ ...draft, phone: e.target.value })} /></label><label className="field-wide" htmlFor="profile-email">Email tài khoản<input id="profile-email" type="email" readOnly value={user.email} /></label></div><h3 className="form-subheading">Thông tin người chạy</h3><RunnerFields value={profile} onChange={setProfile} prefix="profile-runner" /><div className="form-bottom"><button className="button-primary" disabled={saving}>{saving ? 'Đang lưu...' : 'Lưu hồ sơ'}</button></div></section><aside className="avatar-editor"><RunnerAvatar large name={draft.fullName} theme={draft.avatarTheme} /><h3>Ảnh đại diện</h3><p>Avatar được tạo từ tên của bạn. Chọn một màu phù hợp với cá tính.</p><div className="avatar-swatches">{[['forest','Rừng xanh'],['clay','Cam đất'],['ocean','Đại dương'],['plum','Tím mận']].map(([theme,label]) => <button key={theme} type="button" className={'swatch swatch-' + theme} aria-label={label} aria-pressed={draft.avatarTheme === theme} onClick={() => setDraft({ ...draft, avatarTheme: theme })}><span aria-hidden="true">{draft.avatarTheme === theme ? '✓' : ''}</span></button>)}</div></aside></form>}
   </div>;
 }

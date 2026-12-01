@@ -1,6 +1,8 @@
 // Tra cứu vé công khai: GET /api/registrations/lookup (P22 task 1). Một SĐT hoặc email có thể đứng tên nhiều vé,
 // nên API trả danh sách (tối đa 10). Ai cũng gọi được API này, nên phản hồi chỉ có họ tên đã che bớt, giải, cự ly,
 // BIB, trạng thái và tình trạng nhận race-kit; không bao giờ có qrToken, SĐT hay email.
+// Cùng file kiểm luôn GET /api/registrations/:id (P22 task 4): trang chứng nhận cần trạng thái giải để không in
+// chứng nhận cho giải đã hủy.
 // Chạy trên MongoDB trong bộ nhớ.
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
@@ -30,10 +32,10 @@ async function race(name) {
   return { event, category };
 }
 
-function ticket({ event, category }, { phone = '0901234567', email = 'nguoi.chay@test.local', fullName = 'Nguyễn Văn An' } = {}) {
+function ticket({ event, category }, { phone = '0901234567', email = 'nguoi.chay@test.local', fullName = 'Nguyễn Văn An', status = 'CONFIRMED' } = {}) {
   seq += 1;
   return Registration.create({
-    userId: owner.id, eventId: event._id, categoryId: category._id, bibNumber: `B${seq}`, qrToken: `qr-tra-cuu-bi-mat-${seq}`,
+    userId: owner.id, eventId: event._id, categoryId: category._id, bibNumber: `B${seq}`, qrToken: `qr-tra-cuu-bi-mat-${seq}`, status,
     runnerProfile: { fullName, email, phone, birthday: '1995-03-10' },
     payment: { bookingId: new mongoose.Types.ObjectId(), paidAmount: 1 },
   });
@@ -97,4 +99,63 @@ test('một email đứng tên nhiều vé thì chỉ trả tối đa 10 vé', a
 test('không có vé nào khớp thì 404', async () => {
   const { status } = await lookup({ query: '0999999999' });
   assert.equal(status, 404);
+});
+
+test('vé đã hủy hoặc đã chuyển nhượng không hiện; vé đang chuyển nhượng vẫn hiện', async () => {
+  const giai = await race('Giải Trạng Thái');
+  for (const status of ['CONFIRMED', 'PENDING_TRANSFER', 'CANCELLED', 'TRANSFERRED']) await ticket(giai, { phone: '0933000003', status });
+
+  const { status, body } = await lookup({ query: '0933000003' });
+  assert.equal(status, 200);
+  assert.deepEqual(body.tickets.map(item => item.status).sort(), ['CONFIRMED', 'PENDING_TRANSFER']);
+});
+
+test('vé của giải đang bị ẩn hoặc tạm ngừng không hiện; chỉ còn vé đó thì 404', async () => {
+  const an = await race('Giải Bị Ẩn'), ngung = await race('Giải Tạm Ngừng'), mo = await race('Giải Đang Mở');
+  await Event.updateOne({ _id: an.event._id }, { $set: { 'moderation.state': 'HIDDEN' } });
+  await Event.updateOne({ _id: ngung.event._id }, { $set: { 'moderation.state': 'SUSPENDED' } });
+  for (const giai of [an, ngung, mo]) await ticket(giai, { phone: '0944000004' });
+  await ticket(an, { phone: '0955000005' });
+
+  const visible = await lookup({ query: '0944000004' });
+  assert.deepEqual(visible.body.tickets.map(item => item.eventName), ['Giải Đang Mở']);
+  assert.equal((await lookup({ query: '0955000005' })).status, 404);
+});
+
+test('GET /registrations/:id trả trạng thái giải để trang chứng nhận biết giải đã hủy', async () => {
+  const giai = await race('Giải Đã Hủy');
+  await Event.updateOne({ _id: giai.event._id }, { $set: { status: 'CANCELLED' } });
+  const created = await ticket(giai);
+
+  const { status, body } = await request('/registrations/' + created._id, { as: owner });
+  assert.equal(status, 200);
+  assert.equal(body.registration.eventId.status, 'CANCELLED');
+});
+
+test('che tên: tên một chữ hay viết liền chỉ còn chữ cái đầu; chuỗi tách dấu (NFD) được gộp lại trước khi che', async () => {
+  const giai = await race('Giải Che Tên');
+  await ticket(giai, { phone: '0966000006', fullName: 'Madonna' });
+  await ticket(giai, { phone: '0966000006', fullName: 'NguyễnThịLan' });
+  await ticket(giai, { phone: '0966000006', fullName: 'Ôn Văn Ba'.normalize('NFD') });
+
+  const { body } = await lookup({ query: '0966000006' });
+  assert.deepEqual(body.tickets.map(item => item.fullName).sort(), ['M…', 'N…', 'Ô. V. Ba']);
+});
+
+test('không tra được bằng qrToken: mã QR chỉ để nhân sự quét ở cổng, trang tra cứu không mời nhập', async () => {
+  const giai = await race('Giải Mã QR');
+  const created = await ticket(giai, { phone: '0977000007' });
+  assert.equal((await lookup({ query: created.qrToken })).status, 404);
+  assert.equal((await lookup({ query: '0977000007' })).status, 200);
+});
+
+test('GET /registrations/:id: vé của người khác và vé không tồn tại cùng trả 404, không lộ vé có tồn tại hay không', async () => {
+  const giai = await race('Giải Riêng');
+  const created = await ticket(giai);
+  const stranger = await createUser();
+
+  const other = await request('/registrations/' + created._id, { as: stranger });
+  const missing = await request('/registrations/' + new mongoose.Types.ObjectId(), { as: stranger });
+  assert.equal(other.status, 404);
+  assert.deepEqual(other.body, missing.body);
 });

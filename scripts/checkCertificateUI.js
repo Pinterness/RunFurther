@@ -10,6 +10,7 @@ const base = process.env.WEB_TEST_URL || 'http://localhost:3000';
 
 const OWN = '64c0000000000000000000a1', LONG = '64c0000000000000000000a2', OTHER = '64c0000000000000000000b1';
 const PENDING = '64c0000000000000000000c1', CANCELLED = '64c0000000000000000000d1';
+const EVENT_CANCELLED = '64c0000000000000000000e1';
 const race = { _id: 'race-1', name: 'Giải Chạy Đêm Phố Cổ Hội An', slug: 'hoi-an-night', status: 'COMPLETED', dateInfo: { raceDate: '2026-11-15T00:00:00Z' }, location: { venue: 'Quảng trường sông Hoài', city: 'Hội An' } };
 const half = { _id: 'category-1', name: 'Half Marathon', code: '21K', distance: 21, price: 650000 };
 const registration = (_id, extra = {}) => ({
@@ -26,6 +27,8 @@ const registrations = {
   }),
   [PENDING]: registration(PENDING, { bibNumber: '10K-0042', finishResult: null }),
   [CANCELLED]: registration(CANCELLED, { status: 'CANCELLED' }),
+  // Giải bị hủy nhưng vé vẫn CONFIRMED và có chip time: GET /registrations/:id trả kèm status của giải.
+  [EVENT_CANCELLED]: registration(EVENT_CANCELLED, { eventId: { ...race, status: 'CANCELLED' } }),
 };
 const pdfPages = buffer => (buffer.toString('latin1').match(/\/Type\s*\/Page(?![s\w])/g) || []).length;
 
@@ -49,9 +52,9 @@ const pdfPages = buffer => (buffer.toString('latin1').match(/\/Type\s*\/Page(?![
       const match = path.match(/^\/registrations\/([a-f0-9]{24})$/);
       if (match) {
         reads.push(match[1]);
-        // Backend thật trả 403 khi vé thuộc người khác (registrationController.getRegistrationById).
-        if (match[1] === OTHER) return reply({ message: 'Forbidden.' }, 403);
-        return registrations[match[1]] ? reply({ registration: registrations[match[1]] }) : reply({ message: 'Registration not found.' }, 404);
+        // Backend thật trả cùng 404 cho vé của người khác và vé không tồn tại.
+        if (match[1] === OTHER) return reply({ message: 'Không tìm thấy vé này trong tài khoản của bạn.' }, 404);
+        return registrations[match[1]] ? reply({ registration: registrations[match[1]] }) : reply({ message: 'Không tìm thấy vé này trong tài khoản của bạn.' }, 404);
       }
       return reply({ message: 'Unexpected API ' + path }, 404);
     });
@@ -123,6 +126,9 @@ const pdfPages = buffer => (buffer.toString('latin1').match(/\/Type\s*\/Page(?![
     await open(PENDING);
     await expect(page.getByRole('heading', { name: 'Chưa có chứng nhận' })).toBeVisible();
     await expect(page.locator('.certificate-message')).toContainText('Vé BIB 10K-0042 của giải Giải Chạy Đêm Phố Cổ Hội An chưa có thời gian chip');
+    await open(EVENT_CANCELLED);
+    await expect(page.getByRole('heading', { name: 'Vé này không có chứng nhận' })).toBeVisible();
+    await expect(page.locator('.certificate-sheet')).toHaveCount(0);
     await open(CANCELLED);
     await expect(page.getByRole('heading', { name: 'Vé này không có chứng nhận' })).toBeVisible();
     await expect(page.locator('.certificate-sheet')).toHaveCount(0);

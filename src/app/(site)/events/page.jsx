@@ -2,6 +2,11 @@ import EventFilters from '../../../components/events/EventFilters';
 import Link from 'next/link';
 import EventCard from '../../../components/events/EventCard';
 import { getEventPage } from '../../../lib/events';
+export const metadata = {
+  title: 'Giải chạy',
+  description: 'Danh sách giải chạy bộ trên khắp Việt Nam: lọc theo thành phố và cự ly, xem thông tin và đăng ký trên RunFurther.',
+};
+
 export default async function EventsPage({ searchParams }) {
   const params = await searchParams;
   const query = Object.fromEntries(['city', 'distance', 'search', 'page', 'range', 'sort'].filter(key => typeof params[key] === 'string' && params[key]).map(key => [key, params[key]]));

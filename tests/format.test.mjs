@@ -1,7 +1,7 @@
 // Display formats shared by every screen: one way to show money and dates across the site.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { formatDate, formatDateTime, formatPrice, formatVnd } from '../src/lib/format.js';
+import { distanceNote, formatDate, formatDateTime, formatPrice, formatVnd } from '../src/lib/format.js';
 
 // Giả đúng máy chủ Vercel và runner CI (giờ UTC). Đặt ở đây để test cũng đỏ trên máy dev giờ Việt Nam khi code quên
 // ghim múi giờ (soát 29-11: trước đó test xanh trên máy UTC+7 dù code sai).
@@ -44,5 +44,19 @@ describe('formatPrice', () => {
   it('giá 0 là "Miễn phí", không hiện "0đ" (giải cộng đồng, soát 29-11)', () => {
     assert.equal(formatPrice(0), 'Miễn phí');
     assert.equal(formatPrice(250_000), '250.000đ');
+  });
+});
+
+describe('distanceNote', () => {
+  it('ghi thêm số km sau tên cự ly, số thập phân dùng dấu phẩy kiểu Việt Nam (soát P22)', () => {
+    assert.equal(distanceNote('Ultra', 42.195), ' (42,195 km)');
+    assert.equal(distanceNote('Half Marathon', 21), ' (21 km)');
+  });
+
+  it('tên cự ly đã có số km thì không lặp lại; không có số km thì không ghi gì', () => {
+    assert.equal(distanceNote('10 km', 10), '');
+    assert.equal(distanceNote('42,195K', 42.195), '');
+    assert.equal(distanceNote('Fun run', undefined), '');
+    assert.equal(distanceNote('Fun run', 0), '');
   });
 });

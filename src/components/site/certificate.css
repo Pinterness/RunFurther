@@ -30,6 +30,12 @@
 .certificate-stat:first-child dd { color:var(--accent-strong); }
 .certificate-foot { display:flex; justify-content:space-between; gap:24px; margin-top:16px; font-size:11px; line-height:1.6; color:#6b7166; overflow-wrap:anywhere; }
 
+/* Tên, giải và địa điểm cực dài: giới hạn số dòng để footer (mã chứng nhận) luôn nằm trong tờ A4. */
+.certificate-runner,.certificate-event,.certificate-when { display:-webkit-box; -webkit-box-orient:vertical; overflow:hidden; }
+.certificate-runner { -webkit-line-clamp:2; line-clamp:2; }
+.certificate-event { -webkit-line-clamp:2; line-clamp:2; }
+.certificate-when { -webkit-line-clamp:1; line-clamp:1; }
+
 @media (max-width:760px) {
   .certificate-page { padding:24px 16px 56px; }
   .certificate-sheet { aspect-ratio:auto; padding:40px 28px 32px; }
@@ -42,6 +48,8 @@
   .certificate-stat { flex:1 1 40%; }
   .certificate-stat + .certificate-stat { border-left:0; }
   .certificate-foot { flex-direction:column; gap:6px; }
+  /* Màn hẹp không giữ tỉ lệ A4 nên không cần giới hạn dòng. */
+  .certificate-runner,.certificate-event,.certificate-when { -webkit-line-clamp:unset; line-clamp:unset; }
 }
 
 @media print {

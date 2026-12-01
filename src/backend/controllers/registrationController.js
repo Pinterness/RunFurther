@@ -2,6 +2,7 @@ const mongoose = require("mongoose");
 const Registration = require("../models/Registration");
 const Event = require("../models/Event");
 const EventCategory = require("../models/EventCategory");
+const { availableEvent } = require("../services/eventPolicy");
 function timeSeconds(value) { return value.split(':').reduce((total, part) => total * 60 + Number(part), 0); }
 
 async function listMyRegistrations(req, res, next) {
@@ -23,17 +24,15 @@ async function listMyRegistrations(req, res, next) {
 
 async function getRegistrationById(req, res, next) {
   try {
-    const registration = await Registration.findById(req.params.registrationId)
-      .populate("eventId", "name slug dateInfo location")
+    // Tìm theo cả mã vé lẫn chủ vé: vé của người khác và vé không tồn tại cùng trả 404, để người lạ không dò được mã
+    // vé nào có thật. Có status của giải để trang chứng nhận không cấp chứng nhận cho giải đã hủy.
+    const registration = await Registration.findOne({ _id: req.params.registrationId, userId: req.userId })
+      .populate("eventId", "name slug dateInfo location status")
       .populate("categoryId", "name code distance")
       .lean();
 
     if (!registration) {
-      return res.status(404).json({ message: "Registration not found." });
-    }
-
-    if (registration.userId.toString() !== req.userId.toString()) {
-      return res.status(403).json({ message: "Forbidden." });
+      return res.status(404).json({ message: "Không tìm thấy vé này trong tài khoản của bạn." });
     }
 
     return res.status(200).json({ registration });
@@ -89,13 +88,22 @@ async function getMyAchievements(req, res, next) {
 }
 
 const LOOKUP_LIMIT = 10;
+// Vé đã hủy hoặc đã chuyển cho người khác không còn là vé của người tra cứu, nên không hiện.
+const LOOKUP_STATUSES = ["CONFIRMED", "CHECKED_IN", "KIT_COLLECTED", "PENDING_TRANSFER"];
 
 // Che họ tên cho trang tra cứu công khai: giữ nguyên tên gọi (chữ cuối), các chữ trước chỉ còn chữ cái đầu.
-// "Trần Thị Bích Ngọc" thành "T. T. B. Ngọc": đủ để chủ vé nhận ra, người lạ nhập thử SĐT không biết họ tên đầy đủ.
+// "Trần Thị Bích Ngọc" thành "T. T. B. Ngọc", đủ để chủ vé nhận ra mình. Tên một chữ hoặc viết liền thì chỉ còn chữ cái
+// đầu ("Madonna" thành "M…"). Gộp dấu (NFC) trước khi tách, và lấy "chữ cái đầu" theo cụm ký tự người đọc thấy là
+// một chữ (grapheme), để không cắt rời dấu hay emoji.
+// Lưu ý (soát bảo mật P22): che tên chỉ là một lớp. Ai biết SĐT vẫn thấy giải và BIB; có BIB thì trang kết quả công
+// khai của giải hiện họ tên đầy đủ của người đã có kết quả. Nhóm đã chấp nhận rủi ro này để giữ tra cứu một ô nhập.
+const graphemes = new Intl.Segmenter('vi', { granularity: 'grapheme' });
+const firstLetter = word => graphemes.segment(word)[Symbol.iterator]().next().value?.segment ?? '';
 function maskFullName(fullName = '') {
-  const words = String(fullName).trim().split(/\s+/).filter(Boolean);
-  if (words.length < 2) return words[0] || '';
-  return [...words.slice(0, -1).map(word => `${Array.from(word)[0]}.`), words.at(-1)].join(' ');
+  const words = String(fullName).normalize('NFC').trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return '';
+  if (words.length === 1) return `${firstLetter(words[0])}…`;
+  return [...words.slice(0, -1).map(word => `${firstLetter(word)}.`), words.at(-1)].join(' ');
 }
 
 // Ai cũng gọi được API tra cứu, nên chỉ trả các trường dưới đây; không có qrToken, SĐT, email hay mã đăng ký.
@@ -120,9 +128,10 @@ async function lookupTicket(req, res, next) {
 
     const trimmed = query.trim();
     const filter = {
+      status: { $in: LOOKUP_STATUSES },
       $or: [
+        // Không tra bằng qrToken: mã QR chỉ để nhân sự quét ở cổng (đã có route staff riêng).
         { bibNumber: trimmed.toUpperCase() },
-        { qrToken: trimmed },
         { "runnerProfile.phone": trimmed },
         { "runnerProfile.email": trimmed.toLowerCase() },
       ],
@@ -135,6 +144,10 @@ async function lookupTicket(req, res, next) {
       }
       filter.eventId = eventId;
     }
+
+    // Giải đang bị ẩn hoặc tạm ngừng không lộ ra qua tra cứu công khai.
+    const hiddenEvents = await Event.find({ $nor: [availableEvent] }).distinct("_id");
+    if (hiddenEvents.length) filter.eventId = filter.eventId ? { $eq: filter.eventId, $nin: hiddenEvents } : { $nin: hiddenEvents };
 
     // Một SĐT hoặc email có thể đứng tên nhiều vé (mua cho nhiều giải), nên trả danh sách, vé mới nhất trước.
     const registrations = await Registration.find(filter)
