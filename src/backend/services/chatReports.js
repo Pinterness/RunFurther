@@ -69,7 +69,7 @@ async function listReports({ status = 'OPEN' } = {}) {
     ChatMember.find({ lockReportId: { $in: rows.map(row => row._id) }, lockedAt: { $ne: null } }).select({ lockReportId: 1 }).lean(),
   ]);
   const lockedBy = new Set(locks.map(lock => String(lock.lockReportId)));
-  const person = id => { const found = people.get(String(id)); return { displayName: found?.displayName ?? 'Người dùng RunFurther', avatarTheme: found?.avatarTheme ?? 'forest' }; };
+  const person = id => { const found = people.get(String(id)); return { displayName: found?.displayName ?? 'Người dùng RunFurther', avatarTheme: found?.avatarTheme ?? 'forest', avatarUrl: found?.avatarUrl ?? null }; };
   return {
     reports: rows.map(row => ({
       id: String(row._id),

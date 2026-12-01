@@ -43,7 +43,7 @@ test('lời mời tạo cuộc REQUEST kèm tin seq 1, đưa người nhận và
   assert.equal(conversation.status, 'REQUEST');
   assert.equal(conversation.isRequester, true);
   assert.equal(conversation.unread, false);
-  assert.deepEqual(conversation.other, { displayName: 'Người Nhận', avatarTheme: 'forest', handle: b.handle });
+  assert.deepEqual(conversation.other, { displayName: 'Người Nhận', avatarTheme: 'forest', avatarUrl: null, handle: b.handle });
   assert.deepEqual(conversation.lastMessage, { seq: 1, mine: true, text: 'Chào bạn!' });
   assert.deepEqual(Object.keys(message).sort(), ['clientMessageId', 'createdAt', 'mine', 'seq', 'text']);
   assert.equal(message.seq, 1);

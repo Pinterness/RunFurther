@@ -506,3 +506,75 @@ test('Cloudinary lỗi khi Super Admin gỡ thì 502, ảnh và nhật ký gỡ 
   assert.equal(stored.avatar.kind, 'upload');
   assert.equal(stored.avatarRemovedBy ?? null, null);
 });
+
+// ---------- Task 6: mọi nơi hiện người dùng đều trả avatarUrl ----------
+
+const { createChatFixtures } = require('../helpers/chatFixtures');
+const { avatarDeliveryUrl } = require('../../src/backend/services/cloudinary');
+const { PROFILE_CONSENT, CONSENT_HISTORY } = require('../../src/lib/communityConsent.cjs');
+const { member } = createChatFixtures(harness);
+
+// Mọi object trong phản hồi có displayName đúng tên người cần tìm (tác giả, người báo cáo, người kia trong chat…).
+function peopleNamed(value, name, found = []) {
+  if (Array.isArray(value)) value.forEach(item => peopleNamed(item, name, found));
+  else if (value && typeof value === 'object') {
+    if (value.displayName === name) found.push(value);
+    Object.values(value).forEach(item => peopleNamed(item, name, found));
+  }
+  return found;
+}
+function assertAvatarEverywhere(body, person, url, where) {
+  const found = peopleNamed(body, person.fullName);
+  assert.ok(found.length > 0, `${where}: không thấy ${person.fullName} trong phản hồi`);
+  for (const item of found) assert.equal(item.avatarUrl, url, where);
+}
+
+test('hồ sơ cộng đồng, bài đăng, bình luận, báo cáo và chat đều trả avatarUrl của người có ảnh', async () => {
+  const admin = await createUser({ role: 'SUPER_ADMIN', dob: ADULT_DOB });
+  const a = await member({ fullName: 'Ảnh Đại Diện' });
+  const b = await member({ fullName: 'Bạn Đồng Hành' });
+  await User.updateOne({ _id: a.id }, { $set: { avatar: { kind: 'upload', publicId: `dev/avatars/${a.id}`, version: 1733400000, updatedAt: new Date() } } });
+  const url = avatarDeliveryUrl(`dev/avatars/${a.id}`, 1733400000);
+
+  assertAvatarEverywhere((await request('/community/profiles', { as: b })).body, a, url, 'danh sách hồ sơ');
+  assertAvatarEverywhere((await request(`/community/profiles/${a.handle}`, { as: b })).body, a, url, 'trang hồ sơ');
+
+  const postA = await request('/posts', { method: 'POST', as: a, body: { text: 'Sáng nay chạy 10K' } });
+  assert.equal(postA.status, 201);
+  const postId = postA.body.post.id;
+  assertAvatarEverywhere(postA.body, a, url, 'bài vừa đăng');
+  assertAvatarEverywhere((await request('/posts', { as: b })).body, a, url, 'bảng tin');
+  const commentA = await request(`/posts/${postId}/comments`, { method: 'POST', as: a, body: { text: 'Cảm ơn mọi người' } });
+  assert.equal(commentA.status, 201);
+  assertAvatarEverywhere((await request(`/posts/${postId}/comments`, { as: b })).body, a, url, 'bình luận');
+  const postB = await request('/posts', { method: 'POST', as: b, body: { text: 'Bài cần báo cáo' } });
+  assert.equal((await request(`/posts/${postB.body.post.id}/report`, { method: 'POST', as: a, body: { reason: 'SPAM' } })).status, 201);
+  assertAvatarEverywhere((await request('/posts/admin/reports', { as: admin })).body, a, url, 'báo cáo bài đăng');
+
+  const invited = await request('/chat/invites', { method: 'POST', as: b, body: { handle: a.handle, text: 'chào', clientMessageId: crypto.randomUUID() } });
+  const conversationId = invited.body.conversation.id;
+  assertAvatarEverywhere(invited.body, a, url, 'lời mời chat');
+  assert.equal((await request(`/chat/conversations/${conversationId}/accept`, { method: 'POST', as: a })).status, 200);
+  assertAvatarEverywhere((await request('/chat/conversations', { as: b })).body, a, url, 'danh sách chat');
+  assertAvatarEverywhere((await request(`/chat/conversations/${conversationId}`, { as: b })).body, a, url, 'một cuộc chat');
+  const sent = await request(`/chat/conversations/${conversationId}/messages`, { method: 'POST', as: b, body: { text: 'tin cần báo cáo', clientMessageId: crypto.randomUUID() } });
+  assert.equal((await request(`/chat/conversations/${conversationId}/reports`, { method: 'POST', as: a, body: { seq: sent.body.message.seq, reason: 'SPAM' } })).status, 201);
+  assertAvatarEverywhere((await request('/chat/admin/reports', { as: admin })).body, a, url, 'báo cáo chat');
+  assert.equal((await request(`/chat/conversations/${conversationId}/block`, { method: 'POST', as: b })).status, 204);
+  assertAvatarEverywhere((await request('/chat/blocks', { as: b })).body, a, url, 'danh sách đã chặn');
+
+  // Người chưa có ảnh: avatarUrl là null chứ không thiếu khóa, để giao diện quay về chữ viết tắt. Xem bằng người thứ ba,
+  // vì b vừa chặn a nên a không còn thấy b trong danh sách.
+  const plain = peopleNamed((await request('/community/profiles', { as: await member() })).body, b.fullName);
+  assert.ok(plain.length > 0);
+  for (const item of plain) assert.equal(item.avatarUrl, null);
+});
+
+test('văn bản đồng ý hồ sơ mới (profile-v2) nêu ảnh đại diện; profile-v1 giữ nguyên trong lịch sử', () => {
+  assert.equal(PROFILE_CONSENT.version, 'profile-v2');
+  assert.match(PROFILE_CONSENT.text, /ảnh đại diện/);
+  const v1 = CONSENT_HISTORY.find(c => c.version === 'profile-v1');
+  assert.ok(v1, 'profile-v1 vẫn còn trong lịch sử');
+  assert.match(v1.text, /màu avatar/);
+  assert.deepEqual(CONSENT_HISTORY.map(c => c.version), ['profile-v1', 'chat-v1', 'profile-v2']);
+});

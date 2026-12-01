@@ -6,6 +6,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../../lib/clientApi';
 import Modal from './Modal';
+import RunnerAvatar from './RunnerAvatar';
 
 const roles = { RUNNER: 'Người chạy', USER: 'Người dùng', ORGANIZER: 'Ban tổ chức', SUPER_ADMIN: 'Super Admin' };
 const statuses = { ACTIVE: 'Hoạt động', BANNED: 'Đã khóa' };
@@ -119,7 +120,7 @@ export default function UserAdmin({ currentUserId }) {
         <thead><tr><th scope="col">Email</th><th scope="col">Họ tên</th><th scope="col">Vai trò</th><th scope="col">Trạng thái</th><th scope="col">Thao tác</th></tr></thead>
         <tbody>{list.users.map(user => <tr key={user.id}>
           <td>{user.email}</td>
-          <td>{user.fullName}{user.id === currentUserId && <small> (bạn)</small>}</td>
+          <td><span className="user-admin-name"><RunnerAvatar name={user.fullName} theme={user.avatarTheme} src={user.avatarUrl} /><span>{user.fullName}{user.id === currentUserId && <small> (bạn)</small>}</span></span></td>
           <td>{roles[user.systemRole] || user.systemRole}</td>
           <td><span className="ticket-status">{statuses[user.status] || user.status}</span>{user.mustChangePassword && <small>Đang chờ đổi mật khẩu tạm</small>}{user.statusReason && <small>{user.statusReason} · {dateTime(user.statusChangedAt)}</small>}{user.avatarRemovedAt && <small>Đã gỡ ảnh đại diện · {dateTime(user.avatarRemovedAt)}</small>}</td>
           <td>{manageable(user) && <div className="organizer-row-actions">

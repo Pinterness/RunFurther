@@ -17,6 +17,7 @@ const { HANDLE_PATTERN, isReservedHandle, foldName, createProfileWithHandle } = 
 const { isAtLeastAge, latestBirthday } = require('../lib/age');
 const { calendarDate, ageOn } = require('../../lib/runnerValidation.cjs');
 const { PROFILE_CONSENT } = require('../../lib/communityConsent.cjs');
+const { avatarUrlOf } = require('./avatar');
 const { httpError, assert } = require('../lib/errors');
 const errorCodes = require('../lib/errorCodes');
 
@@ -29,7 +30,7 @@ const SEARCH_SCAN = 1000;
 // Danh sách cũng dừng ở 1.000 hồ sơ (50 trang), để mỗi request có chi phí giới hạn.
 const MAX_PAGE = SEARCH_SCAN / PAGE_SIZE;
 const DAY_MS = 24 * 60 * 60 * 1000;
-const USER_FIELDS = { fullName: 1, avatarTheme: 1, createdAt: 1, status: 1 };
+const USER_FIELDS = { fullName: 1, avatarTheme: 1, avatar: 1, createdAt: 1, status: 1 };
 const RUNNER_FIELDS = { dob: 1, club: 1 };
 const RESULT_STATUSES = ['CONFIRMED', 'CHECKED_IN', 'KIT_COLLECTED'];
 const CHIP_TIME = /^[0-9]+:[0-5][0-9]:[0-5][0-9]$/; // cùng mẫu với registrationController
@@ -118,13 +119,14 @@ async function blockedWith(viewerId) {
 /**
  * Dựng hồ sơ công khai theo danh sách trắng ở spec 4.2. Khóa tùy chọn đang tắt hay không có dữ liệu thì vắng mặt,
  * không phải null.
- * @returns {{ handle: string, displayName: string, avatarTheme: string, bio: string, memberSince: string, club?: string, results?: object, canMessage: boolean }}
+ * @returns {{ handle: string, displayName: string, avatarTheme: string, avatarUrl: string | null, bio: string, memberSince: string, club?: string, results?: object, canMessage: boolean }}
  */
 function presentProfile({ profile, user, runner, results, canMessage }) {
   return {
     handle: profile.handle,
     displayName: user.fullName,
     avatarTheme: user.avatarTheme ?? 'forest',
+    avatarUrl: avatarUrlOf(user.avatar),
     bio: profile.bio ?? '',
     // Tài khoản cũ có thể thiếu createdAt; _id của MongoDB chứa thời điểm tạo nên dùng thay.
     memberSince: calendarDate(user.createdAt || user._id.getTimestamp()).slice(0, 7),

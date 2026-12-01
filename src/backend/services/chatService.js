@@ -19,6 +19,7 @@ const chatNotifier = require('./chatNotifier');
 const { isRealtimeOn } = require('./chatRealtimeSetting');
 const transaction = require('./transaction');
 const mongoose = require('mongoose');
+const { avatarUrlOf } = require('./avatar');
 const { httpError } = require('../lib/errors');
 const errorCodes = require('../lib/errorCodes');
 
@@ -78,25 +79,27 @@ async function findMine(userId, rawId) {
 const otherOf = (conversation, userId) => conversation.participants.find(id => !same(id, userId));
 
 /**
- * Thông tin hiển thị của những người tham gia (spec 4.2): chỉ { displayName, avatarTheme, handle | null }. Handle tính
+ * Thông tin hiển thị của những người tham gia (spec 4.2): chỉ { displayName, avatarTheme, avatarUrl, handle | null }. Handle tính
  * lúc đọc, không lưu trong cuộc trò chuyện, nên người xóa hồ sơ công khai thì handle thành null (T15).
  * @param {Array<unknown>} userIds
- * @returns {Promise<Map<string, { displayName: string, avatarTheme: string, handle: string | null }>>}
+ * avatarUrl là đường dẫn ảnh đại diện (P29) hoặc null khi chưa có ảnh.
+ * @returns {Promise<Map<string, { displayName: string, avatarTheme: string, avatarUrl: string | null, handle: string | null }>>}
  */
 async function loadPeople(userIds) {
   const [users, profiles] = await Promise.all([
-    User.find({ _id: { $in: userIds } }).select({ fullName: 1, avatarTheme: 1 }).lean(),
+    User.find({ _id: { $in: userIds } }).select({ fullName: 1, avatarTheme: 1, avatar: 1 }).lean(),
     CommunityProfile.find({ userId: { $in: userIds } }).select({ userId: 1, handle: 1 }).lean(),
   ]);
   const handles = new Map(profiles.map(profile => [String(profile.userId), profile.handle]));
   return new Map(users.map(user => [String(user._id), {
     displayName: user.fullName,
     avatarTheme: user.avatarTheme ?? 'forest',
+    avatarUrl: avatarUrlOf(user.avatar),
     handle: handles.get(String(user._id)) ?? null,
   }]));
 }
 
-const UNKNOWN_PERSON = { displayName: 'Người dùng RunFurther', avatarTheme: 'forest', handle: null };
+const UNKNOWN_PERSON = { displayName: 'Người dùng RunFurther', avatarTheme: 'forest', avatarUrl: null, handle: null };
 
 /**
  * Cuộc trò chuyện như người gọi thấy (spec 4.3). Không có id người dùng nào: người gửi tin cuối chỉ còn cờ `mine`.
@@ -547,15 +550,15 @@ const BLOCK_LIST_MAX = 200;
 /**
  * Những người mình đã chặn (GET /blocks), mới nhất trước. `id` là id của bản ghi chặn (dùng để bỏ chặn), không phải id
  * người dùng (T2). Người bị chặn không thấy gì ở đây.
- * @returns {Promise<{ blocks: Array<{ id: string, displayName: string, avatarTheme: string }> }>}
+ * @returns {Promise<{ blocks: Array<{ id: string, displayName: string, avatarTheme: string, avatarUrl: string | null }> }>}
  */
 async function listBlocks(userId) {
   const rows = await Block.find({ blockerId: userId }).sort({ createdAt: -1 }).limit(BLOCK_LIST_MAX).lean();
   const people = await loadPeople(rows.map(row => row.blockedId));
   return {
     blocks: rows.map(row => {
-      const { displayName, avatarTheme } = people.get(String(row.blockedId)) ?? UNKNOWN_PERSON;
-      return { id: String(row._id), displayName, avatarTheme };
+      const { displayName, avatarTheme, avatarUrl } = people.get(String(row.blockedId)) ?? UNKNOWN_PERSON;
+      return { id: String(row._id), displayName, avatarTheme, avatarUrl };
     }),
   };
 }

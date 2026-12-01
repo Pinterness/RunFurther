@@ -84,7 +84,7 @@ test('RUNNER xem hay xử lý hàng chờ nhận 403; admin chỉ thấy khóa �
   const item = queue.body.reports.find(r => r.conversationId === undefined && r.reporter.displayName === a.fullName);
   assert.ok(item, JSON.stringify(queue.body.reports.slice(0, 2)));
   assert.equal((await request(`/chat/admin/reports/${item.id}/resolve`, { method: 'POST', as: a, body: { action: 'LOCK' } })).status, 403);
-  const allowed = new Set(['reports', 'id', 'reason', 'note', 'status', 'createdAt', 'handledAt', 'message', 'seq', 'text', 'sentAt', 'reporter', 'reported', 'displayName', 'avatarTheme', 'locked']);
+  const allowed = new Set(['reports', 'id', 'reason', 'note', 'status', 'createdAt', 'handledAt', 'message', 'seq', 'text', 'sentAt', 'reporter', 'reported', 'displayName', 'avatarTheme', 'avatarUrl', 'locked']);
   const keys = new Set();
   (function walk(value) { if (value && typeof value === 'object') for (const [key, child] of Object.entries(value)) { if (!Array.isArray(value)) keys.add(key); walk(child); } })(queue.body);
   for (const key of keys) assert.ok(allowed.has(key), 'khóa không được phép: ' + key);

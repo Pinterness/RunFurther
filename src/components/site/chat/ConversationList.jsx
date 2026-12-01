@@ -40,7 +40,7 @@ export default function ConversationList({ box, onBox, lists, selectedId, onOpen
         <a className={'chat-row' + (conversation.unread ? ' is-unread' : '')} data-id={conversation.id} href={'/messages?c=' + encodeURIComponent(conversation.id)}
           aria-current={conversation.id === selectedId ? 'true' : undefined} aria-label={label}
           onClick={event => { event.preventDefault(); onOpen(conversation); }}>
-          <span aria-hidden="true"><RunnerAvatar name={conversation.other.displayName} theme={conversation.other.avatarTheme} /></span>
+          <span aria-hidden="true"><RunnerAvatar name={conversation.other.displayName} theme={conversation.other.avatarTheme} src={conversation.other.avatarUrl} /></span>
           <span className="chat-row-main">
             <span className="chat-row-name">{conversation.other.displayName}</span>
             <span className="chat-row-preview">{pendingInvite ? 'Đang chờ chấp nhận' : previewOf(conversation)}</span>
