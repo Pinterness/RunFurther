@@ -1,4 +1,5 @@
 import { API_BASE_URL, readApiJson } from './apiUrl';
+import { safeNextPath } from './safeNext';
 // Phiên bị chấm dứt từ phía server (tài khoản bị khóa, hoặc mật khẩu vừa đổi ở nơi khác): đưa về màn đăng nhập kèm lời
 // giải thích, thay vì để trang hiện như khách mà không rõ vì sao.
 const SESSION_ENDED = ['AUTH_ACCOUNT_LOCKED', 'AUTH_TOKEN_REVOKED'];
@@ -47,10 +48,8 @@ export function rememberUser(user, token) {
   localStorage.setItem('rf_user', JSON.stringify(user));
   window.dispatchEvent(new Event('rf-auth'));
 }
+// Đường dẫn ?next= để quay lại sau khi đăng nhập; chỉ nhận đường dẫn trong site (xem safeNext.js).
 export function nextPath(fallback = '/account') {
-  const value = new URLSearchParams(window.location.search).get('next');
-  if (!value || !value.startsWith('/') || value.startsWith('//') || value.includes('\\')) return fallback;
-  const parsed = new URL(value, window.location.origin);
-  return parsed.origin === window.location.origin ? parsed.pathname + parsed.search + parsed.hash : fallback;
+  return safeNextPath(new URLSearchParams(window.location.search).get('next'), window.location.origin, fallback);
 }
 export const blankProfile = { gender: 'Không chia sẻ', birthday: '', nationality: 'Việt Nam', shirtSize: 'M', club: '', emergencyContact: '', emergencyPhone: '' };

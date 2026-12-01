@@ -7,6 +7,25 @@ import { formatDate, formatDateTime, formatPrice } from '../../../../lib/format'
 import { registrationPhase } from '../../../../lib/eventPhase';
 import { bannerCaption } from '../../../../lib/imageCredits.cjs';
 import EventForum from '../../../../components/site/posts/EventForum';
+import { eventDescription, shareImageUrl } from '../../../../lib/seo';
+import { API_BASE_URL } from '../../../../lib/apiUrl';
+
+// Title tab và mô tả trên Google là tên giải. getEvent dùng fetch nên Next gộp với lần gọi của trang (memoization),
+// không gọi API hai lần; giải không tồn tại thì getEvent trả 404 như trang.
+export async function generateMetadata({ params }) {
+  const { eventSlug } = await params;
+  const event = await getEvent(eventSlug);
+  const description = eventDescription(event);
+  const path = `/events/${encodeURIComponent(event.slug)}`;
+  const image = shareImageUrl(event.bannerUrl, API_BASE_URL);
+  return {
+    title: event.name,
+    description,
+    alternates: { canonical: path },
+    // openGraph của trang thay cả khối openGraph ở layout, nên lặp lại type, locale và siteName.
+    openGraph: { type: 'website', locale: 'vi_VN', siteName: 'RunFurther', title: event.name, description, url: path, ...(image ? { images: [image] } : {}) },
+  };
+}
 
 export default async function EventPage({ params }) {
   const { eventSlug } = await params;

@@ -39,3 +39,17 @@ export function formatDateTime(value) {
 export function formatDate(value) {
   return value ? new Date(value).toLocaleDateString('vi-VN', DAY) : '';
 }
+
+/**
+ * Phần ghi thêm số km sau tên cự ly, ví dụ ("Ultra", 42.195) → " (42,195 km)". Số thập phân dùng dấu phẩy kiểu Việt Nam
+ * (42.195 dễ bị đọc thành 42 nghìn). Tên cự ly đã chứa số km, hoặc không có số km, thì trả chuỗi rỗng.
+ * @param {string} name Tên cự ly.
+ * @param {number} distance Số km.
+ * @returns {string}
+ */
+export function distanceNote(name, distance) {
+  if (!distance) return '';
+  const km = Number(distance).toLocaleString('vi-VN');
+  const label = String(name ?? '');
+  return label.includes(km) || label.includes(String(distance)) ? '' : ` (${km} km)`;
+}

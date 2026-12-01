@@ -2,6 +2,13 @@ import EventPhoto from '../../../../../components/site/EventPhoto';
 import Link from 'next/link';
 import { formatDate } from '../../../../../lib/format';
 import { getEvent, getResults } from '../../../../../lib/events';
+// Title tab là "Kết quả · tên giải". getEvent được bọc cache của React nên trang không gọi API thêm lần nữa.
+export async function generateMetadata({ params }) {
+  const { eventSlug } = await params;
+  const event = await getEvent(eventSlug);
+  return { title: `Kết quả · ${event.name}`, description: `Bảng kết quả và thời gian chip của ${event.name} trên RunFurther.` };
+}
+
 export default async function ResultsPage({ params, searchParams }) {
   const { eventSlug } = await params;
   const values = await searchParams;
