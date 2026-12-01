@@ -730,3 +730,84 @@ describe('Biên lai: GET /api/wallet/receipts/:kind/:id', () => {
     assert.equal((await receipt(buyer, 'booking', sold._id)).status, 404);
   });
 });
+
+describe('Gia cố dữ liệu ngân hàng và mã giao dịch', () => {
+  const claim = (admin, id) => request(`/withdrawals/admin/${id}/claim`, { method: 'POST', as: admin });
+  const markPaid = (admin, id, transferRef) =>
+    request(`/withdrawals/admin/${id}/paid`, { method: 'POST', as: admin, body: { transferRef } });
+  const adminList = async (admin, status) => (await request(`/withdrawals/admin?status=${status}`, { as: admin })).body.withdrawals;
+
+  it('một mã giao dịch ngân hàng chỉ dùng được cho một yêu cầu "Đã chuyển"', async () => {
+    const admin = await createUser({ role: 'SUPER_ADMIN' });
+    const first = await createUser({ balance: 100_000 });
+    const second = await createUser({ balance: 100_000 });
+    const a = (await withdraw(first, 50_000)).body.withdrawal;
+    const b = (await withdraw(second, 50_000)).body.withdrawal;
+    await claim(admin, a._id);
+    await claim(admin, b._id);
+
+    assert.equal((await markPaid(admin, a._id, 'FT26336000777')).status, 200);
+    const reused = await markPaid(admin, b._id, ' FT26336000777 ');
+
+    assert.deepEqual({ status: reused.status, code: reused.body.code }, { status: 409, code: 'WITHDRAW_TRANSFER_REF_USED' });
+    assert.equal((await WithdrawalRequest.findById(b._id).lean()).status, 'PROCESSING');
+    assert.equal((await markPaid(admin, b._id, 'FT26336000778')).status, 200);
+  });
+
+  it('hai yêu cầu bấm "Đã chuyển" song song với cùng một mã giao dịch: chỉ một được nhận, bên kia nhận 409 chứ không phải 500', async () => {
+    const admin = await createUser({ role: 'SUPER_ADMIN' });
+    for (let round = 0; round < 4; round += 1) {
+      const items = [];
+      for (let index = 0; index < 2; index += 1) {
+        const user = await createUser({ balance: 100_000 });
+        const { withdrawal } = (await withdraw(user, 50_000)).body;
+        await claim(admin, withdrawal._id);
+        items.push(withdrawal);
+      }
+      const ref = `FT-SONG-SONG-${round}-${items[0]._id}`;
+
+      const results = await Promise.all(items.map((item) => markPaid(admin, item._id, ref)));
+
+      assert.deepEqual(results.map((r) => r.status).sort(), [200, 409], JSON.stringify(results.map((r) => r.body)));
+      assert.equal(results.find((r) => r.status === 409).body.code, 'WITHDRAW_TRANSFER_REF_USED');
+      assert.equal(await WithdrawalRequest.countDocuments({ transferRef: ref }), 1);
+    }
+  });
+
+  it('Super Admin chỉ thấy đủ số tài khoản khi yêu cầu đang được chuyển; lúc chờ và khi đã xong thì bị che', async () => {
+    const admin = await createUser({ role: 'SUPER_ADMIN' });
+    const user = await createUser({ balance: 100_000 });
+    const { withdrawal } = (await withdraw(user, 50_000)).body;
+    const find = (items) => items.find((item) => item._id === withdrawal._id);
+
+    assert.equal(find(await adminList(admin, 'PENDING')).bank.accountNumber, '••••6789');
+    const claimed = await claim(admin, withdrawal._id);
+    assert.equal(claimed.body.withdrawal.bank.accountNumber, BANK.accountNumber);
+    assert.equal(find(await adminList(admin, 'PROCESSING')).bank.accountNumber, BANK.accountNumber);
+    await markPaid(admin, withdrawal._id, `FT-CHE-${withdrawal._id}`);
+    assert.equal(find(await adminList(admin, 'PAID')).bank.accountNumber, '••••6789');
+  });
+
+  it('số tài khoản ngắn chỉ lộ 2 số cuối, số từ 10 chữ số trở lên lộ 4 số cuối', async () => {
+    const user = await createUser({ balance: 300_000 });
+
+    const short = await withdraw(user, 50_000, { ...BANK, accountNumber: '123456' });
+
+    assert.equal(short.status, 201, JSON.stringify(short.body));
+    assert.equal(short.body.withdrawal.bank.accountNumber, '••••56');
+    assert.equal(JSON.stringify(short.body).includes('3456'), false);
+  });
+
+  it('bỏ ký tự điều khiển, ký tự vô hình và ký tự đảo chiều chữ khỏi tên ngân hàng và tên chủ tài khoản', async () => {
+    const user = await createUser({ balance: 300_000 });
+
+    const created = await withdraw(user, 50_000, { name: 'Vietcom​bank', accountNumber: '0123456789', accountName: 'NGUYEN‮ VAN\u0007 A﻿' });
+
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    const saved = await WithdrawalRequest.findById(created.body.withdrawal._id).lean();
+    assert.deepEqual({ name: saved.bank.name, accountName: saved.bank.accountName }, { name: 'Vietcombank', accountName: 'NGUYEN VAN A' });
+    // Chỉ còn ký tự vô hình thì coi như bỏ trống.
+    const empty = await withdraw(await createUser({ balance: 300_000 }), 50_000, { ...BANK, accountName: '​‮​' });
+    assert.deepEqual({ status: empty.status, code: empty.body.code }, { status: 400, code: 'WITHDRAW_INVALID_BANK' });
+  });
+});

@@ -27,6 +27,9 @@ const refundKey = (id) => `withdraw-refund:${id}`;
 const vnd = (amount) => `${amount.toLocaleString('vi-VN')}đ`;
 
 const cleanText = (value) => (typeof value === 'string' ? value.trim() : '');
+// Tên ngân hàng và tên chủ tài khoản hiện trên thẻ của Super Admin: bỏ ký tự điều khiển (Cc) và ký tự định dạng vô hình
+// (Cf: khoảng trắng không độ rộng, ký tự đảo chiều chữ U+202E...), để không ai làm admin đọc nhầm tên khi chuyển tiền.
+const cleanBankText = (value) => cleanText(typeof value === 'string' ? value.replace(/[\p{Cc}\p{Cf}]/gu, '') : value);
 const textOk = (value) => value.length >= TEXT_LENGTH.min && value.length <= TEXT_LENGTH.max;
 
 /**
@@ -35,9 +38,9 @@ const textOk = (value) => value.length >= TEXT_LENGTH.min && value.length <= TEX
  * @returns {{ name: string, accountNumber: string, accountName: string }} Tài khoản đã làm sạch.
  */
 function parseBank(bank) {
-  const name = cleanText(bank?.name);
+  const name = cleanBankText(bank?.name);
   const accountNumber = cleanText(bank?.accountNumber);
-  const accountName = cleanText(bank?.accountName);
+  const accountName = cleanBankText(bank?.accountName);
   assert(
     textOk(name) && ACCOUNT_NUMBER_PATTERN.test(accountNumber) && textOk(accountName),
     400,
@@ -48,11 +51,16 @@ function parseBank(bank) {
 }
 
 /**
- * Che số tài khoản, chỉ giữ 4 số cuối, cho mọi chỗ hiển thị phía người dùng.
+ * Che số tài khoản cho mọi chỗ không cần số đầy đủ. Số từ 10 chữ số giữ 4 số cuối; số ngắn hơn (tối thiểu 6) chỉ giữ 2,
+ * để không lộ gần hết số.
  * @param {string} accountNumber Số tài khoản đầy đủ.
- * @returns {string} Ví dụ "••••6789".
+ * @returns {string} Ví dụ "••••6789" hoặc "••••56".
  */
-const maskAccountNumber = (accountNumber) => `••••${String(accountNumber).slice(-4)}`;
+const maskAccountNumber = (accountNumber) => {
+  const digits = String(accountNumber);
+  return `••••${digits.slice(digits.length >= 10 ? -4 : -2)}`;
+};
+const maskBank = (item) => ({ ...item, bank: { ...item.bank, accountNumber: maskAccountNumber(item.bank.accountNumber) } });
 
 /**
  * Dạng trả về cho chủ yêu cầu: số tài khoản bị che, không có người nhận xử lý hay người duyệt.
@@ -62,7 +70,7 @@ const maskAccountNumber = (accountNumber) => `••••${String(accountNumber
 function presentForOwner(request) {
   const value = request.toObject?.() ?? request;
   const { decidedBy, claimedBy, ...rest } = value;
-  return { ...rest, bank: { ...value.bank, accountNumber: maskAccountNumber(value.bank.accountNumber) } };
+  return maskBank(rest);
 }
 
 const isPendingDuplicate = (error) => error?.code === 11000 && Boolean(error.keyPattern?.userId);
@@ -206,7 +214,9 @@ async function listOwnWithdrawals(userId) {
 }
 
 /**
- * Hàng chờ của Super Admin, kèm trạng thái tài khoản người rút để biết yêu cầu nào không được chuyển tiền. Đang chờ
+ * Hàng chờ của Super Admin, kèm trạng thái tài khoản người rút để biết yêu cầu nào không được chuyển tiền. Số tài khoản
+ * đầy đủ chỉ có ở yêu cầu đang chuyển (PROCESSING), lúc admin thật sự cần để chuyển khoản; các trạng thái khác bị che.
+ * Đang chờ
  * hoặc đang chuyển thì cũ nhất trước (xử lý theo thứ tự gửi), các trạng thái khác thì mới nhất trước.
  * @param {unknown} status Bộ lọc trạng thái từ query; bỏ trống là tất cả.
  * @returns {Promise<object[]>} Tối đa ADMIN_LIST_LIMIT yêu cầu.
@@ -219,13 +229,14 @@ async function listForAdmin(status) {
     ERROR_CODES.INVALID_QUERY,
   );
   const order = OPEN_STATUSES.includes(status) ? 1 : -1;
-  return WithdrawalRequest.find(status ? { status } : {})
+  const items = await WithdrawalRequest.find(status ? { status } : {})
     .populate('userId', 'fullName email status')
     .populate('claimedBy', 'fullName')
     .populate('decidedBy', 'fullName')
     .sort({ createdAt: order, _id: order })
     .limit(ADMIN_LIST_LIMIT)
     .lean();
+  return items.map((item) => (item.status === 'PROCESSING' ? item : maskBank(item)));
 }
 
 function requiredText(value, { min, max }, message, code) {
@@ -296,6 +307,9 @@ function markWithdrawalPaid({ adminId, id, transferRef }) {
   );
   return transaction(async (session) => {
     await assertCanDecide(id, adminId, session, { paysOut: true });
+    // Mỗi mã giao dịch chỉ xác nhận được một yêu cầu: một lần chuyển không thể "che" cho hai yêu cầu (index unique).
+    const reused = await WithdrawalRequest.exists({ transferRef: ref, _id: { $ne: id } }).session(session);
+    assert(!reused, 409, 'Mã giao dịch này đã dùng cho một yêu cầu rút khác. Kiểm lại sao kê.', ERROR_CODES.WITHDRAW_TRANSFER_REF_USED);
     return moveFrom(
       { _id: id },
       ['PROCESSING'],

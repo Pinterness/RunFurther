@@ -51,6 +51,11 @@ withdrawalRequestSchema.index(
   { userId: 1 },
   { unique: true, partialFilterExpression: { status: { $in: ['PENDING', 'PROCESSING'] } }, name: 'one_open_per_user' },
 );
+// Một mã giao dịch ngân hàng chỉ xác nhận một yêu cầu "Đã chuyển"; chỉ tính khi đã có mã.
+withdrawalRequestSchema.index(
+  { transferRef: 1 },
+  { unique: true, partialFilterExpression: { transferRef: { $type: 'string' } }, name: 'transfer_ref_unique' },
+);
 // Hàng chờ của Super Admin lọc theo trạng thái, mới nhất trước.
 withdrawalRequestSchema.index({ status: 1, createdAt: -1 });
 
