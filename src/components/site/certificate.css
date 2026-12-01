@@ -1,0 +1,55 @@
+/* Chứng nhận hoàn thành (P22): xem trên màn hình như một tờ A4 ngang, in hoặc lưu PDF đúng một trang. */
+.certificate-page { max-width:1100px; margin:0 auto; padding:32px 24px 72px; }
+.certificate-toolbar { display:flex; justify-content:space-between; align-items:center; gap:16px; }
+.certificate-toolbar .button-dark { padding:12px 18px; border-radius:var(--radius-control); font-size:13px; font-weight:600; }
+.certificate-tip { margin:12px 0 24px; font-size:12px; line-height:1.7; color:var(--muted); }
+.certificate-message { max-width:680px; }
+.certificate-message h1 { font-size:28px; letter-spacing:-.03em; margin-bottom:12px; }
+.certificate-message p { color:var(--muted); line-height:1.8; margin-bottom:24px; }
+
+.certificate-sheet { position:relative; aspect-ratio:297/210; display:flex; flex-direction:column; padding:52px 68px 40px; overflow:hidden; background:#fffdf6; color:#1f2a1f; border:1px solid #d9ddcf; box-shadow:0 18px 60px #1a261a1a; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+.certificate-sheet::before { content:''; position:absolute; inset:16px; border:1.5px solid var(--forest); pointer-events:none; }
+/* Ba vạch chéo ở góc, lấy từ logo /// của RunFurther. */
+.certificate-sheet::after { content:''; position:absolute; top:-30px; right:40px; width:120px; height:110px; background:repeating-linear-gradient(115deg, transparent 0 14px, var(--accent) 14px 24px); opacity:.9; pointer-events:none; }
+.certificate-head { position:relative; z-index:1; display:flex; align-items:baseline; gap:20px; color:var(--forest); }
+.certificate-brand { font-size:24px; font-weight:700; letter-spacing:-.045em; }
+.certificate-brand span { color:var(--accent); }
+.certificate-kind { font-size:12px; font-weight:600; letter-spacing:.2em; text-transform:uppercase; }
+.certificate-body { flex:1; display:flex; flex-direction:column; justify-content:center; align-items:center; text-align:center; gap:4px; }
+.certificate-lead { font-size:13px; letter-spacing:.22em; text-transform:uppercase; color:#6b7166; }
+.certificate-runner { margin:10px 0 12px; font-size:54px; line-height:1.15; font-weight:650; letter-spacing:-.035em; overflow-wrap:anywhere; }
+.certificate-line { font-size:17px; color:#4a5246; }
+.certificate-line strong { color:#1f2a1f; }
+.certificate-event { margin:10px 0 6px; font-size:30px; line-height:1.25; font-weight:600; letter-spacing:-.02em; color:var(--forest); overflow-wrap:anywhere; }
+.certificate-when { font-size:15px; color:#5d6558; }
+.certificate-stats { display:flex; justify-content:center; margin:22px auto 0; width:100%; border-block:1px solid #d9ddcf; }
+.certificate-stat { flex:1; max-width:210px; padding:14px 12px; text-align:center; }
+.certificate-stat + .certificate-stat { border-left:1px solid #d9ddcf; }
+.certificate-stat dt { font-size:11px; letter-spacing:.14em; text-transform:uppercase; color:#6b7166; }
+.certificate-stat dd { margin:4px 0 0; font-size:24px; font-weight:650; font-variant-numeric:tabular-nums; }
+.certificate-stat:first-child dd { color:var(--accent-strong); }
+.certificate-foot { display:flex; justify-content:space-between; gap:24px; margin-top:16px; font-size:11px; line-height:1.6; color:#6b7166; overflow-wrap:anywhere; }
+
+@media (max-width:760px) {
+  .certificate-page { padding:24px 16px 56px; }
+  .certificate-sheet { aspect-ratio:auto; padding:40px 28px 32px; }
+  .certificate-sheet::after { width:80px; height:70px; right:24px; }
+  .certificate-head { flex-direction:column; gap:4px; }
+  .certificate-body { margin:28px 0 8px; }
+  .certificate-runner { font-size:34px; }
+  .certificate-event { font-size:22px; }
+  .certificate-stats { flex-wrap:wrap; }
+  .certificate-stat { flex:1 1 40%; }
+  .certificate-stat + .certificate-stat { border-left:0; }
+  .certificate-foot { flex-direction:column; gap:6px; }
+}
+
+@media print {
+  @page { size:A4 landscape; margin:0; }
+  html, body { background:#fff !important; }
+  /* Chỉ in tờ chứng nhận: bỏ header, footer, khung Hỗ trợ, thanh công cụ và lớp phủ của next dev. */
+  .app-shell > :not(main), nextjs-portal, .certificate-toolbar, .certificate-tip { display:none !important; }
+  main#main-content { margin:0 !important; padding:0 !important; }
+  .certificate-page { max-width:none; margin:0; padding:0; }
+  .certificate-sheet { width:297mm; height:210mm; aspect-ratio:auto; padding:18mm 22mm 14mm; border:0; box-shadow:none; break-inside:avoid; }
+}
