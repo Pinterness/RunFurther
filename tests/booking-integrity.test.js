@@ -304,10 +304,15 @@ describe('Task 6 · Một đơn dữ liệu lệch không làm kẹt việc nh�
     const held = await hold(runner, f);
     await Booking.updateOne({ _id: held.body.booking._id }, { $set: { expiresAt: new Date(Date.now() - 60000) } });
     const report = await bookingService.expireBookings();
-    assert.ok(report.failed >= 1);
+    assert.ok(report.inconsistent >= 1);
     assert.equal((await Booking.findById(held.body.booking._id)).status, 'EXPIRED');
     assert.equal((await EventCategory.findById(f.category._id)).quotaHold, 0);
-    assert.equal((await Booking.findById(broken.bookingId)).status, 'HOLD');
+    // Soát chuyên gia: đơn lệch cũng được chuyển hết hạn (không trừ quotaHold xuống âm), để job không thử lại mãi
+    // mỗi 30 giây và 500 đơn lệch không chặn được đơn lành.
+    assert.equal((await Booking.findById(broken.bookingId)).status, 'EXPIRED');
+    assert.equal((await EventCategory.findById(broken.category._id)).quotaHold, 0);
+    const again = await bookingService.expireBookings();
+    assert.equal(again.inconsistent, 0);
   });
 
   it('người khác vẫn giữ chỗ được ở giải có đơn lỗi', async () => {
@@ -386,5 +391,123 @@ describe('Task 9 · Trang thanh toán biết đúng lý do không trả tiền �
     assert.deepEqual(await reasonFor(f => Event.updateOne({ _id: f.event._id }, { status: 'DRAFT' })), [true, 'EVENT_NOT_OPEN']);
     // Bị ẩn hay tạm ngừng thì báo theo kiểm duyệt, kể cả khi trạng thái giải cũng không nhận tiền.
     assert.deepEqual(await reasonFor(f => Event.updateOne({ _id: f.event._id }, { status: 'CANCELLED', 'moderation.state': 'SUSPENDED' })), [true, 'EVENT_UNAVAILABLE']);
+  });
+});
+
+describe('Soát chuyên gia P23', () => {
+  const bookingService = require('../src/backend/services/bookingService');
+  const transaction = require('../src/backend/services/transaction');
+  const { errorHandler } = require('../src/backend/middlewares/errorHandler');
+
+  async function manualTicket(f, category, bibNumber, extra = {}) {
+    const runner = await createUser();
+    seq += 1;
+    return Registration.create({
+      userId: runner.id, eventId: f.event._id, categoryId: category._id, bibNumber, qrToken: 'RF-soat-' + seq, status: 'CONFIRMED',
+      runnerProfile: { fullName: 'Vé tay ' + seq, email: 'soat' + seq + '@test.local', phone: '0900000000', gender: 'Nam' },
+      payment: { bookingId: new mongoose.Types.ObjectId(), paidAmount: 0 }, ...extra,
+    });
+  }
+  async function buyAndPay(f, category = f.category) {
+    const runner = await createUser({ balance: 1000000 });
+    const held = await request('/bookings/hold', { method: 'POST', as: runner, body: { eventId: f.event._id, categoryId: category._id, runnerInfo, paymentMethod: 'WALLET' } });
+    assert.equal(held.status, 201, JSON.stringify(held.body));
+    return pay(runner, held.body.booking._id);
+  }
+
+  it('A · hai cự ly cùng 12 ký tự đầu dùng chung dãy BIB, không chặn nhau', async () => {
+    const f = await openEvent({ code: 'HALFMARATHON-A' });
+    const second = await EventCategory.create({ eventId: f.event._id, code: 'HALFMARATHON-B', name: 'Bán marathon B', distance: 21, price: 100000, quotaTotal: 20 });
+    for (let i = 1; i <= 11; i++) assert.equal((await buyAndPay(f)).body.bibNumber, 'HALFMARATHON-' + String(i).padStart(4, '0'));
+    const other = await buyAndPay(f, second);
+    assert.equal(other.status, 200, JSON.stringify(other.body));
+    assert.equal(other.body.bibNumber, 'HALFMARATHON-0012');
+  });
+
+  it('A · đổi mã cự ly rồi tạo cự ly mới dùng lại mã cũ vẫn cấp tiếp số', async () => {
+    const f = await openEvent();
+    await buyAndPay(f); await buyAndPay(f);
+    await EventCategory.updateOne({ _id: f.category._id }, { $set: { code: '21K-ELITE' } });
+    const reused = await EventCategory.create({ eventId: f.event._id, code: '21K', name: '21K mới', distance: 21, price: 100000, quotaTotal: 20 });
+    assert.equal((await buyAndPay(f, reused)).body.bibNumber, '21K-0003');
+    assert.equal((await buyAndPay(f)).body.bibNumber, '21K-ELITE-0001');
+  });
+
+  it('A · ban tổ chức gán tay cả dãy số thì nhảy qua số lớn nhất đang dùng', async () => {
+    const f = await openEvent();
+    for (let i = 1; i <= 15; i++) await manualTicket(f, f.category, '21K-' + String(i).padStart(4, '0'));
+    const paid = await buyAndPay(f);
+    assert.equal(paid.status, 200, JSON.stringify(paid.body));
+    assert.equal(paid.body.bibNumber, '21K-0016');
+  });
+
+  it('B · chuyển khoản đến muộn khi đã có vé khác của giải thì không cấp vé thứ hai', async () => {
+    const f = await openEvent(), runner = await createUser({ balance: 1000000 });
+    const first = await hold(runner, f, 'VIETQR');
+    const now = Date.now();
+    await Booking.collection.updateOne({ _id: new mongoose.Types.ObjectId(first.body.booking._id) }, { $set: { createdAt: new Date(now - 120000), expiresAt: new Date(now - 60000) } });
+    await bookingService.expireBookings();
+    const second = await hold(runner, f);
+    assert.equal((await pay(runner, second.body.booking._id)).status, 200);
+    await assert.rejects(
+      transaction(session => bookingService.completeBooking(first.body.booking._id, runner.id, 'VIETQR', session, 'CK-DEN-MUON', new Date(now - 90000))),
+      error => error.statusCode === 409 && error.code === 'ALREADY_REGISTERED',
+    );
+    assert.equal(await Registration.countDocuments({ userId: runner.id, eventId: f.event._id }), 1);
+  });
+
+  it('B · mua vé marketplace bị chặn khi người mua đã có vé hoặc đang giữ chỗ giải đó', async () => {
+    const f = await openEvent(), seller = await createUser({ balance: 1000000 });
+    const sold = await pay(seller, (await hold(seller, f)).body.booking._id);
+    const listing = await request('/marketplace', { method: 'POST', as: seller, body: { listingType: 'BIB_TRANSFER', registrationId: sold.body.registration._id, title: 'Nhượng vé', price: 100000 } });
+    const buy = as => request('/marketplace/' + listing.body.listing._id + '/buy', { method: 'POST', as, body: { newRunnerProfile: { fullName: 'Người mua', email: 'mua@test.local', phone: '0911000000', birthday: '1994-03-08', nationality: 'Việt Nam' } } });
+    const owner = await createUser({ balance: 1000000 });
+    await pay(owner, (await hold(owner, f)).body.booking._id);
+    const ownerBuy = await buy(owner);
+    assert.equal(ownerBuy.status, 409);
+    assert.equal(ownerBuy.body.code, 'ALREADY_REGISTERED');
+    const holder = await createUser({ balance: 1000000 });
+    await hold(holder, f);
+    const holderBuy = await buy(holder);
+    assert.equal(holderBuy.status, 409);
+    assert.equal(holderBuy.body.code, 'BOOKING_HOLD_EXISTS');
+    assert.equal((await buy(await createUser({ balance: 1000000 }))).status, 200);
+  });
+
+  it('D · đơn của giải bị ẩn không lộ lý do kiểm duyệt hay trạng thái bên trong', async () => {
+    const f = await openEvent(), runner = await createUser({ balance: 1000000 });
+    const held = await hold(runner, f);
+    await Event.updateOne({ _id: f.event._id }, { $set: { 'moderation.state': 'HIDDEN', 'moderation.reason': 'Nội bộ: đang điều tra' } });
+    const read = await request('/bookings/' + held.body.booking._id, { as: runner });
+    assert.equal(read.body.paymentBlockedReason, 'EVENT_UNAVAILABLE');
+    assert.ok(!JSON.stringify(read.body).includes('Nội bộ'), 'lộ lý do kiểm duyệt');
+    assert.equal(read.body.booking.eventId.moderation, undefined);
+    assert.equal(read.body.booking.eventId.status, undefined);
+  });
+
+  it('E · vé thuộc cự ly đã mất xuống cuối bảng; "Nữ" gõ kiểu tổ hợp vẫn lọc được', async () => {
+    const f = await openEvent();
+    await manualTicket(f, f.category, '21K-0001', { finishResult: { chipTime: '1:30:00' } });
+    await manualTicket(f, { _id: new mongoose.Types.ObjectId() }, 'MAT-0001', { finishResult: { chipTime: '0:20:00' } });
+    const body = (await request('/events/' + f.event.slug + '/results')).body;
+    assert.deepEqual(body.results.map(row => row.bibNumber), ['21K-0001', 'MAT-0001']);
+    assert.equal((await request('/events/' + f.event.slug + '/results?gender=' + encodeURIComponent('Nữ'.normalize('NFD')))).status, 200);
+  });
+
+  it('F · lỗi 5xx không gửi details ra ngoài', () => {
+    let sent;
+    const res = { status(code) { this.code = code; return this; }, json(body) { sent = body; } };
+    const original = console.error; console.error = () => {};
+    try { errorHandler(Object.assign(new Error('x'), { statusCode: 500, details: { secret: 'noi-bo' } }), {}, res, () => {}); } finally { console.error = original; }
+    assert.equal(res.code, 500);
+    assert.equal(sent.details, undefined);
+  });
+
+  it('G · đổi trạng thái sai hướng thì câu báo nhắc tải lại trang', async () => {
+    const f = await openEvent();
+    await Event.updateOne({ _id: f.event._id }, { status: 'COMPLETED' });
+    const response = await request('/admin/events/' + f.event._id, { method: 'PATCH', as: f.owner, body: { status: 'REGISTRATION_OPEN' } });
+    assert.equal(response.status, 409);
+    assert.match(response.body.message, /tải lại trang/);
   });
 });

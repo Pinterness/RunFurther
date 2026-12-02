@@ -7,7 +7,7 @@ const Registration = require('../models/Registration');
 const RunPoints = require('../models/RunPoints');
 const PaymentRequest = require('../models/PaymentRequest');
 const transaction = require('../services/transaction');
-const { expireBookings, completeBooking } = require('../services/bookingService');
+const { expireBookings, completeBooking, ACTIVE_TICKET_STATUSES } = require('../services/bookingService');
 const { assert, httpError } = require('../lib/errors');
 const errorCodes = require('../lib/errorCodes');
 const { PAYABLE_EVENT_STATUSES } = require('../../lib/eventStatus.cjs');
@@ -47,7 +47,7 @@ async function createBookingHold(req, res, next) {
         throw Object.assign(httpError(409, 'Bạn đang giữ chỗ ở giải này. Hãy thanh toán đơn đang giữ.', errorCodes.BOOKING_HOLD_EXISTS),
           { details: { bookingId: String(openHold._id) } });
       }
-      const ticket = await Registration.exists({ userId: req.userId, eventId, status: { $in: ['CONFIRMED', 'CHECKED_IN', 'KIT_COLLECTED', 'PENDING_TRANSFER'] } }).session(session);
+      const ticket = await Registration.exists({ userId: req.userId, eventId, status: { $in: ACTIVE_TICKET_STATUSES } }).session(session);
       assert(!ticket, 409, 'Bạn đã có vé giải này. Xem vé trong mục Vé của tôi.', errorCodes.ALREADY_REGISTERED);
       const category = await EventCategory.findOneAndUpdate({
         _id: categoryId, eventId,
@@ -127,6 +127,12 @@ async function getBookingById(req, res, next) {
     const registration = booking.status === 'PAID' ? await Registration.findOne({ 'payment.bookingId': booking._id, userId: req.userId }).lean() : null;
     const paymentBlockedReason = blockedReason(booking.eventId);
     const paymentBlocked = paymentBlockedReason !== null;
+    // moderation chỉ dùng để tính lý do ở trên; lý do kiểm duyệt do Super Admin ghi là nội bộ. Giải bị ẩn thì
+    // cũng không trả trạng thái bên trong của giải (soát chuyên gia P23).
+    if (booking.eventId) {
+      delete booking.eventId.moderation;
+      if (paymentBlockedReason === 'EVENT_UNAVAILABLE') delete booking.eventId.status;
+    }
     const instructions = bookingTransfer(booking, booking.eventId);
     if (paymentBlocked || booking.status !== 'HOLD' || new Date(booking.expiresAt) <= new Date()) instructions.vietQrUrl = null;
     res.json({ booking: publicBooking(booking), registration, ...instructions, paymentBlocked, paymentBlockedReason, holdSecondsRemaining: Math.max(0, Math.floor((new Date(booking.expiresAt) - Date.now()) / 1000)) });

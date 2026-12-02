@@ -147,7 +147,8 @@ async function listResults(req, res, next) {
     assert(event, 404, 'Event not found.');
     const filter = { eventId: event._id, status: { $in: ['CONFIRMED', 'CHECKED_IN', 'KIT_COLLECTED'] }, 'finishResult.chipTime': { $regex: '^\\d{1,3}:[0-5]\\d:[0-5]\\d$' } };
     const categoryId = optionalObjectId(req.query.categoryId, 'Cự ly');
-    const gender = optionalEnum(req.query.gender, ['Nam', 'Nữ', 'Khác'], 'Giới tính');
+    // Chữ có dấu gõ kiểu tổ hợp (NFD) vẫn là "Nữ": chuẩn hóa về NFC trước khi so.
+    const gender = optionalEnum(typeof req.query.gender === 'string' ? req.query.gender.normalize('NFC') : req.query.gender, ['Nam', 'Nữ', 'Khác'], 'Giới tính');
     // aggregate không tự ép kiểu như find, nên đổi chuỗi id sang ObjectId.
     if (categoryId) filter.categoryId = new mongoose.Types.ObjectId(categoryId);
     if (gender) filter['runnerProfile.gender'] = gender;
@@ -167,14 +168,17 @@ async function listResults(req, res, next) {
       ...(search ? [{ $match: { $or: [
         { 'runnerProfile.fullName': { $regex: search, $options: 'i' } }, { bibNumber: { $regex: search, $options: 'i' } },
       ] } }] : []),
-      { $addFields: { categoryOrder: { $indexOfArray: [categories.map(category => category._id), '$categoryId'] } } },
-      { $sort: { categoryOrder: 1, rank: 1 } },
+      // Vé thuộc cự ly không còn tồn tại xuống cuối bảng; thêm categoryId và _id để thứ tự giữa các trang ổn định.
+      { $addFields: { categoryOrder: { $let: { vars: { index: { $indexOfArray: [categories.map(category => category._id), '$categoryId'] } },
+        in: { $cond: [{ $lt: ['$$index', 0] }, categories.length, '$$index'] } } } } },
+      { $sort: { categoryOrder: 1, categoryId: 1, rank: 1, _id: 1 } },
       { $facet: {
         rows: [{ $skip: (page - 1) * limit }, { $limit: limit },
           { $project: { rank: 1, bibNumber: 1, categoryId: 1, fullName: '$runnerProfile.fullName', gender: '$runnerProfile.gender', chipTime: '$finishResult.chipTime', gunTime: '$finishResult.gunTime' } }],
         total: [{ $count: 'count' }],
       } },
-    ]);
+    // Lúc plan cache còn trống, planner có thể chọn index status_1 và quét vé của mọi giải (soát chuyên gia P23).
+    ]).hint({ eventId: 1, categoryId: 1 });
     const byId = new Map(categories.map(category => [String(category._id), category]));
     const results = facet.rows.map(({ categoryId, _id, ...row }) => ({ ...row, category: byId.get(String(categoryId)) || null }));
     const total = facet.total[0]?.count || 0;

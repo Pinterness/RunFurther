@@ -52,7 +52,7 @@ async function updateEvent(req, res, next) {
       assert(EVENT_STATUSES.includes(data.status), 400, 'Trạng thái giải không hợp lệ.', errorCodes.EVENT_STATUS_INVALID);
       // Chỉ đi theo bảng luật ở src/lib/eventStatus.cjs, ví dụ giải đã kết thúc không mở bán lại được.
       if (!canChangeEventStatus(event.status, data.status)) {
-        throw Object.assign(httpError(409, 'Không chuyển được trạng thái giải theo hướng này.', errorCodes.EVENT_STATUS_INVALID),
+        throw Object.assign(httpError(409, 'Không chuyển được trạng thái giải theo hướng này. Trạng thái có thể vừa được đổi ở nơi khác, hãy tải lại trang.', errorCodes.EVENT_STATUS_INVALID),
           { details: { from: event.status, allowed: nextEventStatuses(event.status) } });
       }
     }

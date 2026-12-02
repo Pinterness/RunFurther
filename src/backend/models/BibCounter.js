@@ -1,16 +1,18 @@
 const mongoose = require('mongoose');
 
-// Bộ đếm số BIB của từng cự ly trong giải. Mỗi vé mới lấy số bằng $inc nguyên tử trong cùng transaction cấp vé,
-// nên hai người thanh toán cùng lúc không bao giờ nhận trùng số.
+// Bộ đếm số BIB theo tiền tố (12 ký tự đầu của mã cự ly) trong giải. Đếm theo tiền tố chứ không theo cự ly, vì hai
+// cự ly có thể ra cùng tiền tố (mã trùng 12 ký tự đầu, hoặc đổi mã rồi tạo cự ly mới dùng lại mã cũ): đếm riêng thì
+// chúng tranh nhau cùng dãy số và một cự ly bị chặn bán vé. Mỗi vé lấy số bằng $inc nguyên tử trong cùng transaction
+// cấp vé, nên hai người thanh toán cùng lúc không bao giờ nhận trùng số.
 const bibCounterSchema = new mongoose.Schema(
   {
     eventId: { type: mongoose.Schema.Types.ObjectId, ref: 'Event', required: true },
-    categoryId: { type: mongoose.Schema.Types.ObjectId, ref: 'EventCategory', required: true },
+    prefix: { type: String, required: true, maxlength: 12 },
     seq: { type: Number, default: 0, min: 0 },
   },
   { timestamps: true },
 );
 
-bibCounterSchema.index({ eventId: 1, categoryId: 1 }, { unique: true });
+bibCounterSchema.index({ eventId: 1, prefix: 1 }, { unique: true });
 
 module.exports = mongoose.model('BibCounter', bibCounterSchema);

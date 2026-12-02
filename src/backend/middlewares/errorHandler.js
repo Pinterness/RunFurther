@@ -36,7 +36,8 @@ function errorHandler(error, _req, res, _next) {
     body.code = error.code;
   }
   // Lỗi nghiệp vụ có thể kèm dữ liệu để giao diện xử lý tiếp, ví dụ id đơn đang giữ chỗ để mở lại màn thanh toán.
-  if (error.statusCode && error.details && typeof error.details === 'object') {
+  // Chỉ gửi cho lỗi 4xx; lỗi 5xx không bao giờ mang dữ liệu nội bộ ra ngoài.
+  if (status < 500 && error.statusCode && error.details && typeof error.details === 'object') {
     body.details = error.details;
   }
   res.status(status).json(body);

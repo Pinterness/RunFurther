@@ -275,6 +275,9 @@ export default function RegistrationPage({ params, searchParams }) {
         // để thanh toán, thay vì giữ thêm một suất.
         const heldId = data.code === 'BOOKING_HOLD_EXISTS' ? data.details?.bookingId : null;
         if (typeof heldId === 'string' && /^[a-f0-9]{24}$/i.test(heldId)) {
+          // Đang đứng đúng link của đơn đó mà mở đơn bị lỗi (mạng chập chờn): chuyển về cùng URL không mở lại được,
+          // nên báo rõ để người dùng tải lại trang.
+          if (heldId === resumeBookingId) throw new Error(`${data.message} Tải lại trang để mở đơn đang giữ.`);
           router.replace(`/events/${eventSlug}/register?booking=${heldId}`);
           return;
         }

@@ -3,6 +3,8 @@ const { optionalObjectId, optionalEnum } = require('../lib/queryParams');
 const crypto = require('crypto');
 const MarketplaceListing = require('../models/MarketplaceListing');
 const Registration = require('../models/Registration');
+const Booking = require('../models/Booking');
+const { ACTIVE_TICKET_STATUSES } = require('../services/bookingService');
 const Event = require('../models/Event');
 const User = require('../models/User');
 const { changeBalance } = require('../services/walletService');
@@ -69,6 +71,12 @@ async function buyListing(req, res, next) {
         const profile = req.body.newRunnerProfile;
         assert(profile && ['fullName', 'email', 'phone'].every(k => typeof profile[k] === 'string' && profile[k].trim()), 400, 'New runner name, email and phone are required.');
         await transferableEvent(listing.eventId, session);
+        // Một tài khoản một vé mỗi giải (P23), giống bước giữ chỗ: người mua đã có vé hoặc đang giữ chỗ giải này thì
+        // không mua thêm vé chuyển nhượng. Giải đã bị khóa ở transferableEvent nên kiểm này không bị chạy chen.
+        const owned = await Registration.exists({ userId: req.userId, eventId: listing.eventId, status: { $in: ACTIVE_TICKET_STATUSES } }).session(session);
+        assert(!owned, 409, 'Bạn đã có vé giải này. Xem vé trong mục Vé của tôi.', 'ALREADY_REGISTERED');
+        const holding = await Booking.exists({ userId: req.userId, eventId: listing.eventId, status: 'HOLD', expiresAt: { $gt: new Date() } }).session(session);
+        assert(!holding, 409, 'Bạn đang giữ chỗ ở giải này. Hãy thanh toán hoặc chờ đơn đang giữ hết hạn.', 'BOOKING_HOLD_EXISTS');
         const reg = await Registration.findOne({ _id: listing.registrationId, userId: listing.sellerId, status: 'PENDING_TRANSFER', 'logistics.hasCheckedIn': false, 'logistics.raceKitIssued': false }).session(session);
         assert(reg, 409, 'Ticket cannot be transferred.');
         reg.userId = req.userId;

@@ -174,6 +174,9 @@ const BOOKED_AT = '2026-11-30T03:15:00.000Z', CLICKED_AT = '2026-11-30T03:17:00.
     await page.goto(base + `/events/dalat-forest/register?booking=${HOLD_ID}`, { waitUntil: 'networkidle' });
     await expect(page.getByText('Chưa tải được danh sách đối soát.')).toBeVisible();
     await expect(page.getByText('Đang giữ chỗ cự ly cho bạn')).toHaveCount(0);
+    // Đứng đúng link của đơn đang giữ mà mở đơn lỗi, rồi bấm giữ chỗ: báo cần tải lại trang, không im lặng.
+    await page.getByRole('button', { name: 'Giữ chỗ & thanh toán', exact: true }).click();
+    await expect(page.getByText('Bạn đang giữ chỗ ở giải này. Hãy thanh toán đơn đang giữ. Tải lại trang để mở đơn đang giữ.')).toBeVisible();
     paymentsFail = false;
 
     // Hồ sơ tải lỗi (/auth/me 503) vẫn mở lại được đơn, vì đọc đơn chỉ cần token.
