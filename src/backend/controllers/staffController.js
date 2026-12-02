@@ -29,16 +29,30 @@ async function staffSession(req, res, next) {
       accountType: account.accountType, assignment: account.assignment || {}, assignmentNote: application?.reviewNote || '' }, operational: operatingStatuses.includes(event?.status) });
   } catch (error) { next(error); }
 }
+// Trạm chỉ cần nhận ra đúng người trước mặt: giữ 2 số đầu và 2 số cuối, phần giữa che đi.
+function maskPhone(phone) {
+  const value = String(phone || '');
+  return value.length <= 4 ? '•'.repeat(value.length) : value.slice(0, 2) + '•'.repeat(value.length - 4) + value.slice(-2);
+}
+// Các điều kiện tra cứu đều hẹp, để một tình nguyện viên không gõ vài ký tự rồi quét được danh bạ cả giải:
+// BIB phải khớp đủ mã, số điện thoại tra theo số cuối, họ tên cần ít nhất 3 ký tự, không tra theo email.
+function runnerSearch(q) {
+  const regex = escapeRegex(q), conditions = [{ qrToken: q }, { bibNumber: { $regex: '^' + regex + '$', $options: 'i' } }];
+  if (/^\d{4,12}$/.test(q)) conditions.push({ 'runnerProfile.phone': { $regex: regex + '$' } });
+  else conditions.push({ 'runnerProfile.fullName': { $regex: regex, $options: 'i' } });
+  return { $or: conditions };
+}
 async function searchRunner(req, res, next) {
   try {
-    assert(typeof req.query.q === 'string' && req.query.q.trim() && req.query.q.length <= 120, 400, 'Search must contain 1–120 characters.');
-    const q = req.query.q.trim(), regex = escapeRegex(q);
-    const search = req.query.mode === 'qr' ? { qrToken: q } : { $or: [
-      { bibNumber: { $regex: regex, $options: 'i' } }, { qrToken: q },
-      { 'runnerProfile.phone': { $regex: regex } }, { 'runnerProfile.fullName': { $regex: regex, $options: 'i' } }, { 'runnerProfile.email': { $regex: regex, $options: 'i' } },
-    ] };
+    const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    assert(q.length >= 3 && q.length <= 120, 400, 'Nhập ít nhất 3 ký tự: số BIB, họ tên, 4 số cuối điện thoại hoặc mã QR.');
+    // Hết giải hoặc giải bị hủy thì trạm không còn việc gì cần đọc thông tin người chạy.
+    const event = await Event.findById(req.params.eventId).select('status').lean();
+    assertOperating(event);
+    const search = req.query.mode === 'qr' ? { qrToken: q } : runnerSearch(q);
     const runners = await Registration.find({ eventId: req.params.eventId, ...search })
       .select('bibNumber status runnerProfile.fullName runnerProfile.phone logistics categoryId').populate('categoryId', 'name code distance').sort({ bibNumber: 1, _id: 1 }).limit(21).lean();
+    for (const runner of runners) runner.runnerProfile.phone = maskPhone(runner.runnerProfile.phone);
     res.json({ runners: runners.slice(0, 20), hasMore: runners.length > 20 });
   } catch (error) { next(error); }
 }
