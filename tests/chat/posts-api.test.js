@@ -53,7 +53,7 @@ test('người có hồ sơ cộng đồng đăng được bài, không cần b�
   assert.equal(body.post.likeCount, 0);
   assert.equal(body.post.likedByMe, false);
   assert.equal(body.post.mine, true);
-  assert.deepEqual(body.post.author, { handle: author.handle, displayName: 'Lan Chạy Sáng', avatarTheme: 'forest' });
+  assert.deepEqual(body.post.author, { handle: author.handle, displayName: 'Lan Chạy Sáng', avatarTheme: 'forest', avatarUrl: null });
   const json = JSON.stringify(body);
   assert.ok(!json.includes(author.id) && !json.includes(author.email), json);
 });

@@ -53,7 +53,8 @@ test('danh sách tìm theo email hoặc tên, 20 mỗi trang, không lộ passwo
   assert.equal(second.body.users.length, 2);
 
   const item = first.body.users[0];
-  assert.deepEqual(Object.keys(item).sort(), ['createdAt', 'email', 'fullName', 'id', 'mustChangePassword', 'status', 'statusChangedAt', 'statusReason', 'systemRole']);
+  // P29 thêm 4 khóa ảnh đại diện để Super Admin xem và gỡ ảnh không phù hợp; không có mã ảnh Cloudinary.
+  assert.deepEqual(Object.keys(item).sort(), ['avatarKind', 'avatarRemovedAt', 'avatarTheme', 'avatarUrl', 'createdAt', 'email', 'fullName', 'id', 'mustChangePassword', 'status', 'statusChangedAt', 'statusReason', 'systemRole']);
   assert.doesNotMatch(JSON.stringify(first.body), /passwordHash|unused-test-hash/);
 
   const byEmail = await list(admin, '?q=' + encodeURIComponent(admin.email.toUpperCase()));

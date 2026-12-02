@@ -24,6 +24,7 @@ const { encodeCursor, decodeCursor, cursorFilter } = require('./postCursor');
 const { blockedBetween } = require('./chatGate');
 const transaction = require('./transaction');
 const { isAtLeastAge } = require('../lib/age');
+const { avatarUrlOf } = require('./avatar');
 const { httpError } = require('../lib/errors');
 const errorCodes = require('../lib/errorCodes');
 
@@ -53,7 +54,7 @@ const postNotFound = () => httpError(404, 'Không tìm thấy bài viết.', err
  */
 async function postEligible(userId, { now = new Date() } = {}) {
   const [user, runner, member, profile] = await Promise.all([
-    User.findById(userId).select({ status: 1, fullName: 1, avatarTheme: 1 }).lean(),
+    User.findById(userId).select({ status: 1, fullName: 1, avatarTheme: 1, avatar: 1 }).lean(),
     RunnerProfile.findOne({ userId }).select({ dob: 1 }).lean(),
     ChatMember.findOne({ userId }).select({ lockedAt: 1 }).lean(),
     CommunityProfile.findOne({ userId }).select({ handle: 1 }).lean(),
@@ -196,7 +197,7 @@ function presentPost({ post, user, profile, viewerId, liked }) {
     commentCount: post.commentCount ?? 0,
     likedByMe: Boolean(liked),
     mine: String(post.authorId) === String(viewerId),
-    author: { handle: profile.handle, displayName: user.fullName, avatarTheme: user.avatarTheme ?? 'forest' },
+    author: { handle: profile.handle, displayName: user.fullName, avatarTheme: user.avatarTheme ?? 'forest', avatarUrl: avatarUrlOf(user.avatar) },
   };
 }
 
@@ -228,7 +229,7 @@ function visiblePostsPipeline(match, now, limit) {
   return [
     { $match: match },
     { $sort: { createdAt: -1, _id: -1 } },
-    { $lookup: { from: User.collection.name, localField: 'authorId', foreignField: '_id', as: 'user', pipeline: [{ $project: { fullName: 1, avatarTheme: 1, status: 1 } }] } },
+    { $lookup: { from: User.collection.name, localField: 'authorId', foreignField: '_id', as: 'user', pipeline: [{ $project: { fullName: 1, avatarTheme: 1, avatar: 1, status: 1 } }] } },
     { $lookup: { from: RunnerProfile.collection.name, localField: 'authorId', foreignField: 'userId', as: 'runner', pipeline: [{ $project: { dob: 1 } }] } },
     { $lookup: { from: CommunityProfile.collection.name, localField: 'authorId', foreignField: 'userId', as: 'profile', pipeline: [{ $project: { handle: 1 } }] } },
     { $set: { user: { $first: '$user' }, runner: { $first: '$runner' }, profile: { $first: '$profile' } } },

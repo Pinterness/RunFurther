@@ -46,7 +46,7 @@ export default function PostCard({ post, onChange, onRemove, onExpired }) {
   const name = post.author.displayName;
   return <article className="post-card" aria-labelledby={'post-by-' + post.id}>
     <header className="post-head">
-      <span aria-hidden="true"><RunnerAvatar name={name} theme={post.author.avatarTheme} /></span>
+      <span aria-hidden="true"><RunnerAvatar name={name} theme={post.author.avatarTheme} src={post.author.avatarUrl} /></span>
       <div>
         <Link id={'post-by-' + post.id} className="post-author" href={'/community/' + post.author.handle}>{name}</Link>
         <p className="post-meta">@{post.author.handle} · <time dateTime={post.createdAt}>{timeAgo(post.createdAt)}</time>{post.registered && <> · <span className="post-admin-tag">Đã đăng ký</span></>}</p>

@@ -126,7 +126,7 @@ async function listReports({ status = 'OPEN', cursor: rawCursor } = {}) {
   const lockedBy = new Set(locks.map(lock => String(lock.lockReportId)));
   const person = id => {
     const found = people.get(String(id));
-    return { displayName: found?.displayName ?? 'Người dùng RunFurther', avatarTheme: found?.avatarTheme ?? 'forest', handle: found?.handle ?? null };
+    return { displayName: found?.displayName ?? 'Người dùng RunFurther', avatarTheme: found?.avatarTheme ?? 'forest', avatarUrl: found?.avatarUrl ?? null, handle: found?.handle ?? null };
   };
   return {
     reports: rows.map(row => {
