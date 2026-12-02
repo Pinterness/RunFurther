@@ -1,5 +1,5 @@
 const mongoose = require('mongoose');
-const { words, searchConditions, relevance } = require('../services/eventSearch');
+const { words, searchConditions, relevance, categoryConditions, monthRange } = require('../services/eventSearch');
 const { availableEvent } = require('../services/eventPolicy');
 const Event = require("../models/Event");
 const EventCategory = require("../models/EventCategory");
@@ -40,23 +40,11 @@ async function listEvents(req, res, next) {
     if (conditions.length) filter.$and = conditions;
     const order = req.query.sort || (words(req.query.search).length ? 'relevance' : 'date');
     assert(['relevance','date','newest'].includes(order), 400, 'Invalid sort.');
-    if (req.query.distanceMin !== undefined || req.query.distanceMax !== undefined) {
-      const range = {};
-      for (const [key, operator] of [['distanceMin','$gte'],['distanceMax','$lt']]) {
-        if (req.query[key] !== undefined && req.query[key] !== '') {
-          const value = Number(req.query[key]);
-          assert(Number.isFinite(value) && value >= 0, 400, 'Invalid distance range.');
-          range[operator] = value;
-        }
-      }
-      assert(range.$lt === undefined || range.$gte === undefined || range.$lt > range.$gte, 400, 'Invalid distance range.');
-      filter._id = { $in: await EventCategory.distinct('eventId', { distance: range }) };
-    }
-    if (req.query.distance) {
-      const distance = Number(req.query.distance);
-      assert(Number.isFinite(distance) && distance >= 0, 400, 'Invalid distance.');
-      filter._id = { $in: await EventCategory.distinct('eventId', { distance }) };
-    }
+    // Cự ly và giá phải khớp trên cùng một cự ly, nên gộp vào một lần distinct (P31).
+    const categoryFilter = categoryConditions(req.query);
+    if (categoryFilter) filter._id = { $in: await EventCategory.distinct('eventId', categoryFilter) };
+    const raceMonth = monthRange(req.query);
+    if (raceMonth) (filter.$and ||= []).push({ 'dateInfo.raceDate': raceMonth });
 
     const sort = order === 'newest' ? {createdAt:-1,_id:1} : order === 'relevance' && words(req.query.search).length ? {searchScore:-1,'dateInfo.raceDate':1,_id:1} : {'dateInfo.raceDate':1,_id:1};
     const [result] = await Event.aggregate([

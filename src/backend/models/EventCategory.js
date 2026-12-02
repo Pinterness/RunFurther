@@ -35,6 +35,8 @@ const eventCategorySchema = new mongoose.Schema(
 
 // Category codes identify a race category within one event.
 eventCategorySchema.index({ eventId: 1, code: 1 }, { unique: true });
+// Bộ lọc giải (P31) tìm cự ly theo quãng đường và giá rồi lấy eventId: index này cho distinct đọc hết từ index.
+eventCategorySchema.index({ distance: 1, price: 1, eventId: 1 });
 
 module.exports =
   mongoose.models.EventCategory ||

@@ -1,4 +1,6 @@
-const { escapeRegex } = require('../lib/errors');
+const { escapeRegex, httpError } = require('../lib/errors');
+const errorCodes = require('../lib/errorCodes');
+const { DISTANCE_GROUPS, PRICE_BUCKETS, distanceGroupOf } = require('../../lib/eventFilterOptions.cjs');
 const vowels = { a:'aàáạảãâầấậẩẫăằắặẳẵ', e:'eèéẹẻẽêềếệểễ', i:'iìíịỉĩ', o:'oòóọỏõôồốộổỗơờớợởỡ', u:'uùúụủũưừứựửữ', y:'yỳýỵỷỹ', d:'dđ' };
 function words(value) {
   return String(value || '').slice(0,120).normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/đ/gi,'d').toLowerCase().trim().split(/\s+/).filter(Boolean).slice(0,8);
@@ -15,4 +17,71 @@ function relevance(value) {
   const match=(field, regex, weight)=>({ $cond:[{$regexMatch:{input:{$ifNull:['$'+field,'']},regex,options:'i'}},weight,0] });
   return { $add:[match('name','^'+phrase+'$',80),match('name',phrase,40),match('location.city',phrase,30),match('location.venue',phrase,10),...words(value).flatMap(word=>fields.map((field,i)=>match(field,pattern(word),[8,5,2][i])))] };
 }
-module.exports={words,pattern,searchConditions,relevance};
+// ---- Tham số lọc của GET /api/events (P31) ----
+// Express 4 đọc ?distance[$gt]=0 thành object và ?city=a&city=b thành mảng. Tham số lặp thì lấy giá trị đầu; không phải
+// chuỗi hoặc ngoài danh sách thì trả 400, để không có toán tử Mongo nào lọt vào câu truy vấn.
+const invalid = message => httpError(400, message, errorCodes.INVALID_QUERY);
+function singleParam(query, key) {
+  let value = query[key];
+  if (Array.isArray(value)) value = value[0];
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string') throw invalid(`Tham số ${key} không hợp lệ.`);
+  return value.trim() || undefined;
+}
+
+/**
+ * Điều kiện trên một cự ly: nhóm cự ly (hoặc khoảng số của link cũ) và mức giá. Gộp vào một điều kiện để "Half +
+ * Miễn phí" chỉ khớp giải có chính cự ly Half miễn phí, không khớp giải có 21K tính phí cạnh 3K miễn phí.
+ * @param {object} query req.query
+ * @returns {object|null} Bộ lọc cho EventCategory, hoặc null khi không lọc theo cự ly hay giá.
+ */
+function categoryConditions(query) {
+  const distance = singleParam(query, 'distance');
+  const min = singleParam(query, 'distanceMin'), max = singleParam(query, 'distanceMax');
+  const price = singleParam(query, 'price');
+  if (distance !== undefined && (min !== undefined || max !== undefined)) {
+    throw invalid('Chỉ chọn một cách lọc cự ly: nhóm cự ly hoặc khoảng km.');
+  }
+  const condition = {};
+  if (distance !== undefined) {
+    // Link cũ dạng số (?distance=21 từ trang chủ) được đổi sang nhóm chứa quãng đường đó.
+    const group = Object.hasOwn(DISTANCE_GROUPS, distance) ? distance
+      : /^\d+(\.\d+)?$/.test(distance) ? distanceGroupOf(Number(distance)) : null;
+    if (!group) throw invalid('Nhóm cự ly không hợp lệ.');
+    const range = DISTANCE_GROUPS[group];
+    condition.distance = { $gte: range.min, ...(range.max === undefined ? {} : { $lt: range.max }) };
+  } else if (min !== undefined || max !== undefined) {
+    const range = {};
+    for (const [value, operator] of [[min, '$gte'], [max, '$lt']]) {
+      if (value === undefined) continue;
+      const number = Number(value);
+      if (!Number.isFinite(number) || number < 0) throw invalid('Khoảng cự ly không hợp lệ.');
+      range[operator] = number;
+    }
+    if (range.$gte !== undefined && range.$lt !== undefined && range.$lt <= range.$gte) throw invalid('Khoảng cự ly không hợp lệ.');
+    condition.distance = range;
+  }
+  if (price !== undefined) {
+    if (!Object.hasOwn(PRICE_BUCKETS, price)) throw invalid('Mức giá không hợp lệ.');
+    condition.price = { ...PRICE_BUCKETS[price].range };
+  }
+  return Object.keys(condition).length ? condition : null;
+}
+
+const VIETNAM_OFFSET_MS = 7 * 3600000;
+/**
+ * Khoảng thời gian của một tháng theo giờ Việt Nam (+07:00). CI và server chạy UTC, nên 05:00 sáng 01-03 giờ Việt Nam
+ * (22:00 ngày 28-02 UTC) vẫn phải thuộc tháng 3.
+ * @param {object} query req.query, tham số month dạng YYYY-MM.
+ * @returns {{ $gte: Date, $lt: Date }|null}
+ */
+function monthRange(query) {
+  const month = singleParam(query, 'month');
+  if (month === undefined) return null;
+  const match = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(month);
+  if (!match) throw invalid('Tháng không hợp lệ (dạng YYYY-MM).');
+  const year = Number(match[1]), index = Number(match[2]) - 1;
+  return { $gte: new Date(Date.UTC(year, index, 1) - VIETNAM_OFFSET_MS), $lt: new Date(Date.UTC(year, index + 1, 1) - VIETNAM_OFFSET_MS) };
+}
+
+module.exports = { words, pattern, searchConditions, relevance, singleParam, categoryConditions, monthRange };
