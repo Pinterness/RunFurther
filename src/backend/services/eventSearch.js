@@ -71,26 +71,30 @@ function categoryConditions(query) {
 // ---- Thành phố (P31, L4) ----
 // Tên thành phố do ban tổ chức gõ tự do ("TP. Hồ Chí Minh", "Hồ Chí Minh"), người dùng lại gõ "HCM", "Sài Gòn".
 // So bằng khóa chuẩn hóa: bỏ dấu, bỏ tiền tố "TP."/"Thành phố", đổi tên gọi khác về một tên.
-const CITY_ALIASES = Object.freeze({ hcm: 'ho chi minh', 'sai gon': 'ho chi minh', saigon: 'ho chi minh', hn: 'ha noi' });
+const CITY_ALIASES = Object.freeze({ hcm: 'ho chi minh', tphcm: 'ho chi minh', 'sai gon': 'ho chi minh', saigon: 'ho chi minh', hn: 'ha noi' });
 function cityKey(value) {
+  // Mọi dấu câu (chấm, phẩy, gạch nối) thành khoảng trắng: "Bà Rịa-Vũng Tàu" và "Bà Rịa - Vũng Tàu" là một.
   const plain = String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/gi, 'd').toLowerCase()
-    .replace(/[.,]/g, ' ').replace(/\s+/g, ' ').trim();
-  const key = plain.replace(/^(thanh pho|tp)\s*/, '');
+    .replace(/[^a-z0-9]+/g, ' ').trim();
+  // Chỉ bỏ "TP"/"Thành phố" khi đứng thành một từ riêng, để "Thạnh Phong" không bị cắt thành "ng".
+  const key = plain.replace(/^(thanh pho|tp)(\s+|$)/, '');
   return CITY_ALIASES[key] || key;
 }
 /**
- * Tên gốc trong DB khớp với thành phố người dùng chọn hoặc gõ: cùng khóa chuẩn hóa, hoặc chứa khóa đó (gõ dở "can").
+ * Tên gốc trong DB khớp với thành phố người dùng chọn hoặc gõ. Có tên trùng hẳn khóa (chọn từ danh sách) thì chỉ lấy
+ * những tên đó, để "Vinh" không kéo theo "Vĩnh Long", "Quận 1" không kéo theo "Quận 10". Không trùng hẳn (gõ dở "can")
+ * thì khớp ở đầu một từ.
  * @param {string} city Thành phố từ query.
  * @param {string[]} names Các tên đang có trong giải công khai.
- * @returns {string[]}
+ * @returns {string[]|null} null khi không còn gì để lọc (ví dụ chỉ gõ "TP").
  */
 function matchingCityNames(city, names) {
   const wanted = cityKey(city);
-  if (!wanted) return [];
-  return names.filter(name => {
-    const key = cityKey(name);
-    return key === wanted || (wanted.length >= 2 && key.includes(wanted));
-  });
+  if (!wanted) return null;
+  const keyed = names.map(name => [name, cityKey(name)]);
+  const exact = keyed.filter(([, key]) => key === wanted).map(([name]) => name);
+  if (exact.length) return exact;
+  return keyed.filter(([, key]) => (' ' + key).includes(' ' + wanted)).map(([name]) => name);
 }
 
 // ---- Giai đoạn đăng ký (P31, L6) ----
@@ -105,9 +109,12 @@ function phaseCondition(phase, now) {
   const conditions = {
     open: { status: 'REGISTRATION_OPEN', 'dateInfo.registrationStart': { $lte: now }, 'dateInfo.registrationEnd': { $gt: now } },
     upcoming: { status: { $in: ['REGISTRATION_OPEN', 'PUBLISHED'] }, 'dateInfo.registrationStart': { $gt: now } },
+    // Như registrationPhase: đang mở mà chưa tới giờ mở thì là "sắp mở"; còn lại thiếu một mốc hoặc đã quá hạn là "đã đóng".
     closed: { $or: [
       { status: 'REGISTRATION_CLOSED' },
-      { status: 'REGISTRATION_OPEN', 'dateInfo.registrationStart': { $lte: now }, 'dateInfo.registrationEnd': { $lte: now } },
+      { status: 'REGISTRATION_OPEN', 'dateInfo.registrationStart': { $not: { $gt: now } }, $or: [
+        { 'dateInfo.registrationStart': null }, { 'dateInfo.registrationEnd': null }, { 'dateInfo.registrationEnd': { $lte: now } },
+      ] },
     ] },
   };
   return { $and: [notFinished, conditions[phase]] };
@@ -141,7 +148,8 @@ const VIETNAM_OFFSET_MS = 7 * 3600000;
 function monthRange(query) {
   const month = singleParam(query, 'month');
   if (month === undefined) return null;
-  const match = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(month);
+  // Năm từ 1900: Date.UTC hiểu năm 0–99 là 1900+, nên "0099-05" sẽ thành tháng 5/1999.
+  const match = /^(19\d{2}|[2-9]\d{3})-(0[1-9]|1[0-2])$/.exec(month);
   if (!match) throw invalid('Tháng không hợp lệ (dạng YYYY-MM).');
   const year = Number(match[1]), index = Number(match[2]) - 1;
   return { $gte: new Date(Date.UTC(year, index, 1) - VIETNAM_OFFSET_MS), $lt: new Date(Date.UTC(year, index + 1, 1) - VIETNAM_OFFSET_MS) };

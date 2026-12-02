@@ -70,4 +70,7 @@ const eventSchema = new mongoose.Schema(
   { timestamps: true },
 );
 
+// Danh sách giải công khai (P31) lọc theo trạng thái rồi sắp theo ngày chạy.
+eventSchema.index({ status: 1, 'dateInfo.raceDate': 1 });
+
 module.exports = mongoose.models.Event || mongoose.model("Event", eventSchema);

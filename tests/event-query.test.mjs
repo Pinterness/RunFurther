@@ -23,6 +23,13 @@ describe('normalizeEventQuery', () => {
     assert.equal(normalizeEventQuery({ distance: '5k', distanceMin: '42' }).redirect, '/events?distance=5k');
   });
 
+  it('soát chuyên gia: khoảng km ngược, tham số rỗng (form không JavaScript), năm trước 1900 đều được gỡ', () => {
+    assert.equal(normalizeEventQuery({ distanceMin: '10', distanceMax: '5' }).redirect, '/events');
+    assert.equal(normalizeEventQuery({ distanceMin: '10', distanceMax: '10' }).redirect, '/events');
+    assert.equal(normalizeEventQuery({ search: '', distance: '10k', phase: '', sort: '' }).redirect, '/events?distance=10k');
+    assert.equal(normalizeEventQuery({ month: '0099-05' }).redirect, '/events');
+  });
+
   it('giá trị lạ, tham số lặp, trang 1 và sort=relevance không từ khóa bị gỡ', () => {
     assert.equal(normalizeEventQuery({ distance: 'marathon', price: 'cheap', month: '2027-13' }).redirect, '/events');
     assert.equal(normalizeEventQuery({ city: ['Huế', 'Hà Nội'] }).redirect, '/events?city=Hu%E1%BA%BF');
@@ -34,7 +41,7 @@ describe('normalizeEventQuery', () => {
 describe('activeFilters và withoutFilter', () => {
   it('nhãn dải "Đang lọc" theo đúng thứ tự', () => {
     const query = { search: 'đêm', distance: 'half', city: 'Hà Nội', month: '2027-03', price: 'free', phase: 'open', finished: 'include' };
-    assert.deepEqual(activeFilters(query).map(item => item.label), ['“đêm”', 'Half 21K', 'Hà Nội', 'Tháng 3/2027', 'Miễn phí', 'Đang mở đăng ký', 'Gồm giải đã kết thúc']);
+    assert.deepEqual(activeFilters(query).map(item => item.label), ['“đêm”', '21K Half', 'Hà Nội', 'Tháng 3/2027', 'Miễn phí', 'Đang mở đăng ký', 'Gồm giải đã diễn ra']);
     assert.deepEqual(activeFilters({ distanceMin: '50' }).map(item => item.label), ['Từ 50 km']);
   });
 

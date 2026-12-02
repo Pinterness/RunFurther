@@ -261,3 +261,58 @@ describe('Task 5 · Thẻ giải theo bộ lọc: giá và cự ly khớp, nhãn
     assert.deepEqual((await card('', 'Ma lon xon')).categories, ['3,5K', '5K', '10K', '21K', '42K']);
   });
 });
+
+describe('Soát chuyên gia P31', () => {
+  const at = city => ({ location: { city, venue: 'Trung tâm' } });
+
+  it('một giải có ngày đua lưu dạng chuỗi không làm cả danh sách lỗi 500', async () => {
+    await race('Binh thuong', [[5, 0]]);
+    const odd = await race('Ngay dang chuoi', [[5, 0]]);
+    await Event.collection.updateOne({ _id: odd._id }, { $set: { 'dateInfo.raceDate': '2027-05-01' } });
+    for (const query of ['finished=include', 'search=binh', 'upcoming=false']) {
+      assert.equal((await request('/events?' + query)).status, 200, query);
+    }
+  });
+
+  it('chọn đúng một thành phố trong danh sách không kéo theo thành phố có tên chứa nó', async () => {
+    await race('O Vinh', [[5, 0]], at('Vinh'));
+    await race('O Vinh Long', [[5, 0]], at('Vĩnh Long'));
+    await race('O Hue', [[5, 0]], at('Huế'));
+    await race('O Thua Thien Hue', [[5, 0]], at('Thừa Thiên Huế'));
+    await race('O Quan 1', [[5, 0]], at('Quận 1'));
+    await race('O Quan 10', [[5, 0]], at('Quận 10'));
+    assert.deepEqual(await names('city=Vinh'), ['O Vinh']);
+    assert.deepEqual(await names('city=' + encodeURIComponent('Huế')), ['O Hue']);
+    assert.deepEqual(await names('city=' + encodeURIComponent('Quận 1')), ['O Quan 1']);
+    // Gõ dở (không trùng hẳn tên nào) vẫn khớp ở đầu từ: "thua" ra Thừa Thiên Huế.
+    assert.deepEqual(await names('city=thua'), ['O Thua Thien Hue']);
+    // Số giải trong danh sách thành phố khớp tổng khi chọn thành phố đó.
+    const counts = Object.fromEntries((await request('/events/cities')).body.cities.map(city => [city.name, city.count]));
+    assert.equal(counts.Vinh, 1);
+  });
+
+  it('cách viết có gạch nối gộp làm một; "Thạnh Phong" không bị cắt như tiền tố "TP"; city=TP không lọc mất hết', async () => {
+    await race('Vung Tau 1', [[5, 0]], at('Bà Rịa - Vũng Tàu'));
+    await race('Vung Tau 2', [[5, 0]], at('Bà Rịa-Vũng Tàu'));
+    await race('Thanh Phong', [[5, 0]], at('Thạnh Phong'));
+    await race('Da Nang', [[5, 0]], at('Đà Nẵng'));
+    assert.deepEqual(await names('city=' + encodeURIComponent('ba ria vung tau')), ['Vung Tau 1', 'Vung Tau 2']);
+    assert.deepEqual(await names('city=' + encodeURIComponent('Thạnh Phong')), ['Thanh Phong']);
+    assert.equal((await names('city=TP')).length, 4);
+    const cities = (await request('/events/cities')).body.cities.map(city => city.name);
+    assert.equal(cities.filter(name => name.startsWith('Bà Rịa')).length, 1);
+  });
+
+  it('giải dữ liệu cũ thiếu mốc đăng ký: thẻ ghi "đã đóng" thì bộ lọc "đã đóng" cũng có nó', async () => {
+    const { registrationPhase } = await import('../src/lib/eventPhase.js');
+    const odd = await race('Thieu moc', [[5, 0]]);
+    await Event.collection.updateOne({ _id: odd._id }, { $unset: { 'dateInfo.registrationEnd': '' } });
+    const card = (await request('/events?finished=include')).body.events.find(event => event.name === 'Thieu moc');
+    assert.equal(registrationPhase(card).key, 'closed');
+    assert.deepEqual(await names('phase=closed'), ['Thieu moc']);
+  });
+
+  it('tháng năm 0099 không bị hiểu thành 1999', async () => {
+    assert.equal((await rejected('month=0099-05')).code, 'INVALID_QUERY');
+  });
+});

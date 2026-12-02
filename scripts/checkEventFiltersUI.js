@@ -22,7 +22,7 @@ const base = process.env.WEB_TEST_URL || 'http://localhost:3000';
     await chip('10K').click();
     await expect.poll(() => search().get('distance')).toBe('10k');
     await expect(chip('10K')).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.getByRole('button', { name: 'Bỏ lọc 10K' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Bỏ lọc 10K' })).toBeVisible();
 
     // Chọn thành phố từ danh sách; số giải cập nhật trong vùng role=status.
     await chip('Tất cả').click();
@@ -40,11 +40,29 @@ const base = process.env.WEB_TEST_URL || 'http://localhost:3000';
     await expect(input).toBeFocused();
 
     // Bỏ một điều kiện: focus chuyển sang nút kế bên trong dải, không rơi về đầu trang.
-    await page.getByRole('button', { name: 'Bỏ lọc “ha”' }).click();
+    await page.getByRole('link', { name: 'Bỏ lọc “ha”' }).click();
     await expect.poll(() => search().get('search')).toBe(null);
-    await expect(page.getByRole('button', { name: 'Bỏ lọc ' + firstCity })).toBeFocused();
-    await page.getByRole('button', { name: 'Xóa tất cả' }).click();
+    await expect(page.getByRole('link', { name: 'Bỏ lọc ' + firstCity })).toBeFocused();
+    await page.getByRole('link', { name: 'Xóa tất cả' }).click();
     await expect.poll(() => page.url()).toBe(base + '/events');
+
+    // Bấm Lùi quay về bộ lọc trước (đổi nút là một mục lịch sử), không văng khỏi trang giải.
+    await chip('5K').click();
+    await expect.poll(() => search().get('distance')).toBe('5k');
+    await chip('10K').click();
+    await expect.poll(() => search().get('distance')).toBe('10k');
+    await page.goBack();
+    await expect.poll(() => search().get('distance')).toBe('5k');
+    await expect(chip('5K')).toHaveAttribute('aria-pressed', 'true');
+    await page.getByRole('link', { name: 'Xóa tất cả' }).click();
+    await expect.poll(() => page.url()).toBe(base + '/events');
+
+    // 0 kết quả: bấm "Bỏ lọc …" thì danh sách quay lại và focus không rơi về đầu trang.
+    await input.fill('zzkhongcogiainao');
+    await expect(page.locator('.event-empty')).toBeVisible();
+    await page.locator('.event-empty').getByRole('link', { name: /^Bỏ lọc/ }).click();
+    await expect.poll(() => search().get('search')).toBe(null);
+    assert.notEqual(await page.evaluate(() => document.activeElement?.tagName), 'BODY', 'focus rơi về body sau khi bỏ lọc');
 
     // Không có từ khóa thì ô sắp xếp không có "Phù hợp nhất".
     assert.deepEqual(await page.locator('#event-sort option').allTextContents(), ['Ngày chạy gần nhất', 'Mới đăng gần đây']);
@@ -59,6 +77,11 @@ const base = process.env.WEB_TEST_URL || 'http://localhost:3000';
     await page.keyboard.press('Escape');
     await expect(sheet).toBeHidden();
     await expect(trigger).toBeFocused();
+    // Chạm nền tối (ngoài bảng) thì đóng; nút cự ly trong bảng có viền rõ.
+    await trigger.click();
+    assert.ok(await sheet.locator('.event-distance-chip').first().evaluate(node => parseFloat(getComputedStyle(node).borderTopWidth) >= 1), 'nút cự ly trong bảng trượt mất viền');
+    await page.mouse.click(195, 8);
+    await expect(sheet).toBeHidden();
     await trigger.click();
     await sheet.locator('.event-distance-chip', { hasText: '21K' }).click();
     assert.equal(search().get('distance'), null, 'trong bảng trượt chưa áp dụng ngay');
@@ -77,9 +100,12 @@ const base = process.env.WEB_TEST_URL || 'http://localhost:3000';
     await expect(noJs.locator('.event-filter-panel')).toBeVisible();
     await noJs.locator('.event-filter-panel .event-distance-chip', { hasText: '10K' }).click();
     await noJs.waitForURL(url => url.searchParams.get('distance') === '10k');
+    // Không có JavaScript vẫn bỏ được một điều kiện trong dải "Đang lọc".
+    await noJs.getByRole('link', { name: 'Bỏ lọc 10K' }).click();
+    await noJs.waitForURL(url => !url.searchParams.get('distance'));
     await plain.close();
 
     if (errors.length) throw new Error('Lỗi trang: ' + errors.join(' | '));
-    console.log('PASS: link cũ ?distance=21 sáng nút 21K, nút cự ly áp dụng ngay, chọn thành phố từ danh sách, từ khóa áp dụng sau khi ngừng gõ và giữ focus, bỏ một điều kiện chuyển focus đúng chỗ, sắp xếp không có "Phù hợp nhất" khi chưa có từ khóa, điện thoại 390px mở/đóng bảng lọc bằng Esc trả focus, "Xem N giải" mới áp dụng, không cuộn ngang, không có JavaScript vẫn lọc được.');
+    console.log('PASS: link cũ ?distance=21 sáng nút 21K, nút cự ly áp dụng ngay, chọn thành phố từ danh sách, từ khóa áp dụng sau khi ngừng gõ và giữ focus, bỏ một điều kiện chuyển focus đúng chỗ, sắp xếp không có "Phù hợp nhất" khi chưa có từ khóa, điện thoại 390px mở/đóng bảng lọc bằng Esc trả focus, "Xem N giải" mới áp dụng, không cuộn ngang, không có JavaScript vẫn lọc và bỏ lọc được, Lùi trang về bộ lọc trước, 0 kết quả bỏ lọc giữ focus, chạm nền tối đóng bảng, nút trong bảng có viền.');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exit(1); });

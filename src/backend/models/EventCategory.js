@@ -37,6 +37,8 @@ const eventCategorySchema = new mongoose.Schema(
 eventCategorySchema.index({ eventId: 1, code: 1 }, { unique: true });
 // Bộ lọc giải (P31) tìm cự ly theo quãng đường và giá rồi lấy eventId: index này cho distinct đọc hết từ index.
 eventCategorySchema.index({ distance: 1, price: 1, eventId: 1 });
+// Lọc chỉ theo giá (không chọn cự ly) cũng đọc từ index.
+eventCategorySchema.index({ price: 1, eventId: 1 });
 
 module.exports =
   mongoose.models.EventCategory ||

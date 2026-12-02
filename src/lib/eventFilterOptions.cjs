@@ -4,8 +4,8 @@
 const DISTANCE_GROUPS = Object.freeze({
   '5k': Object.freeze({ label: '5K', min: 0, max: 7 }),
   '10k': Object.freeze({ label: '10K', min: 7, max: 20 }),
-  half: Object.freeze({ label: 'Half 21K', min: 20, max: 22.5 }),
-  full: Object.freeze({ label: 'Full 42K', min: 41, max: 43.5 }),
+  half: Object.freeze({ label: '21K Half', min: 20, max: 22.5 }),
+  full: Object.freeze({ label: '42K Full', min: 41, max: 43.5 }),
   ultra: Object.freeze({ label: 'Ultra (trên 42K)', min: 43.5 }),
   other: Object.freeze({ label: 'Khác', min: 22.5, max: 41 }),
 });

@@ -19,7 +19,7 @@ const VALID = {
   distance: value => Object.hasOwn(DISTANCE_GROUPS, value),
   distanceMin: value => NUMBER.test(value),
   distanceMax: value => NUMBER.test(value),
-  month: value => /^\d{4}-(0[1-9]|1[0-2])$/.test(value),
+  month: value => /^(19\d{2}|[2-9]\d{3})-(0[1-9]|1[0-2])$/.test(value),
   price: value => Object.hasOwn(PRICE_BUCKETS, value),
   phase: value => Object.hasOwn(PHASE_LABELS, value),
   finished: value => value === 'include',
@@ -45,7 +45,9 @@ export function normalizeEventQuery(params = {}) {
   for (const key of [...FILTER_KEYS, 'page', 'range']) {
     let value = params[key];
     if (Array.isArray(value)) { value = value[0]; changed = true; }
-    if (typeof value !== 'string' || !value.trim()) continue;
+    if (typeof value !== 'string') continue;
+    // Form không JavaScript gửi cả ô để trống (?search=&phase=): bỏ đi và chuyển về URL sạch.
+    if (!value.trim()) { changed = true; continue; }
     if (value !== value.trim()) changed = true;
     query[key] = value.trim();
   }
@@ -62,6 +64,10 @@ export function normalizeEventQuery(params = {}) {
   }
   for (const [key, valid] of Object.entries(VALID)) {
     if (query[key] !== undefined && !valid(query[key])) { delete query[key]; changed = true; }
+  }
+  // Khoảng km ngược hoặc rỗng (10 đến 5) thì API từ chối và trang sẽ lỗi: gỡ cả hai.
+  if (query.distanceMin && query.distanceMax && Number(query.distanceMax) <= Number(query.distanceMin)) {
+    delete query.distanceMin; delete query.distanceMax; changed = true;
   }
   if (query.distance && (query.distanceMin || query.distanceMax)) {
     delete query.distanceMin; delete query.distanceMax; changed = true;
@@ -114,7 +120,7 @@ export function activeFilters(query) {
   if (query.month) items.push({ key: 'month', label: monthLabel(query.month) });
   if (query.price) items.push({ key: 'price', label: PRICE_BUCKETS[query.price].label });
   if (query.phase) items.push({ key: 'phase', label: PHASE_LABELS[query.phase] });
-  if (query.finished) items.push({ key: 'finished', label: 'Gồm giải đã kết thúc' });
+  if (query.finished) items.push({ key: 'finished', label: 'Gồm giải đã diễn ra' });
   return items;
 }
 

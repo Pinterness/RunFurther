@@ -1,5 +1,6 @@
 'use client';
 import Form from 'next/form';
+import Link from 'next/link';
 import { useEffect, useRef, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { Check, Search, SlidersHorizontal, X } from 'lucide-react';
@@ -16,7 +17,7 @@ const DISTANCES = [
   ['half', '21K', 'Half'],
   ['full', '42K', 'Full'],
   ['ultra', 'Ultra', 'trên 42K'],
-  ['other', 'Khác', '25 – 40K'],
+  ['other', 'Khác', '23 – 40K'],
 ];
 const SEARCH_DELAY_MS = 400;
 
@@ -51,7 +52,7 @@ function FilterFields({ values, onChange, cities, months, idPrefix, named }) {
           return <button key={key || 'all'} type="submit" {...(named ? { name: 'distance', value: key } : {})} aria-pressed={pressed}
             className="event-distance-chip" onClick={event => { event.preventDefault(); onChange('distance', key); }}>
             {pressed && <Check className="event-distance-check" size={14} strokeWidth={2.5} aria-hidden="true" />}
-            <b>{figure}</b><small>{note}</small>
+            <b>{figure}</b>{' '}<small>{note}</small>
           </button>;
         })}
       </div>
@@ -70,7 +71,7 @@ function FilterFields({ values, onChange, cities, months, idPrefix, named }) {
       </label>
       <label htmlFor={idPrefix + 'month'}>Tháng chạy
         <select {...field('month')}>
-          <option value="">Mọi thời gian</option>
+          <option value="">Mọi tháng</option>
           {months.map(month => <option key={month.value} value={month.value}>{month.label}</option>)}
         </select>
       </label>
@@ -80,7 +81,7 @@ function FilterFields({ values, onChange, cities, months, idPrefix, named }) {
           {Object.entries(PRICE_BUCKETS).map(([key, bucket]) => <option key={key} value={key}>{bucket.label}</option>)}
         </select>
       </label>
-      <label htmlFor={idPrefix + 'phase'}>Đăng ký
+      <label htmlFor={idPrefix + 'phase'}>Trạng thái đăng ký
         <select {...field('phase')}>
           <option value="">Mọi trạng thái</option>
           {Object.entries(PHASE_LABELS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
@@ -90,7 +91,7 @@ function FilterFields({ values, onChange, cities, months, idPrefix, named }) {
     <label className="event-finished-toggle" htmlFor={idPrefix + 'finished'}>
       <input id={idPrefix + 'finished'} type="checkbox" {...(named ? { name: 'finished', value: 'include' } : {})}
         checked={values.finished === 'include'} onChange={event => onChange('finished', event.target.checked ? 'include' : '')} />
-      Hiện cả giải đã kết thúc
+      Hiện cả giải đã diễn ra
     </label>
   </>;
 }
@@ -126,9 +127,12 @@ export default function EventFilters({ query, cities = [], months = [], total = 
   }, [queryKey]);
   useEffect(() => () => clearTimeout(searchTimer.current), []);
 
-  function apply(next) {
+  // Đổi nút, ô chọn, bỏ điều kiện: thêm một mục lịch sử để bấm Lùi quay về bộ lọc trước. Gõ từ khóa thì thay mục hiện
+  // tại, để mỗi lần dừng gõ không tạo thêm một mục.
+  function apply(next, { replace = false } = {}) {
     clearTimeout(searchTimer.current);
-    startTransition(() => router.replace(eventsHref({ ...next, page: '' }), { scroll: false }));
+    const href = eventsHref({ ...next, page: '' });
+    startTransition(() => (replace ? router.replace(href, { scroll: false }) : router.push(href, { scroll: false })));
   }
   const change = (key, value) => {
     const next = withValue(values, key, value);
@@ -139,12 +143,14 @@ export default function EventFilters({ query, cities = [], months = [], total = 
     const next = withValue(values, 'search', value);
     setValues(next);
     clearTimeout(searchTimer.current);
-    searchTimer.current = setTimeout(() => apply(next), SEARCH_DELAY_MS);
+    searchTimer.current = setTimeout(() => apply(next, { replace: true }), SEARCH_DELAY_MS);
   }
   function remove(key, index) {
     focusAfterRemove.current = index;
     apply(withoutFilter(query, key));
   }
+  const removeLink = (filter, index, props) => <Link href={eventsHref(withoutFilter(query, filter.key))} scroll={false}
+    onClick={event => { event.preventDefault(); remove(filter.key, index); }} {...props} />;
 
   // Bảng trượt trên điện thoại: chỉnh nháp, số giải cập nhật trực tiếp, bấm "Xem" mới áp dụng (kết quả bị bảng che).
   function openSheet() {
@@ -187,6 +193,11 @@ export default function EventFilters({ query, cities = [], months = [], total = 
         </label>
         <button className="button-dark" type="submit">Tìm</button>
       </div>
+      <div className="event-filter-panel">
+        <FilterFields values={values} onChange={change} cities={cities} months={months} idPrefix="event-" named />
+        {/* Không có JavaScript: nút gửi ngay dưới các ô lọc, khỏi phải cuộn lên ô từ khóa. */}
+        <button className="button-dark event-filter-apply" type="submit">Áp dụng bộ lọc</button>
+      </div>
       <div className="event-filter-bar">
         <button type="button" className="event-filter-trigger quiet-button" aria-haspopup="dialog" onClick={openSheet}>
           <SlidersHorizontal size={18} strokeWidth={1.5} aria-hidden="true" />Bộ lọc{filterCount > 0 && ` (${filterCount})`}
@@ -197,22 +208,30 @@ export default function EventFilters({ query, cities = [], months = [], total = 
           </select>
         </label>
       </div>
-      <div className="event-filter-panel">
-        <FilterFields values={values} onChange={change} cities={cities} months={months} idPrefix="event-" named />
-      </div>
     </Form>
 
     <div className="event-results-bar">
       {filters.length > 0 && <div className="event-active" ref={stripRef} role="group" aria-label="Điều kiện đang lọc">
         <span className="event-active-title">Đang lọc</span>
-        {filters.map((filter, index) => <button key={filter.key} type="button" data-remove className="event-active-chip"
-          aria-label={'Bỏ lọc ' + filter.label} onClick={() => remove(filter.key, index)}>{filter.label}<X size={14} strokeWidth={2} aria-hidden="true" /></button>)}
-        <button type="button" className="event-active-clear" onClick={() => { focusAfterRemove.current = 0; apply({}); }}>Xóa tất cả</button>
+        {filters.map((filter, index) => <span key={filter.key}>{removeLink(filter, index, { 'data-remove': true, className: 'event-active-chip',
+          'aria-label': 'Bỏ lọc ' + filter.label, children: <>{filter.label}<X size={14} strokeWidth={2} aria-hidden="true" /></> })}</span>)}
+        <Link href="/events" scroll={false} className="event-active-clear" onClick={event => { event.preventDefault(); focusAfterRemove.current = 0; apply({}); }}>Xóa tất cả</Link>
       </div>}
-      <p className="event-results-count" role="status" tabIndex={-1} ref={countRef}>{isPending ? 'Đang tìm…' : `${total} giải phù hợp`}</p>
+      {/* Dòng đếm nhìn thấy (nhận focus khi bỏ điều kiện cuối); trình đọc màn hình chỉ đọc vùng status ẩn khi đã có số. */}
+      <p className="event-results-count" tabIndex={-1} ref={countRef}>{isPending ? 'Đang tìm…' : `${total} giải phù hợp`}</p>
+      <span className="sr-only" role="status">{isPending ? '' : `${total} giải phù hợp`}</span>
     </div>
 
-    <dialog className="event-filter-sheet" ref={sheetRef} aria-labelledby="event-sheet-title">
+    {total === 0 && <div className="event-empty">
+      <h2>Chưa có giải nào khớp các điều kiện này.</h2>
+      {filters.length > 0
+        ? <><p>Thử bỏ bớt một điều kiện:</p><ul>{filters.map((filter, index) => <li key={filter.key}>{removeLink(filter, index, { className: 'quiet-button', children: 'Bỏ lọc ' + filter.label })}</li>)}</ul></>
+        : <p>Hiện chưa có giải nào sắp diễn ra. <Link href="/events?finished=include">Xem các giải đã diễn ra</Link></p>}
+    </div>}
+
+    {/* Chạm vào nền tối (ngoài bảng) thì đóng, như thói quen trên điện thoại. */}
+    <dialog className="event-filter-sheet" ref={sheetRef} aria-labelledby="event-sheet-title"
+      onClick={event => { if (event.target === sheetRef.current) sheetRef.current.close(); }}>
       <div className="event-sheet-head">
         <h2 id="event-sheet-title">Bộ lọc</h2>
         <button type="button" className="event-sheet-close" aria-label="Đóng bộ lọc" onClick={() => sheetRef.current?.close()}><X size={20} strokeWidth={1.75} aria-hidden="true" /></button>
@@ -221,8 +240,9 @@ export default function EventFilters({ query, cities = [], months = [], total = 
         <FilterFields values={sheet} onChange={(key, value) => setSheet(withValue(sheet, key, value))} cities={cities} months={months} idPrefix="event-sheet-" />
       </div>
       <div className="event-sheet-actions">
-        <button type="button" className="quiet-button" onClick={() => setSheet(pick({ search: sheet.search, sort: sheet.sort }))}>Xóa bộ lọc</button>
+        <button type="button" className="quiet-button" onClick={() => setSheet(pick({ search: sheet.search, sort: sheet.sort }))}>Bỏ chọn tất cả</button>
         <button type="button" className="button-dark" onClick={applySheet}>Xem {sheetTotal} giải</button>
+        <span className="sr-only" role="status">{sheetTotal} giải phù hợp</span>
       </div>
     </dialog>
   </>;

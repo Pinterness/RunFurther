@@ -31,7 +31,7 @@ async function listCities(req, res, next) {
     assert(finished === undefined || finished === 'include', 400, 'Tham số finished không hợp lệ.', 'INVALID_QUERY');
     const filter = { ...availableEvent, status: { $in: PUBLIC_EVENT_STATUSES } };
     if (finished !== 'include') {
-      filter['dateInfo.raceDate'] = { $gte: new Date() };
+      filter['dateInfo.raceDate'] = { $gt: new Date() };
       filter.status = { $in: PUBLIC_EVENT_STATUSES.filter(status => status !== 'COMPLETED') };
     }
     const rows = await Event.aggregate([{ $match: filter }, { $group: { _id: '$location.city', count: { $sum: 1 } } }]);
@@ -73,7 +73,8 @@ async function listEvents(req, res, next) {
     if (phase) (filter.$and ||= []).push(phase);
     const upcomingOnly = req.query.upcoming === 'true' || (req.query.upcoming !== 'false' && !hasKeyword && finished !== 'include' && !phase);
     if (upcomingOnly) {
-      filter['dateInfo.raceDate'] = { $gte: now };
+      // Cùng một luật "đã xong" với registrationPhase: raceDate <= now là đã diễn ra.
+      filter['dateInfo.raceDate'] = { $gt: now };
       filter.status = { $in: PUBLIC_EVENT_STATUSES.filter(status => status !== 'COMPLETED') };
     }
     const conditions = searchConditions(req.query.search);
@@ -81,8 +82,8 @@ async function listEvents(req, res, next) {
     // Thành phố so theo khóa chuẩn hóa ("HCM" khớp "TP. Hồ Chí Minh"), rồi lọc bằng đúng các tên gốc trong DB (L4).
     const city = singleParam(req.query, 'city');
     if (city !== undefined) {
-      const names = await Event.distinct('location.city', { ...availableEvent, status: { $in: PUBLIC_EVENT_STATUSES } });
-      (filter.$and ||= []).push({ 'location.city': { $in: matchingCityNames(city, names) } });
+      const names = matchingCityNames(city, await Event.distinct('location.city', { ...availableEvent, status: { $in: PUBLIC_EVENT_STATUSES } }));
+      if (names) (filter.$and ||= []).push({ 'location.city': { $in: names } });
     }
     // Form cũ luôn gửi sort=relevance; không có từ khóa thì "phù hợp nhất" vô nghĩa nên sắp theo ngày.
     const requested = singleParam(req.query, 'sort');
@@ -95,8 +96,9 @@ async function listEvents(req, res, next) {
     if (raceMonth) (filter.$and ||= []).push({ 'dateInfo.raceDate': raceMonth });
 
     // Giải chưa diễn ra trước (ngày gần nhất trước), giải đã xong sau (mới xong trước): khóa raceKey đổi dấu theo nhóm.
-    const isFinished = { $or: [{ $eq: ['$status', 'COMPLETED'] }, { $lt: ['$dateInfo.raceDate', now] }] };
-    const raceTime = { $toLong: '$dateInfo.raceDate' };
+    const isFinished = { $or: [{ $eq: ['$status', 'COMPLETED'] }, { $lte: ['$dateInfo.raceDate', now] }] };
+    // $convert thay $toLong: một giải dữ liệu bẩn (ngày lưu dạng chuỗi) không được làm cả danh sách lỗi 500.
+    const raceTime = { $convert: { input: '$dateInfo.raceDate', to: 'long', onError: null, onNull: null } };
     const sort = order === 'newest' ? {createdAt:-1,_id:1} : order === 'relevance' ? {searchScore:-1,finishedRank:1,raceKey:1,_id:1} : {finishedRank:1,raceKey:1,_id:1};
     const [result] = await Event.aggregate([
       {$match:filter},
