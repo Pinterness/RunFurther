@@ -125,11 +125,15 @@ async function assertReviewScope(payment, { eventId, reviewerRole }, session) {
 async function approveBookingPayment(payment, { bankReference }, session) {
   const booking = await Booking.findById(payment.bookingId).session(session);
   assert(
-    booking && booking.status === 'HOLD' && booking.finalAmount === payment.amount,
+    booking && ['HOLD', 'EXPIRED'].includes(booking.status) && booking.finalAmount === payment.amount,
     409,
-    'Booking unavailable; reconcile or refund this transfer manually.',
+    'Đơn không còn chờ thanh toán. Hãy đối soát hoặc hoàn tiền tay cho khoản chuyển này.',
+    ERROR_CODES.BOOKING_UNAVAILABLE,
   );
-  return completeBooking(payment.bookingId, payment.userId, 'VIETQR', session, bankReference);
+  // Người chạy chỉ gửi được yêu cầu đối soát khi đơn còn hạn (confirmBooking kiểm), và SePay tạo yêu cầu ngay lúc giữ
+  // chỗ, nên giờ tạo yêu cầu nằm trong hạn giữ chỗ. Dùng nó làm giờ đã trả: chủ giải duyệt sau 10 phút vẫn cấp được vé
+  // theo đường chuyển khoản đến chậm (còn suất thì giành lại, hết suất thì báo để hoàn tiền).
+  return completeBooking(payment.bookingId, payment.userId, 'VIETQR', session, bankReference, payment.createdAt);
 }
 
 // One approver per payment kind (Strategy): a new kind adds an entry instead of another branch.

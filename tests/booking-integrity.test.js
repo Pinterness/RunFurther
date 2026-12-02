@@ -238,11 +238,18 @@ describe('Task 4 · Bảng kết quả xếp hạng trong từng cự ly', () =>
 
 describe('Task 5 · Trạng thái giải chỉ đi theo các bước hợp lệ', () => {
   const patchStatus = (f, status, extra = {}) => request('/admin/events/' + f.event._id, { method: 'PATCH', as: f.owner, body: { status, ...extra } });
+  // Ngày đua đã qua (ghi thẳng DB để bỏ qua bước kiểm lịch của form).
+  const raceIsOver = f => Event.updateOne({ _id: f.event._id }, { $set: { 'dateInfo.raceDate': new Date(Date.now() - DAY), 'dateInfo.registrationEnd': new Date(Date.now() - 2 * DAY), 'dateInfo.registrationStart': new Date(Date.now() - 3 * DAY) } });
 
   it('đi đủ vòng đời DRAFT → PUBLISHED → mở → đóng → mở lại → kết thúc', async () => {
     const f = await openEvent();
     await Event.updateOne({ _id: f.event._id }, { status: 'DRAFT' });
-    for (const status of ['PUBLISHED', 'REGISTRATION_OPEN', 'REGISTRATION_CLOSED', 'REGISTRATION_OPEN', 'COMPLETED']) {
+    for (const status of ['PUBLISHED', 'REGISTRATION_OPEN', 'REGISTRATION_CLOSED', 'REGISTRATION_OPEN']) {
+      const response = await patchStatus(f, status);
+      assert.equal(response.status, 200, status + ' → ' + JSON.stringify(response.body));
+    }
+    await raceIsOver(f);
+    for (const status of ['COMPLETED']) {
       const response = await patchStatus(f, status);
       assert.equal(response.status, 200, status + ' → ' + JSON.stringify(response.body));
     }
@@ -256,6 +263,7 @@ describe('Task 5 · Trạng thái giải chỉ đi theo các bước hợp lệ'
       assert.equal(response.body.code, ERROR_CODES.EVENT_STATUS_INVALID);
       assert.deepEqual(response.body.details.allowed, ['REGISTRATION_CLOSED', 'COMPLETED', 'CANCELLED']);
     }
+    await raceIsOver(f);
     assert.equal((await patchStatus(f, 'COMPLETED')).status, 200);
     for (const status of ['REGISTRATION_OPEN', 'REGISTRATION_CLOSED', 'CANCELLED']) {
       assert.equal((await patchStatus(f, status)).status, 409, status);
@@ -509,5 +517,103 @@ describe('Soát chuyên gia P23', () => {
     const response = await request('/admin/events/' + f.event._id, { method: 'PATCH', as: f.owner, body: { status: 'REGISTRATION_OPEN' } });
     assert.equal(response.status, 409);
     assert.match(response.body.message, /tải lại trang/);
+  });
+});
+
+describe('Soát chuyên gia P23 · vòng 2', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const bookingService = require('../src/backend/services/bookingService');
+  const BibCounter = require('../src/backend/models/BibCounter');
+
+  async function manualTicket(f, bibNumber, extra = {}) {
+    const runner = await createUser();
+    seq += 1;
+    return Registration.create({
+      userId: runner.id, eventId: f.event._id, categoryId: f.category._id, bibNumber, qrToken: 'RF-vong2-' + seq, status: 'CONFIRMED',
+      runnerProfile: { fullName: 'Vé tay ' + seq, email: 'vong2' + seq + '@test.local', phone: '0900000000', gender: 'Nam' },
+      payment: { bookingId: new mongoose.Types.ObjectId(), paidAmount: 0 }, ...extra,
+    });
+  }
+
+  it('1 · một đơn có categoryId hỏng không làm dừng việc nhả chỗ và giữ chỗ', async () => {
+    const broken = await openEvent(), other = await openEvent(), runner = await createUser({ balance: 1000000 });
+    await Booking.collection.insertOne({ orderCode: 'RUNHONG' + Date.now(), userId: new mongoose.Types.ObjectId(), eventId: broken.event._id, categoryId: { code: '21K' },
+      status: 'HOLD', expiresAt: new Date(Date.now() - 3600000), price: 0, totalAmount: 0, finalAmount: 0, runnerInfo: runnerInfo, createdAt: new Date(Date.now() - 7200000) });
+    const held = await hold(runner, other);
+    await Booking.updateOne({ _id: held.body.booking._id }, { $set: { expiresAt: new Date(Date.now() - 60000) } });
+    const report = await bookingService.expireBookings();
+    assert.ok(report.inconsistent >= 1);
+    assert.equal((await Booking.findById(held.body.booking._id)).status, 'EXPIRED');
+    const next = await hold(await createUser({ balance: 1000000 }), broken);
+    assert.equal(next.status, 201, JSON.stringify(next.body));
+  });
+
+  it('2 · chỉ kết thúc giải được sau ngày đua', async () => {
+    const f = await openEvent();
+    const early = await request('/admin/events/' + f.event._id, { method: 'PATCH', as: f.owner, body: { status: 'COMPLETED' } });
+    assert.equal(early.status, 409);
+    assert.equal(early.body.code, ERROR_CODES.EVENT_STATUS_INVALID);
+    assert.equal((await Event.findById(f.event._id)).status, 'REGISTRATION_OPEN');
+  });
+
+  it('3 · chủ giải duyệt chuyển khoản sau khi đơn đã hết 10 phút giữ chỗ vẫn cấp được vé', async () => {
+    const f = await openEvent(), runner = await createUser();
+    const held = await hold(runner, f, 'VIETQR');
+    const sent = await request('/bookings/' + held.body.booking._id + '/confirm', { method: 'POST', as: runner, body: { paymentMethod: 'VIETQR' } });
+    assert.equal(sent.status, 202, JSON.stringify(sent.body));
+    // Dòng thời gian thật: đơn tạo 20 phút trước, người chạy gửi yêu cầu lúc 15 phút trước, đơn hết hạn 10 phút trước.
+    const now = Date.now();
+    await Booking.collection.updateOne({ _id: new mongoose.Types.ObjectId(held.body.booking._id) }, { $set: { createdAt: new Date(now - 1200000), expiresAt: new Date(now - 600000) } });
+    await mongoose.connection.collection('paymentrequests').updateOne({ _id: new mongoose.Types.ObjectId(sent.body.paymentRequest._id) }, { $set: { createdAt: new Date(now - 900000) } });
+    await bookingService.expireBookings();
+    assert.equal((await Booking.findById(held.body.booking._id)).status, 'EXPIRED');
+    const review = await request('/admin/events/' + f.event._id + '/payments/' + sent.body.paymentRequest._id + '/review', {
+      method: 'POST', as: f.owner, body: { status: 'APPROVED', bankReference: 'CK-DUYET-MUON-' + Date.now() },
+    });
+    assert.equal(review.status, 200, JSON.stringify(review.body));
+    assert.equal(await Registration.countDocuments({ userId: runner.id, eventId: f.event._id }), 1);
+  });
+
+  it('4 · màn đối soát SePay có nhãn cho mọi lý do mới', () => {
+    const source = fs.readFileSync(path.join(__dirname, '../src/components/site/SepayReceipts.jsx'), 'utf8');
+    for (const code of ['ALREADY_REGISTERED', 'BIB_UNAVAILABLE', 'EVENT_UNAVAILABLE', 'DUPLICATE_RECORD']) assert.match(source, new RegExp(code + ':'), code);
+  });
+
+  it('5 · gỡ index cũ eventId_1_categoryId_1 của bibcounters', async () => {
+    await BibCounter.collection.createIndex({ eventId: 1, categoryId: 1 }, { name: 'eventId_1_categoryId_1' });
+    assert.equal(await BibCounter.dropLegacyIndexes(), true);
+    assert.ok(!(await BibCounter.collection.indexes()).some(index => index.name === 'eventId_1_categoryId_1'));
+    assert.equal(await BibCounter.dropLegacyIndexes(), false);
+  });
+
+  it('6 · trang kết quả vẫn chạy khi index mới chưa được tạo', async () => {
+    const f = await openEvent();
+    await manualTicket(f, '21K-0001', { finishResult: { chipTime: '1:30:00' } });
+    await Registration.collection.dropIndex('eventId_1_categoryId_1');
+    try {
+      assert.equal((await request('/events/' + f.event.slug + '/results')).status, 200);
+    } finally {
+      await Registration.collection.createIndex({ eventId: 1, categoryId: 1 });
+    }
+  });
+
+  it('7 · BIB gán tay 7 chữ số không làm kẹt tiền tố', async () => {
+    const f = await openEvent(), runner = await createUser({ balance: 1000000 });
+    for (const bib of ['21K-0001', '21K-999999', '21K-1000000']) await manualTicket(f, bib);
+    const paid = await pay(runner, (await hold(runner, f)).body.booking._id);
+    assert.equal(paid.status, 200, JSON.stringify(paid.body));
+    assert.equal(paid.body.bibNumber, '21K-1000001');
+  });
+
+  it('8 · điểm danh trả số điện thoại đã che; tìm kết quả bằng chữ gõ tổ hợp vẫn ra', async () => {
+    const f = await openEvent();
+    const ticket = await manualTicket(f, '21K-0001', { runnerProfile: { fullName: 'Phương Anh', email: 'pa@test.local', phone: '0911222333', gender: 'Nữ' }, finishResult: { chipTime: '1:30:00' } });
+    const desk = await EventAccount.create({ eventId: f.event._id, employeeName: 'Quầy', accountType: 'CHECKIN', loginCode: 'QUAYV2' + (++seq), createdBy: f.owner.id });
+    const checked = await request('/staff/events/' + f.event._id + '/checkin', { method: 'POST', headers: { 'x-login-code': desk.loginCode }, body: { qrToken: ticket.qrToken } });
+    assert.equal(checked.status, 200, JSON.stringify(checked.body));
+    assert.equal(checked.body.registration.runnerProfile.phone, '09••••••33');
+    const found = await request('/events/' + f.event.slug + '/results?search=' + encodeURIComponent('Phương'.normalize('NFD')));
+    assert.equal(found.body.results.length, 1);
   });
 });

@@ -156,7 +156,8 @@ async function listResults(req, res, next) {
     const limit = parsePositiveInteger(req.query.limit, 20, 100);
     // Cự ly dài đứng trước; trong mỗi cự ly xếp theo hạng.
     const categories = await EventCategory.find({ eventId: event._id }).select('name code distance').sort({ distance: -1, code: 1 }).lean();
-    const search = typeof req.query.search === 'string' ? escapeRegex(req.query.search.trim().slice(0, 120)) : '';
+    // Chuẩn hóa NFC như tên đã lưu, để chữ có dấu gõ kiểu tổ hợp vẫn tìm ra.
+    const search = typeof req.query.search === 'string' ? escapeRegex(req.query.search.normalize('NFC').trim().slice(0, 120)) : '';
     // chipTime đã được lọc đúng dạng H:MM:SS ở $match, nên tách ra giây an toàn.
     const part = index => ({ $toInt: { $arrayElemAt: [{ $split: ['$finishResult.chipTime', ':'] }, index] } });
     const [facet] = await Registration.aggregate([
@@ -177,8 +178,7 @@ async function listResults(req, res, next) {
           { $project: { rank: 1, bibNumber: 1, categoryId: 1, fullName: '$runnerProfile.fullName', gender: '$runnerProfile.gender', chipTime: '$finishResult.chipTime', gunTime: '$finishResult.gunTime' } }],
         total: [{ $count: 'count' }],
       } },
-    // Lúc plan cache còn trống, planner có thể chọn index status_1 và quét vé của mọi giải (soát chuyên gia P23).
-    ]).hint({ eventId: 1, categoryId: 1 });
+    ]);
     const byId = new Map(categories.map(category => [String(category._id), category]));
     const results = facet.rows.map(({ categoryId, _id, ...row }) => ({ ...row, category: byId.get(String(categoryId)) || null }));
     const total = facet.total[0]?.count || 0;

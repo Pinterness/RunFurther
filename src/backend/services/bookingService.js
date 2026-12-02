@@ -6,6 +6,7 @@ const Registration = require('../models/Registration');
 const RunPoints = require('../models/RunPoints');
 const PaymentRequest = require('../models/PaymentRequest');
 const { processPayment } = require('./walletService');
+const mongoose = require('mongoose');
 const transaction = require('./transaction');
 const BibCounter = require('../models/BibCounter');
 const { PAYABLE_EVENT_STATUSES } = require('../../lib/eventStatus.cjs');
@@ -14,25 +15,42 @@ const { assert, escapeRegex } = require('../lib/errors');
 // Vé còn hiệu lực của một người trong giải: luật "một tài khoản một vé mỗi giải" (P23) dựa vào danh sách này.
 const ACTIVE_TICKET_STATUSES = Object.freeze(['CONFIRMED', 'CHECKED_IN', 'KIT_COLLECTED', 'PENDING_TRANSFER']);
 
+const CONNECTION_ERRORS = ['MongoNetworkError', 'MongoNetworkTimeoutError', 'MongoServerSelectionError', 'MongoNotConnectedError'];
+function isConnectionError(error) {
+  return CONNECTION_ERRORS.includes(error?.name) || Boolean(error?.hasErrorLabel?.('TransientTransactionError'));
+}
+
 async function expireBookings({ userId, eventId, bookingId } = {}) {
   // Request handlers release only relevant holds; the background job still sweeps globally.
   const scope = { ...(userId ? { userId } : {}), ...(eventId ? { eventId } : {}), ...(bookingId ? { _id: bookingId } : {}) };
   const expired = await Booking.find({ ...scope, status: 'HOLD', expiresAt: { $lte: new Date() } }).sort({ expiresAt: 1 }).select('_id').limit(500).lean();
-  const report = { expired: 0, inconsistent: 0 };
+  const report = { expired: 0, inconsistent: 0, failed: 0 };
   for (const item of expired) {
-    const outcome = await transaction(async (session) => {
-      const booking = await Booking.findOneAndUpdate({ _id: item._id, status: 'HOLD', expiresAt: { $lte: new Date() } }, { $set: { status: 'EXPIRED' } }, { session, new: true });
-      if (!booking) return null;
-      const category = await EventCategory.findOneAndUpdate({ _id: booking.categoryId, quotaHold: { $gte: 1 } }, { $inc: { quotaHold: -1 } }, { session });
-      return category ? 'released' : 'inconsistent';
-    });
+    let outcome;
+    try {
+      outcome = await transaction(async (session) => {
+        // lean: đơn có categoryId sai kiểu (nhập tay hỏng) vẫn đọc được, không ném lỗi ép kiểu khi dựng document.
+        const booking = await Booking.findOneAndUpdate({ _id: item._id, status: 'HOLD', expiresAt: { $lte: new Date() } }, { $set: { status: 'EXPIRED' } }, { session, new: true, lean: true });
+        if (!booking) return null;
+        if (!mongoose.isObjectIdOrHexString(booking.categoryId)) return 'invalid-category';
+        const category = await EventCategory.findOneAndUpdate({ _id: booking.categoryId, quotaHold: { $gte: 1 } }, { $inc: { quotaHold: -1 } }, { session });
+        return category ? 'released' : 'quota-already-zero';
+      });
+    } catch (error) {
+      // Mất kết nối DB thì ném ra để request báo lỗi ngay. Lỗi dữ liệu của một đơn chỉ được ghi lại, để một đơn hỏng
+      // không chặn việc nhả chỗ các đơn khác (soát chuyên gia P23 vòng 2).
+      if (isConnectionError(error)) throw error;
+      report.failed += 1;
+      console.error(`Không nhả được chỗ của đơn ${item._id}, cần đối soát tay: ${error.name}`);
+      continue;
+    }
     if (outcome === 'released') report.expired += 1;
-    if (outcome === 'inconsistent') {
-      // quotaHold đã về 0 (dữ liệu sửa tay, cự ly bị xóa): suất không còn được giữ, nên chỉ đổi đơn sang hết hạn,
-      // không trừ xuống âm. Trước đây đơn này bị bỏ lại ở HOLD và chặn việc nhả chỗ, giữ chỗ, duyệt chuyển khoản.
-      // Lỗi khác (mất kết nối DB) vẫn ném ra để request báo lỗi ngay thay vì chạy tiếp trên dữ liệu chưa nhả.
+    if (outcome === 'invalid-category' || outcome === 'quota-already-zero') {
+      // Đơn vẫn được đóng (không trừ quotaHold xuống âm) để job không thử lại mãi và không chặn đơn lành.
       report.inconsistent += 1;
-      console.warn(`Đơn ${item._id} hết hạn nhưng quotaHold của cự ly đã về 0; chỉ đổi trạng thái đơn, cần đối soát số suất.`);
+      console.warn(outcome === 'invalid-category'
+        ? `Đơn ${item._id} hết hạn nhưng categoryId sai kiểu; đã đóng đơn, cần trả suất tay cho đúng cự ly.`
+        : `Đơn ${item._id} hết hạn nhưng quotaHold của cự ly đã về 0; đã đóng đơn, cần đối soát số suất.`);
     }
   }
   return report;
@@ -47,8 +65,8 @@ async function nextBibNumber(category, session) {
   const taken = bibNumber => Registration.exists({ eventId: category.eventId, bibNumber }).session(session);
   let counter = await BibCounter.findOneAndUpdate(key, { $inc: { seq: 1 } }, { session, new: true, upsert: true });
   if (!await taken(format(counter.seq))) return format(counter.seq);
-  // BIB cũ dạng 16 ký tự hex có thể toàn chữ số, nên chỉ tính số 4–6 chữ số của định dạng mới.
-  const used = await Registration.find({ eventId: category.eventId, bibNumber: { $regex: '^' + escapeRegex(prefix) + '-\\d{4,6}$' } })
+  // BIB cũ dạng 16 ký tự hex có thể toàn chữ số, nên chỉ tính số 4–15 chữ số của định dạng mới.
+  const used = await Registration.find({ eventId: category.eventId, bibNumber: { $regex: '^' + escapeRegex(prefix) + '-\\d{4,15}$' } })
     .select('bibNumber').session(session).lean();
   const highest = Math.max(counter.seq, ...used.map(row => Number(row.bibNumber.slice(prefix.length + 1))));
   counter = await BibCounter.findOneAndUpdate(key, { $max: { seq: highest + 1 } }, { session, new: true });

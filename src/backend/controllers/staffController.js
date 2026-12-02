@@ -88,6 +88,8 @@ function logisticsAction(kind) {
           await registration.save({ session });
         }
         const safe = await Registration.findById(registration._id).select('bibNumber status runnerProfile.fullName runnerProfile.phone logistics categoryId').populate('categoryId', 'name code distance').session(session).lean();
+        // Che số điện thoại như ô tra cứu (PR #39); phản hồi này hiện ngay trên màn của tình nguyện viên.
+        safe.runnerProfile.phone = maskPhone(safe.runnerProfile.phone);
         return { registration: safe, [kind === 'checkin' ? 'alreadyCheckedIn' : 'alreadyIssued']: duplicate, message: duplicate ? 'Đã thực hiện trước đó.' : 'Thao tác thành công.' };
       });
       res.json(result);

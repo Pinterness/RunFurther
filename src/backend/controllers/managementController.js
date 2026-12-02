@@ -55,6 +55,11 @@ async function updateEvent(req, res, next) {
         throw Object.assign(httpError(409, 'Không chuyển được trạng thái giải theo hướng này. Trạng thái có thể vừa được đổi ở nơi khác, hãy tải lại trang.', errorCodes.EVENT_STATUS_INVALID),
           { details: { from: event.status, allowed: nextEventStatuses(event.status) } });
       }
+      // Kết thúc là trạng thái cuối: bấm nhầm trước ngày đua sẽ khóa điểm danh, phát kit và duyệt chuyển khoản.
+      if (data.status === 'COMPLETED' && event.status !== 'COMPLETED') {
+        assert(new Date(data.dateInfo?.raceDate ?? event.dateInfo.raceDate) <= new Date(), 409,
+          'Chỉ kết thúc giải sau ngày đua. Muốn ngừng bán vé, hãy chọn "Đóng đăng ký".', errorCodes.EVENT_STATUS_INVALID);
+      }
     }
     if (req.body.status === 'REGISTRATION_OPEN' && event.status !== 'REGISTRATION_OPEN') {
       assert(await require('../models/EventCategory').exists({ eventId: event._id, quotaTotal: { $gt: 0 } }), 409, 'Thêm ít nhất một cự ly có số suất trước khi mở đăng ký.');

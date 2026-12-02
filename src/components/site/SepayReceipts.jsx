@@ -13,6 +13,8 @@ const REASONS = {
   USER_INACTIVE: 'Tài khoản người dùng đang khóa', WALLET_INACTIVE: 'Ví đang khóa',
   NO_CAPACITY_FOR_DELAYED_PAYMENT: 'Thông báo đến chậm và giải đã hết chỗ', ORDER_UNAVAILABLE: 'Đơn không đủ điều kiện hoàn tất',
   EVENT_NOT_PAYABLE: 'Giải chưa mở bán, đã hủy hoặc đã kết thúc', EVENT_UNAVAILABLE: 'Giải đang bị ẩn hoặc tạm ngừng',
+  ALREADY_REGISTERED: 'Người chuyển đã có vé giải này, cần hoàn tiền', BIB_UNAVAILABLE: 'Chưa cấp được số BIB, kiểm tra số BIB của cự ly',
+  DUPLICATE_RECORD: 'Trùng dữ liệu khi cấp vé, cần đối soát',
 };
 
 export default function SepayReceipts({ endpoint }) {
