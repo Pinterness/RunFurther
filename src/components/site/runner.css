@@ -201,3 +201,23 @@ button:hover .avatar-orbit { transform:rotate(0deg); }
 .ticket-info .ticket-deadline { display:block; margin-top:4px; color:#7a8470; }
 .ticket-bib .ticket-cancel { margin-top:6px; color:#953619; }.ticket-bib .ticket-cancel:hover { color:#6f2611; }
 .balance-card .balance-locked { max-width:46ch; font-size:12.5px; line-height:1.6; color:#f6dccf; }
+/* P24 · Bảng hoàn tiền của chủ giải: bốn ô số liệu như bảng đối soát, ô chờ hoàn tô vàng khi giải đã hủy, ô tiền chủ
+   giải còn nợ tô đất nung. Giải đã hủy thì cả khung có vạch đất nung bên trái để nổi trên mọi tab. */
+.refund-board { margin:0 0 28px; padding:28px 32px; max-width:960px; background:#fffefa; border:1px solid #d8ddce; border-radius:var(--radius-panel); }
+.refund-board.is-cancelled { border-left:6px solid #ac4c32; background:linear-gradient(90deg,#fff6f0,#fffefa 40%); }
+.refund-board-head { display:flex; justify-content:space-between; align-items:flex-start; gap:16px; }
+.refund-board-head h2 { font-size:24px; letter-spacing:-.03em; }
+.refund-stats { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:1px; margin:20px 0 0; background:#d8ddce; border:1px solid #d8ddce; border-radius:8px; overflow:hidden; font-variant-numeric:tabular-nums; }
+.refund-stats>div { display:flex; flex-direction:column; gap:4px; padding:16px; background:#fffefa; }
+.refund-stats dt { font-size:12px; font-weight:600; letter-spacing:.03em; color:#6c7660; }
+.refund-stats dd { margin:0; font-size:26px; font-weight:600; letter-spacing:-.03em; color:#20241e; }
+.refund-stats small { font-size:12px; line-height:1.5; color:#7a8470; }
+.refund-stats .is-pending { background:#fbf3d9; }.refund-stats .is-pending dd { color:#7a5a07; }
+.refund-stats .is-owed dd { color:#953619; font-size:20px; }
+.refund-action { margin-top:20px; }
+.refund-confirm { margin-top:12px; padding:14px 16px; background:#fff0e9; border-radius:8px; }
+.refund-confirm p { margin:0 0 12px; font-size:13px; line-height:1.7; color:#5d3a2c; }
+.refund-done { margin-top:18px; font-weight:600; color:#244a33; }
+.refund-result { margin-top:16px; font-size:13.5px; line-height:1.7; }.refund-result ul { padding-left:18px; }.refund-result code { font-size:12px; }
+.sepay-receipts .organizer-staff { flex-wrap:wrap; }.sepay-receipts .refund-confirm { flex-basis:100%; }
+@media(max-width:700px) { .refund-board { padding:20px; }.refund-stats { grid-template-columns:repeat(2,minmax(0,1fr)); }.refund-stats dd { font-size:22px; } }
