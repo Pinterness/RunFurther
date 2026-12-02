@@ -131,3 +131,37 @@ describe('Task 1 · Tham số query chỉ nhận giá trị trong danh sách', (
     assert.deepEqual(await names('distance=half&distance=5k'), ['Half']);
   });
 });
+
+describe('Task 2 · Mặc định: giải sắp chạy trước, giải đã xong ẩn đi', () => {
+  const when = (raceOffsetDays, status = 'REGISTRATION_OPEN') => ({ status, dateInfo: {
+    registrationStart: new Date(Date.now() + (raceOffsetDays - 40) * DAY), registrationEnd: new Date(Date.now() + (raceOffsetDays - 5) * DAY), raceDate: new Date(Date.now() + raceOffsetDays * DAY) } });
+  async function season() {
+    await race('Xa nhat', [[5, 0]], when(60));
+    await race('Gan nhat', [[5, 0]], when(3));
+    await race('Da xong hom qua', [[5, 0]], when(-1, 'REGISTRATION_CLOSED'));
+    await race('Ket thuc thang truoc', [[5, 0]], when(-30, 'COMPLETED'));
+  }
+  const ordered = async query => {
+    const response = await request('/events?' + query);
+    assert.equal(response.status, 200, JSON.stringify(response.body));
+    return response.body.events.map(event => event.name);
+  };
+
+  it('L1 · không từ khóa: chỉ giải chưa diễn ra, ngày chạy gần nhất trước', async () => {
+    await season();
+    assert.deepEqual(await ordered(''), ['Gan nhat', 'Xa nhat']);
+    // Form cũ luôn gửi sort=relevance; không có từ khóa thì "phù hợp nhất" vô nghĩa, phải sắp như mặc định.
+    assert.deepEqual(await ordered('sort=relevance'), ['Gan nhat', 'Xa nhat']);
+  });
+
+  it('bật "hiện cả giải đã kết thúc": giải đã xong xếp cuối, mới xong trước', async () => {
+    await season();
+    assert.deepEqual(await ordered('finished=include'), ['Gan nhat', 'Xa nhat', 'Da xong hom qua', 'Ket thuc thang truoc']);
+    assert.equal((await request('/events?finished=yes')).status, 400);
+  });
+
+  it('có từ khóa thì vẫn tìm ra giải đã kết thúc (để xem kết quả)', async () => {
+    await season();
+    assert.deepEqual(await ordered('search=' + encodeURIComponent('ket thuc')), ['Ket thuc thang truoc']);
+  });
+});

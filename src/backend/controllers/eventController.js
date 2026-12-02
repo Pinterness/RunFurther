@@ -1,5 +1,5 @@
 const mongoose = require('mongoose');
-const { words, searchConditions, relevance, categoryConditions, monthRange } = require('../services/eventSearch');
+const { words, searchConditions, relevance, singleParam, categoryConditions, monthRange } = require('../services/eventSearch');
 const { availableEvent } = require('../services/eventPolicy');
 const Event = require("../models/Event");
 const EventCategory = require("../models/EventCategory");
@@ -32,13 +32,22 @@ async function listEvents(req, res, next) {
     const limit = parsePositiveInteger(req.query.limit, 20, 100);
     const filter = { ...availableEvent, status: { $in: PUBLIC_EVENT_STATUSES } };
     assert(req.query.upcoming === undefined || ['true', 'false'].includes(req.query.upcoming), 400, 'Invalid upcoming filter.');
-    if (req.query.upcoming === 'true') {
-      filter['dateInfo.raceDate'] = { $gte: new Date() };
+    const now = new Date();
+    const hasKeyword = words(req.query.search).length > 0;
+    const finished = singleParam(req.query, 'finished');
+    assert(finished === undefined || finished === 'include', 400, 'Tham số finished không hợp lệ.', 'INVALID_QUERY');
+    // Mặc định (không từ khóa) chỉ hiện giải chưa diễn ra (P31, L1). Có từ khóa thì tìm cả giải đã xong, vì người dùng có
+    // thể đang tìm để xem kết quả. ?upcoming=false giữ nghĩa cũ: hiện tất cả.
+    const upcomingOnly = req.query.upcoming === 'true' || (req.query.upcoming !== 'false' && !hasKeyword && finished !== 'include');
+    if (upcomingOnly) {
+      filter['dateInfo.raceDate'] = { $gte: now };
       filter.status = { $in: PUBLIC_EVENT_STATUSES.filter(status => status !== 'COMPLETED') };
     }
     const conditions = [...searchConditions(req.query.search), ...searchConditions(req.query.city, ['location.city'])];
     if (conditions.length) filter.$and = conditions;
-    const order = req.query.sort || (words(req.query.search).length ? 'relevance' : 'date');
+    // Form cũ luôn gửi sort=relevance; không có từ khóa thì "phù hợp nhất" vô nghĩa nên sắp theo ngày.
+    const requested = singleParam(req.query, 'sort');
+    const order = requested === 'relevance' && !hasKeyword ? 'date' : requested || (hasKeyword ? 'relevance' : 'date');
     assert(['relevance','date','newest'].includes(order), 400, 'Invalid sort.');
     // Cự ly và giá phải khớp trên cùng một cự ly, nên gộp vào một lần distinct (P31).
     const categoryFilter = categoryConditions(req.query);
@@ -46,10 +55,14 @@ async function listEvents(req, res, next) {
     const raceMonth = monthRange(req.query);
     if (raceMonth) (filter.$and ||= []).push({ 'dateInfo.raceDate': raceMonth });
 
-    const sort = order === 'newest' ? {createdAt:-1,_id:1} : order === 'relevance' && words(req.query.search).length ? {searchScore:-1,'dateInfo.raceDate':1,_id:1} : {'dateInfo.raceDate':1,_id:1};
+    // Giải chưa diễn ra trước (ngày gần nhất trước), giải đã xong sau (mới xong trước): khóa raceKey đổi dấu theo nhóm.
+    const isFinished = { $or: [{ $eq: ['$status', 'COMPLETED'] }, { $lt: ['$dateInfo.raceDate', now] }] };
+    const raceTime = { $toLong: '$dateInfo.raceDate' };
+    const sort = order === 'newest' ? {createdAt:-1,_id:1} : order === 'relevance' ? {searchScore:-1,finishedRank:1,raceKey:1,_id:1} : {finishedRank:1,raceKey:1,_id:1};
     const [result] = await Event.aggregate([
       {$match:filter},
-      ...(order === 'relevance' && words(req.query.search).length ? [{$addFields:{searchScore:relevance(req.query.search)}}] : []),
+      {$addFields:{finishedRank:{$cond:[isFinished,1,0]},raceKey:{$cond:[isFinished,{$subtract:[0,raceTime]},raceTime]}}},
+      ...(order === 'relevance' ? [{$addFields:{searchScore:relevance(req.query.search)}}] : []),
       {$facet:{events:[{$sort:sort},{$skip:(page-1)*limit},{$limit:limit},{$project:{slug:1,name:1,status:1,dateInfo:1,location:1,createdAt:1,bannerUrl:1,logoUrl:1}}], count:[{$count:'total'}]}},
     ]);
     const events=result.events, total=result.count[0]?.total || 0;
