@@ -1,5 +1,5 @@
 const mongoose = require('mongoose');
-const { words, searchConditions, relevance, singleParam, categoryConditions, monthRange } = require('../services/eventSearch');
+const { words, searchConditions, relevance, singleParam, categoryConditions, monthRange, cityKey, matchingCityNames } = require('../services/eventSearch');
 const { availableEvent } = require('../services/eventPolicy');
 const Event = require("../models/Event");
 const EventCategory = require("../models/EventCategory");
@@ -20,6 +20,35 @@ function parsePositiveInteger(value, fallback, maximum) {
     return fallback;
   }
   return Math.min(parsed, maximum);
+}
+
+// GET /api/events/cities: các thành phố đang có giải công khai, gộp cách viết khác nhau, kèm số giải. Mặc định chỉ đếm
+// giải chưa diễn ra, giống danh sách giải; ?finished=include đếm cả giải đã xong.
+async function listCities(req, res, next) {
+  try {
+    const finished = singleParam(req.query, 'finished');
+    assert(finished === undefined || finished === 'include', 400, 'Tham số finished không hợp lệ.', 'INVALID_QUERY');
+    const filter = { ...availableEvent, status: { $in: PUBLIC_EVENT_STATUSES } };
+    if (finished !== 'include') {
+      filter['dateInfo.raceDate'] = { $gte: new Date() };
+      filter.status = { $in: PUBLIC_EVENT_STATUSES.filter(status => status !== 'COMPLETED') };
+    }
+    const rows = await Event.aggregate([{ $match: filter }, { $group: { _id: '$location.city', count: { $sum: 1 } } }]);
+    const groups = new Map();
+    for (const { _id: name, count } of rows) {
+      const key = cityKey(name);
+      if (!key) continue;
+      const group = groups.get(key) || { count: 0, spellings: [] };
+      group.count += count;
+      group.spellings.push({ name, count });
+      groups.set(key, group);
+    }
+    // Tên hiển thị: cách viết nhiều giải dùng nhất; bằng nhau thì lấy tên dài hơn (đầy đủ hơn, ví dụ có "TP.").
+    const cities = [...groups.values()].map(({ count, spellings }) => ({
+      name: spellings.sort((a, b) => b.count - a.count || b.name.length - a.name.length)[0].name, count,
+    })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'vi'));
+    res.json({ cities });
+  } catch (error) { next(error); }
 }
 
 async function listEvents(req, res, next) {
@@ -43,8 +72,14 @@ async function listEvents(req, res, next) {
       filter['dateInfo.raceDate'] = { $gte: now };
       filter.status = { $in: PUBLIC_EVENT_STATUSES.filter(status => status !== 'COMPLETED') };
     }
-    const conditions = [...searchConditions(req.query.search), ...searchConditions(req.query.city, ['location.city'])];
+    const conditions = searchConditions(req.query.search);
     if (conditions.length) filter.$and = conditions;
+    // Thành phố so theo khóa chuẩn hóa ("HCM" khớp "TP. Hồ Chí Minh"), rồi lọc bằng đúng các tên gốc trong DB (L4).
+    const city = singleParam(req.query, 'city');
+    if (city !== undefined) {
+      const names = await Event.distinct('location.city', { ...availableEvent, status: { $in: PUBLIC_EVENT_STATUSES } });
+      (filter.$and ||= []).push({ 'location.city': { $in: matchingCityNames(city, names) } });
+    }
     // Form cũ luôn gửi sort=relevance; không có từ khóa thì "phù hợp nhất" vô nghĩa nên sắp theo ngày.
     const requested = singleParam(req.query, 'sort');
     const order = requested === 'relevance' && !hasKeyword ? 'date' : requested || (hasKeyword ? 'relevance' : 'date');
@@ -186,4 +221,4 @@ async function listResults(req, res, next) {
     res.json({ results, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } });
   } catch (error) { next(error); }
 }
-module.exports = { listEvents, getEventBySlug, listEventCategories, listResults };
+module.exports = { listEvents, listCities, getEventBySlug, listEventCategories, listResults };

@@ -68,6 +68,31 @@ function categoryConditions(query) {
   return Object.keys(condition).length ? condition : null;
 }
 
+// ---- Thành phố (P31, L4) ----
+// Tên thành phố do ban tổ chức gõ tự do ("TP. Hồ Chí Minh", "Hồ Chí Minh"), người dùng lại gõ "HCM", "Sài Gòn".
+// So bằng khóa chuẩn hóa: bỏ dấu, bỏ tiền tố "TP."/"Thành phố", đổi tên gọi khác về một tên.
+const CITY_ALIASES = Object.freeze({ hcm: 'ho chi minh', 'sai gon': 'ho chi minh', saigon: 'ho chi minh', hn: 'ha noi' });
+function cityKey(value) {
+  const plain = String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/gi, 'd').toLowerCase()
+    .replace(/[.,]/g, ' ').replace(/\s+/g, ' ').trim();
+  const key = plain.replace(/^(thanh pho|tp)\s*/, '');
+  return CITY_ALIASES[key] || key;
+}
+/**
+ * Tên gốc trong DB khớp với thành phố người dùng chọn hoặc gõ: cùng khóa chuẩn hóa, hoặc chứa khóa đó (gõ dở "can").
+ * @param {string} city Thành phố từ query.
+ * @param {string[]} names Các tên đang có trong giải công khai.
+ * @returns {string[]}
+ */
+function matchingCityNames(city, names) {
+  const wanted = cityKey(city);
+  if (!wanted) return [];
+  return names.filter(name => {
+    const key = cityKey(name);
+    return key === wanted || (wanted.length >= 2 && key.includes(wanted));
+  });
+}
+
 const VIETNAM_OFFSET_MS = 7 * 3600000;
 /**
  * Khoảng thời gian của một tháng theo giờ Việt Nam (+07:00). CI và server chạy UTC, nên 05:00 sáng 01-03 giờ Việt Nam
@@ -84,4 +109,4 @@ function monthRange(query) {
   return { $gte: new Date(Date.UTC(year, index, 1) - VIETNAM_OFFSET_MS), $lt: new Date(Date.UTC(year, index + 1, 1) - VIETNAM_OFFSET_MS) };
 }
 
-module.exports = { words, pattern, searchConditions, relevance, singleParam, categoryConditions, monthRange };
+module.exports = { words, pattern, searchConditions, relevance, singleParam, categoryConditions, monthRange, cityKey, matchingCityNames };

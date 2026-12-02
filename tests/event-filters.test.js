@@ -165,3 +165,30 @@ describe('Task 2 · Mặc định: giải sắp chạy trước, giải đã xon
     assert.deepEqual(await ordered('search=' + encodeURIComponent('ket thuc')), ['Ket thuc thang truoc']);
   });
 });
+
+describe('Task 3 · Thành phố: chuẩn hóa tên khi lọc và danh sách để chọn', () => {
+  const at = city => ({ location: { city, venue: 'Trung tâm' } });
+
+  it('L4 · HCM, TPHCM, Sài Gòn, gõ không dấu đều ra giải ở "TP. Hồ Chí Minh"', async () => {
+    await race('Dem Sai Gon', [[5, 0]], at('TP. Hồ Chí Minh'));
+    await race('Ho Guom', [[5, 0]], at('Hà Nội'));
+    for (const city of ['HCM', 'TPHCM', 'tp hcm', 'Sài Gòn', 'saigon', 'Ho Chi Minh', 'Thành phố Hồ Chí Minh']) {
+      assert.deepEqual(await names('city=' + encodeURIComponent(city)), ['Dem Sai Gon'], city);
+    }
+    assert.deepEqual(await names('city=' + encodeURIComponent('HN')), ['Ho Guom']);
+    assert.equal((await rejected('city[$ne]=x')).code, 'INVALID_QUERY');
+  });
+
+  it('danh sách thành phố gộp cách viết khác nhau, đếm số giải đang hiện', async () => {
+    await race('Mot', [[5, 0]], at('TP. Hồ Chí Minh'));
+    await race('Hai', [[5, 0]], at('Hồ Chí Minh'));
+    await race('Ba', [[5, 0]], at('Huế'));
+    await race('Da xong', [[5, 0]], { ...at('Huế'), status: 'COMPLETED', dateInfo: { registrationStart: new Date(Date.now() - 40 * DAY), registrationEnd: new Date(Date.now() - 20 * DAY), raceDate: new Date(Date.now() - 10 * DAY) } });
+    await race('Nhap', [[5, 0]], { ...at('Đà Lạt'), status: 'DRAFT' });
+    const response = await request('/events/cities');
+    assert.equal(response.status, 200, JSON.stringify(response.body));
+    assert.deepEqual(response.body.cities.map(city => [city.name, city.count]), [['TP. Hồ Chí Minh', 2], ['Huế', 1]]);
+    const all = await request('/events/cities?finished=include');
+    assert.deepEqual(all.body.cities.map(city => [city.name, city.count]), [['Huế', 2], ['TP. Hồ Chí Minh', 2]]);
+  });
+});
