@@ -20,6 +20,7 @@ const { assert, httpError } = require('../lib/errors');
 const ERROR_CODES = require('../lib/errorCodes');
 const MarketplaceListing = require('../models/MarketplaceListing');
 const PaymentRequest = require('../models/PaymentRequest');
+const SepayReceipt = require('../models/SepayReceipt');
 const { isConnectionError } = require('./bookingService');
 
 const DAY_MS = 86400000;
@@ -235,6 +236,38 @@ async function refundCancelledEvent(eventId, actorId) {
   return report;
 }
 
+// Lý do REVIEW của SePay cho biết tiền đến mà không cấp được vé cho đơn: đơn đã trả hoặc đã hủy, hoặc người chuyển đã có
+// vé khác của giải. Các lý do khác (lệch số tiền, sai tài khoản, quá hạn...) cần chủ giải đối soát theo cách cũ.
+const EXCESS_REASONS = Object.freeze(['BOOKING_ALREADY_PAID_OR_CANCELLED', 'ALREADY_REGISTERED']);
+
+/**
+ * Chủ giải cộng một khoản tiền thừa SePay vào ví người chuyển (chủ của đơn ghi trong nội dung chuyển khoản). Tiền vào phần
+ * bị khóa vì đang nằm ở ngân hàng chủ giải; biên nhận ghi chủ giải còn nợ nền tảng. Bấm nhiều lần chỉ cộng một lần:
+ * biên nhận đổi REVIEW → CREDITED bằng lệnh có điều kiện, và Ledger dùng khóa 'sepay-excess:<receiptId>'.
+ * @param {{ receiptId: string, eventId: string, actorId: string }} input
+ * @returns {Promise<{ receipt: object, alreadyCredited: boolean }>}
+ */
+async function creditExcessReceipt({ receiptId, eventId, actorId }) {
+  assert(mongoose.isObjectIdOrHexString(receiptId), 404, 'Không tìm thấy biên nhận.', ERROR_CODES.RECEIPT_NOT_FOUND);
+  return transaction(async session => {
+    const receipt = await SepayReceipt.findOne({ _id: receiptId, kind: 'BOOKING', eventId }).session(session);
+    assert(receipt, 404, 'Không tìm thấy biên nhận.', ERROR_CODES.RECEIPT_NOT_FOUND);
+    if (receipt.status === 'CREDITED') return { receipt: receipt.toObject(), alreadyCredited: true };
+    assert(receipt.status === 'REVIEW' && EXCESS_REASONS.includes(receipt.reason) && receipt.transferType === 'in' &&
+      Number.isSafeInteger(receipt.amount) && receipt.amount > 0, 409,
+    'Biên nhận này không phải tiền thừa của đơn đã trả, đã hủy hay người đã có vé. Hãy đối soát theo sao kê.', ERROR_CODES.RECEIPT_NOT_EXCESS);
+    const booking = await Booking.findOne({ orderCode: receipt.transferCode, eventId: receipt.eventId }).select('userId').session(session);
+    assert(booking, 409, 'Không tìm thấy đơn ghi trong nội dung chuyển khoản.', ERROR_CODES.RECEIPT_NOT_EXCESS);
+    const credited = await SepayReceipt.findOneAndUpdate({ _id: receipt._id, status: 'REVIEW' }, {
+      $set: { status: 'CREDITED', creditedTo: booking.userId, creditedBy: actorId, creditedAt: new Date(), organizerOwes: receipt.amount, settlement: 'OWED' },
+    }, { session, new: true });
+    assert(credited, 409, 'Biên nhận vừa được xử lý ở nơi khác. Vui lòng tải lại.', ERROR_CODES.RECEIPT_NOT_EXCESS);
+    await changeBalance({ userId: booking.userId, amount: receipt.amount, type: 'CREDIT', referenceType: 'SEPAY_EXCESS', referenceId: receipt._id,
+      key: 'sepay-excess:' + receipt._id, allowInactive: true, locked: receipt.amount }, session);
+    return { receipt: credited.toObject(), alreadyCredited: false };
+  });
+}
+
 // Số vé chờ hoàn và đã hoàn của một giải, cho nút "Hoàn tiền cho tất cả (N vé)" và bảng đối soát.
 async function refundSummary(eventId) {
   assert(mongoose.isObjectIdOrHexString(eventId), 404, 'Không tìm thấy giải.');
@@ -243,10 +276,14 @@ async function refundSummary(eventId) {
     { $group: { _id: null, count: { $sum: 1 }, amount: { $sum: '$finalAmount' } } }]);
   const [refunded] = await Refund.aggregate([{ $match: { eventId: id } }, { $group: { _id: null, count: { $sum: 1 }, amount: { $sum: '$amount' },
     organizerOwes: { $sum: { $cond: [{ $eq: ['$settlement', 'OWED'] }, '$organizerOwes', 0] } } } }]);
+  const [excess] = await SepayReceipt.aggregate([{ $match: { kind: 'BOOKING', eventId: id, status: 'CREDITED' } },
+    { $group: { _id: null, count: { $sum: 1 }, amount: { $sum: '$amount' } } }]);
   return {
     pending: { count: pending?.count ?? 0, amount: pending?.amount ?? 0 },
     refunded: { count: refunded?.count ?? 0, amount: refunded?.amount ?? 0, organizerOwes: refunded?.organizerOwes ?? 0 },
+    // Tiền thừa SePay đã cộng ví: cũng là khoản chủ giải còn nợ nền tảng.
+    excess: { count: excess?.count ?? 0, amount: excess?.amount ?? 0 },
   };
 }
 
-module.exports = { cancelBooking, refundPaidBooking, refundCancelledEvent, refundSummary, lockEventForRefund, cancelDeadline, CANCEL_DEADLINE_DAYS };
+module.exports = { cancelBooking, refundPaidBooking, refundCancelledEvent, refundSummary, creditExcessReceipt, EXCESS_REASONS, lockEventForRefund, cancelDeadline, CANCEL_DEADLINE_DAYS };

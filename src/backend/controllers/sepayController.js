@@ -5,6 +5,7 @@ const { verifySignature, parsePayload } = require('../services/sepayPayload');
 const { receiveTransaction, processReceipt } = require('../services/sepayService');
 const Receipt = require('../models/SepayReceipt');
 const { assert } = require('../lib/errors');
+const { creditExcessReceipt } = require('../services/cancellationService');
 
 const webhookRouter = express.Router();
 webhookRouter.post('/:connectionId', express.raw({ type: 'application/json', limit: '32kb' }), async (req, res, next) => {
@@ -60,4 +61,12 @@ async function retryReceipt(req, res, next) {
   } catch (error) { next(error); }
 }
 
-module.exports = { webhookRouter, listReceipts, retryReceipt };
+// Chủ giải cộng tiền thừa của một biên nhận REVIEW vào ví người chuyển (P24). Chỉ chủ giải, vì tiền nằm ở ngân hàng của
+// họ và họ là người xem được sao kê.
+async function creditReceiptToWallet(req, res, next) {
+  try {
+    res.json(await creditExcessReceipt({ receiptId: req.params.receiptId, eventId: req.params.eventId, actorId: req.userId }));
+  } catch (error) { next(error); }
+}
+
+module.exports = { webhookRouter, listReceipts, retryReceipt, creditReceiptToWallet };

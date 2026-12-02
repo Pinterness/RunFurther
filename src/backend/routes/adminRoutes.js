@@ -55,6 +55,7 @@ router.get('/platform/sepay/receipts', verifyUserToken, requireSuperAdmin, sepay
 router.post('/platform/sepay/receipts/:receiptId/retry', verifyUserToken, requireSuperAdmin, sepay.retryReceipt);
 router.get('/events/:eventId/payments/sepay/receipts', verifyUserToken, requireEventAdmin, sepay.listReceipts);
 router.post('/events/:eventId/payments/sepay/receipts/:receiptId/retry', verifyUserToken, requireEventAdmin, sepay.retryReceipt);
+router.post('/events/:eventId/payments/sepay/receipts/:receiptId/credit-wallet', verifyUserToken, requireEventAdmin, sepay.creditReceiptToWallet);
 
 // Global-only operations.
 router.get('/platform/overview', verifyUserToken, requireSuperAdmin, getPlatformOverview);
