@@ -44,7 +44,8 @@
     "test:cinematic-visual": "node scripts/checkRunnerCharacter.js --cinematic",
     "test:account-access": "node scripts/checkAccountAccess.js",
     "test:event-calendar": "node scripts/checkEventCalendar.js",
-    "test:volunteer-ui": "node scripts/checkVolunteerUI.js"
+    "test:volunteer-ui": "node scripts/checkVolunteerUI.js",
+    "test:staff-ui": "node scripts/checkStaffPortalUI.js"
   },
   "dependencies": {
     "autoprefixer": "^10.6.1",
@@ -56,6 +57,7 @@
     "gsap": "^3.15.0",
     "helmet": "^8.0.0",
     "jsonwebtoken": "^9.0.2",
+    "jsqr": "1.4.0",
     "lucide-react": "^1.47.0",
     "mongoose": "^8.9.5",
     "next": "16.4.6",

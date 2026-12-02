@@ -20,12 +20,11 @@ export default function StaffLoginPage({ params }) {
       try {
         const apiUrl = API_BASE_URL;
         const res = await fetch(`${apiUrl}/events/${eventSlug}`);
-        if (res.ok) {
-          const data = await readApiJson(res);
-          setEvent(data.event);
-        }
+        const data = await readApiJson(res);
+        if (!res.ok) throw Error(data.message || 'Không tải được giải.');
+        setEvent(data.event);
       } catch (err) {
-        console.error(err);
+        setError(err.message);
       }
     }
     loadEvent();
@@ -57,8 +56,10 @@ export default function StaffLoginPage({ params }) {
 
       if (data.staff.accountType === 'RACE_KIT') {
         router.push(`/events/${eventSlug}/staff/race-kit`);
-      } else {
+      } else if (data.staff.accountType === 'CHECKIN') {
         router.push(`/events/${eventSlug}/staff/checkin`);
+      } else {
+        router.push(`/events/${eventSlug}/staff`);
       }
     } catch (err) {
       setError(err.message);
@@ -75,7 +76,7 @@ export default function StaffLoginPage({ params }) {
         </span>
         <h1 style={{ fontSize: 24, fontWeight: 800, margin: '8px 0' }}>Sẵn sàng cho ngày thi đấu?</h1>
         <p className="muted" style={{ fontSize: 14, color: 'var(--muted)', marginBottom: 20 }}>
-          Nhập mã PIN 6 số (hoặc mã nội bộ) do Ban Nhân sự cấp cho sự kiện <b>{event?.name || 'giải chạy'}</b>.
+          Nhập mã nhân sự do ban tổ chức cấp cho sự kiện <b>{event?.name || 'giải chạy'}</b>. Nếu đã được duyệt, bạn có thể xem mã trong Tài khoản → Tình nguyện viên.
         </p>
 
         {error && (
@@ -88,15 +89,16 @@ export default function StaffLoginPage({ params }) {
         <form onSubmit={handleLogin}>
           <div className="field" style={{ marginBottom: 20 }}>
             <label htmlFor="staff-code" style={{ fontSize: 13, fontWeight: 600, display: 'block', marginBottom: 6 }}>
-              Mã PIN nội bộ (ví dụ: KIT202 hoặc CHK101)
+              Mã nhân sự
             </label>
             <input
               id="staff-code"
-              type="text"
+              type="password"
+              maxLength={50}
               required
               value={pinCode}
               onChange={(e) => setPinCode(e.target.value.toUpperCase())}
-              placeholder="VD: KIT202, CHK101"
+              placeholder="Nhập mã được cấp"
               autoCapitalize="characters"
               style={{
                 width: '100%',
@@ -114,7 +116,7 @@ export default function StaffLoginPage({ params }) {
           <button
             className="button button-dark"
             type="submit"
-            disabled={loading}
+            disabled={loading || !event}
             style={{
               width: '100%',
               padding: '14px',

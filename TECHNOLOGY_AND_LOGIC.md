@@ -667,6 +667,24 @@ Tìm kiếm regex không dấu chạy trực tiếp trên dữ liệu hiện có
 
 Kiểm chứng: 112 test backend, 220 test trợ lý và 13 test cảnh chạy đạt; production build thành công. `scripts/checkEventSearchUI.js` đạt ở 1440/768/390/360px: gõ không điều hướng, gửi giữ URL/bộ lọc, radio cự ly, xóa bộ lọc và không tràn ngang. Dùng API fixture/MongoDB tạm, không thay dữ liệu thật.
 
+
+## Cổng tình nguyện viên và nhân sự — 30/11/2026
+
+Nhánh `feat/volunteer-staff-workflow` bắt đầu từ GitHub main `ee95fa1` (gồm các bản vá chat, trạng thái giải và giờ Việt Nam). PR audit thanh toán #23 vẫn độc lập. Phạm vi đã thống nhất: đăng ký/duyệt/phân công, điểm danh và phát race kit; các vai trò tiếp nước, y tế, điều phối, tính giờ, trạm kiểm soát xem phân công, không tự có quyền thao tác vé.
+
+- Đơn đăng ký lưu DB, validate email/điện thoại, có hạn chế tần suất. Dùng khóa event trong transaction để chống hai đơn đang chờ/đã duyệt của cùng người (userId hoặc email chuẩn hóa), kể cả gửi đồng thời. Không nhận đơn cho giải chưa mở, đã qua ngày chạy, đã hủy/kết thúc hoặc bị kiểm duyệt. Khách vẫn được đăng ký nhưng ban tổ chức phải liên hệ trực tiếp; không tự nhận quyền sở hữu đơn theo email.
+- Chủ giải hoặc STAFF_MANAGER đúng giải duyệt/từ chối; từ chối cần lý do. Duyệt tạo tài khoản nhân sự với vai trò không quản trị, mã ngẫu nhiên và điểm tập trung/ca trực. Không tạo phân công đang hoạt động thứ hai cho cùng tài khoản. Lượt duyệt lặp không tạo mã/tài khoản mới. Không duyệt tài khoản đã khóa hoặc Super Admin.
+- Chủ giải sửa vai trò/vị trí, khóa/mở hoặc đổi mã trong mục Nhân sự. Tài khoản ứng viên đọc vai trò/vị trí/mã hiện tại từ EventAccount thay vì bản sao cũ. Mã bị khóa, giải hủy/kết thúc/ẩn thì không hiển thị mã. Chuông có thông báo cập nhật/thu hồi phân công, không chứa mã truy cập.
+- `GET /api/staff/events/:eventId/session` xác thực PIN hoặc tài khoản cá nhân, trả phân công hiện tại và trạng thái vận hành, không trả mã PIN. Cổng `/events/:slug/staff` có trang phân công chung; chỉ CHECKIN/STAFF_MANAGER/chủ giải thấy điểm danh, chỉ RACE_KIT/STAFF_MANAGER/chủ giải thấy phát kit. Quản lý nhân sự duyệt đơn ngay trong cổng này. Kiểm tra lại phiên lúc focus và mỗi 60 giây khi tab đang mở; từng API vẫn xác thực quyền trên server.
+- Bộ quét tải `jsqr@1.4.0` khi dùng; `getUserMedia` xin camera sau, có đổi camera/tắt camera, đọc ảnh JPG/PNG/WebP tối đa 8 MB trên thiết bị, không upload ảnh. Không phụ thuộc BarcodeDetector. Dừng track/timer khi đọc được mã, đóng modal, đổi trang hoặc ẩn tab; stream về muộn sau khi đóng cũng bị dừng. Camera cần HTTPS/quyền trình duyệt; nhập BIB và chọn ảnh là phương án thay thế.
+- QR chỉ được nhận như token vé `RF-...`, không mở URL từ QR. API `search?mode=qr` so khớp token chính xác trong giải, không tìm gần đúng. Tìm tên/BIB bằng tay trả tối đa 20 kết quả có thứ tự và cờ hasMore; người dùng chọn đúng vé, không tự lấy kết quả đầu tiên khi trùng tên.
+- Quét chỉ tra cứu; nhân sự xác nhận trước khi ghi. Check-in và cấp kit giữ transaction, khóa event và kiểm lại phân công trước khi ghi; trả kết quả idempotent nếu đã xử lý, không ghi lại size áo hoặc người xử lý. Lưu `logistics.checkedInBy` / `raceKitIssuedBy` tham chiếu EventAccount, giữ timestamp. Không thao tác vé hủy/đang chuyển nhượng hoặc giải hủy/kết thúc. Phản hồi nghiệp vụ chỉ chứa thông tin cần cho quầy, không chứa payment/qrToken.
+- Không cần biến môi trường mới hoặc migration phá dữ liệu. Vé cũ có trường người thao tác null; lịch sử 5 người gần đây trên giao diện là lịch sử trong phiên, dữ liệu điểm danh/kit chính thức vẫn lưu DB. Chưa triển khai đo giờ điện tử, ghi nhận qua trạm, hồ sơ y tế hoặc đồng bộ offline.
+
+Kiểm chứng được thực hiện với MongoDB tạm, API fixture và video camera giả lập chứa QR thật. Chưa thay thế bước kiểm tra camera vật lý trên iOS/Android qua HTTPS sau triển khai.
+
+Kết quả: 136 test backend, 220 trợ lý, 177 chat/cộng đồng và 13 cảnh chạy đạt (546 test); build production thành công. Sau bổ sung kiểm tra kiểu registrationId, chạy lại 46 test trong `backend.test.js` đều đạt. `checkStaffPortalUI`, `checkVolunteerUI`, `checkOrganizerFlows` đạt, gồm duyệt bằng mã STAFF_MANAGER và sửa phân công từ tài khoản chủ giải; viewport 360/390/768/1440 không tràn ngang. `npm audit --omit=dev --audit-level=high` báo 0 lỗ hổng. Không thử camera vật lý hoặc ghi vào database thật.
+
 ## Rà soát thanh toán, nghiệp vụ và hiệu năng — 28/11/2026
 
 Phạm vi: main `4144702` (gồm cộng đồng/chat realtime), nhánh `fix/payment-business-audit`. Kiểm tra mã và chạy test bằng MongoDB tạm/API fixture; không gọi webhook thật, không chuyển tiền, không truy vấn database production. Kết quả không chứng nhận ngân hàng/SePay/Render production đã cấu hình và vận hành đúng.
@@ -704,4 +722,4 @@ Phạm vi: main `4144702` (gồm cộng đồng/chat realtime), nhánh `fix/paym
 - Đạt 114 test backend, 220 test trợ lý, 167 test chat/cộng đồng và 13 test cảnh chạy. Production build thành công. `npm audit --omit=dev --audit-level=high` báo 0 lỗ hổng tại thời điểm kiểm tra.
 - Playwright đạt `checkWalletTopupUI`, `checkRunnerFlows`, `checkEventMediaUI`, `checkVolunteerUI`: nạp ví/SePay giả lập, hồ sơ/đăng ký/mua vé/marketplace, bật/tắt/xóa tài khoản nhận, QR lỗi/thử lại/hết hạn, duyệt/từ chối tình nguyện viên và theo dõi kết quả. Các script có kiểm viewport mobile/desktop; không có lỗi runtime trong phạm vi kiểm thử.
 - Sửa selector `checkEventMediaUI` còn trỏ nhãn checkout cũ. Test tình nguyện viên chạy cùng preload `scripts/uiPolishSsr.cjs` để cả lượt đọc API phía Node dùng fixture; không phụ thuộc API local/production. Checkout build cô lập được loại file route `[username]` cũ đã bị xóa trên main để tránh xung đột với `[handle]`.
-- Các kết quả này kiểm chứng mã/fixture, chưa thay cho một giao dịch ngân hàng thật có kiểm soát và đối chiếu ledger/vé trên môi trường triển khai.
+

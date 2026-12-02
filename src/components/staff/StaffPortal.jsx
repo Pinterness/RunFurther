@@ -1,0 +1,70 @@
+'use client';
+import { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { API_BASE_URL, readApiJson } from '../../lib/apiUrl';
+import './staff.css';
+
+export const staffRoleNames = { EVENT_ADMIN: 'Chủ giải', STAFF_MANAGER: 'Quản lý nhân sự', CHECKIN: 'Điểm danh', RACE_KIT: 'Phát race kit', CHECKPOINT: 'Trạm kiểm soát', MARSHAL: 'Điều phối đường chạy', WATER_STATION: 'Tiếp nước', TIMING: 'Tính giờ', MEDICAL: 'Y tế', VOLUNTEER: 'Hỗ trợ chung' };
+const Context = createContext(null);
+export const useStaff = () => useContext(Context);
+export const canCheckin = role => ['EVENT_ADMIN', 'STAFF_MANAGER', 'CHECKIN'].includes(role);
+export const canIssueKit = role => ['EVENT_ADMIN', 'STAFF_MANAGER', 'RACE_KIT'].includes(role);
+
+export default function StaffPortal({ eventSlug, children }) {
+  const router = useRouter();
+  const [data, setData] = useState(null), [eventId, setEventId] = useState(null), [error, setError] = useState('');
+  const [refresh, setRefresh] = useState(0);
+  const request = useCallback(async (path, options = {}, id = eventId) => {
+    let stored;
+    try { stored = JSON.parse(sessionStorage.getItem('rf_staff') || 'null'); } catch { sessionStorage.removeItem('rf_staff'); }
+    const pin = stored?.eventId === id ? stored.loginCode : null;
+    const token = localStorage.getItem('rf_token');
+    if (!pin && !token) throw Object.assign(new Error('Vui lòng đăng nhập nhân sự cho giải này.'), { status: 401 });
+    const response = await fetch(`${API_BASE_URL}/staff/events/${id}${path}`, { ...options, headers: {
+      'Content-Type': 'application/json', ...(pin ? { 'x-login-code': pin } : { Authorization: 'Bearer ' + token }),
+    } });
+    const result = await readApiJson(response);
+    if (!response.ok) {
+      if (response.status === 401) { if (pin) sessionStorage.removeItem('rf_staff'); setData(null); setError('Mã truy cập đã hết hiệu lực. Vui lòng đăng nhập lại.'); }
+      throw Object.assign(new Error(result.message || 'Không thực hiện được yêu cầu.'), { status: response.status });
+    }
+    return result;
+  }, [eventId]);
+  useEffect(() => {
+    const abort = new AbortController();
+    setData(null); setEventId(null); setError('');
+    (async () => {
+      const response = await fetch(`${API_BASE_URL}/events/${encodeURIComponent(eventSlug)}`, { signal: abort.signal });
+      const result = await readApiJson(response);
+      if (!response.ok || !result.event) throw Error(result.message || 'Không tìm thấy giải.');
+      setEventId(result.event._id);
+    })().catch(e => { if (!abort.signal.aborted) setError(e.message); });
+    return () => abort.abort();
+  }, [eventSlug, refresh]);
+  useEffect(() => {
+    if (!eventId) return;
+    const abort = new AbortController();
+    async function load() {
+      if (document.hidden) return;
+      try { const result = await request('/session', { signal: abort.signal }); if (!abort.signal.aborted) { setData(result); setError(''); } }
+      catch (e) { if (!abort.signal.aborted) { setData(null); setError(e.message); } }
+    }
+    load(); const timer = setInterval(load, 60000);
+    window.addEventListener('focus', load);
+    return () => { abort.abort(); clearInterval(timer); window.removeEventListener('focus', load); };
+  }, [eventId, request, refresh]);
+  const reload = useCallback(() => setRefresh(n => n + 1), []);
+  const base = `/events/${eventSlug}/staff`;
+  const role = data?.staff?.accountType;
+  return <main className="staff-workspace">
+    <header className="staff-topbar"><Link href={base}>RunFurther · Nhân sự</Link><button className="quiet-button" onClick={() => {
+      sessionStorage.removeItem('rf_staff'); setData(null); router.replace(`/events/${eventSlug}/staff-login`);
+    }}>Thoát cổng nhân sự</button></header>
+    {error ? <section className="staff-panel"><h1>Chưa thể mở cổng nhân sự</h1><p role="alert">{error}</p><div className="staff-actions"><button className="quiet-button" onClick={reload}>Thử lại</button><Link className="button-primary" href={`/events/${eventSlug}/staff-login`}>Đăng nhập nhân sự</Link></div></section> : !data ? <p role="status">Đang kiểm tra phân công...</p> : <>
+      <div className="staff-heading"><p>{data.event.name}</p><h1>{data.staff.employeeName}</h1><p>{staffRoleNames[role] || role}</p></div>
+      <nav className="staff-actions" aria-label="Nghiệp vụ nhân sự"><Link className="quiet-button" href={base}>Phân công của tôi</Link>{canCheckin(role) && <Link className="quiet-button" href={base + '/checkin'}>Điểm danh</Link>}{canIssueKit(role) && <Link className="quiet-button" href={base + '/race-kit'}>Phát race kit</Link>}</nav>
+      {!data.operational ? <p role="alert" className="notice notice-error">Giải chưa mở, đã hủy hoặc kết thúc. Các thao tác đã khóa.</p> : <Context.Provider value={{ ...data, request, reload, base }}>{children}</Context.Provider>}
+    </>}
+  </main>;
+}

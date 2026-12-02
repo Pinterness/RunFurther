@@ -67,6 +67,66 @@ async function api(path, method = 'GET', body, u, extra = {}) {
   return { status: response.status, ...(await response.json()) };
 }
 function holdBody(f) { return { eventId: f.event._id, categoryId: f.category._id, runnerInfo: { fullName: 'Runner', email: 'runner@test.local', phone: '0900000000', birthday: '1995-04-12', nationality: 'Việt Nam' } }; }
+test('Volunteer application validates contacts, serializes duplicates and keeps the current assignment', async () => {
+  const f = await fixture(), path = '/staff/events/' + f.event._id;
+  const payload = { applicant: { fullName: 'Volunteer', email: 'worker@test.local', phone: '0900000000' }, desiredRole: 'CHECKPOINT' };
+  assert.equal((await api(path + '/volunteers/apply', 'POST', { ...payload, applicant: { ...payload.applicant, email: 'bad' } }, f.u)).status, 400);
+  const results = await Promise.all([api(path + '/volunteers/apply', 'POST', payload, f.u), api(path + '/volunteers/apply', 'POST', { ...payload, applicant: { ...payload.applicant, email: 'other@test.local' } }, f.u)]);
+  assert.deepEqual(results.map(x => x.status).sort(), [201,409]);
+  const application = results.find(x => x.status === 201).application;
+  const review = '/admin/events/' + f.event._id + '/volunteers/' + application._id + '/review';
+  assert.equal((await api(review, 'POST', { status: 'REJECTED' }, f.owner)).status, 400);
+  const approved = await api(review, 'POST', { status: 'APPROVED', assignedRole: 'CHECKIN', locationName: 'Gate A / 5 AM' }, f.owner);
+  assert.equal(approved.status, 200, JSON.stringify(approved));
+  assert.equal((await api(path + '/volunteers/apply', 'POST', payload, f.u)).status, 409);
+  const update = '/admin/events/' + f.event._id + '/staff/' + approved.application.eventAccountId;
+  assert.equal((await api(update, 'PATCH', { accountType: 'RACE_KIT', locationName: 'Gate B / 6 AM' }, f.owner)).status, 200);
+  const mine = (await api('/staff/volunteers/me', 'GET', null, f.u)).applications[0];
+  assert.equal(mine.assignedRole, 'RACE_KIT'); assert.equal(mine.assignment.locationName, 'Gate B / 6 AM');
+  await api(update, 'PATCH', { status: 'INACTIVE' }, f.owner);
+  assert.equal((await api('/staff/volunteers/me', 'GET', null, f.u)).applications[0].loginCode, null);
+});
+
+test('Staff session respects event scope, role changes, code rotation and closure', async () => {
+  const f = await fixture(), other = await fixture();
+  const account = await EventAccount.create({ eventId: f.event._id, userId: f.u._id, employeeName: 'Water', accountType: 'WATER_STATION', loginCode: 'WATERTEST', assignment: { locationName: 'KM5' }, createdBy: f.owner._id });
+  const path = '/staff/events/' + f.event._id, headers = { 'x-login-code': account.loginCode };
+  const session = await api(path + '/session', 'GET', null, null, headers);
+  assert.equal(session.status, 200); assert.equal(session.staff.assignment.locationName, 'KM5'); assert.equal(session.staff.loginCode, undefined);
+  assert.equal((await api(path + '/search?q=runner', 'GET', null, null, headers)).status, 403);
+  assert.equal((await api('/staff/events/' + other.event._id + '/session', 'GET', null, null, headers)).status, 401);
+  const update = '/admin/events/' + f.event._id + '/staff/' + account._id;
+  await api(update, 'PATCH', { rotateCode: true }, f.owner);
+  assert.equal((await api(path + '/session', 'GET', null, null, headers)).status, 401);
+  assert.equal((await api(path + '/session', 'GET', null, f.u)).status, 200);
+  await Event.updateOne({ _id: f.event._id }, { status: 'COMPLETED' });
+  assert.equal((await api(path + '/session', 'GET', null, f.u)).operational, false);
+  assert.equal((await api('/staff/volunteers/me', 'GET', null, f.u)).total, 0);
+  const current = await EventAccount.findById(account._id);
+  assert.equal((await api(path + '/login', 'POST', { loginCode: current.loginCode })).status, 409);
+});
+
+test('QR lookup is exact; check-in and kit are idempotent and retain their operators', async () => {
+  const f = await fixture(), ticket = (await paid(f)).registration;
+  const staff = await EventAccount.create({ eventId: f.event._id, employeeName: 'Desk', accountType: 'STAFF_MANAGER', loginCode: 'DESKQR', createdBy: f.owner._id });
+  const path = '/staff/events/' + f.event._id, headers = { 'x-login-code': staff.loginCode };
+  const result = await api(path + '/search?mode=qr&q=' + ticket.qrToken, 'GET', null, null, headers);
+  assert.equal(result.runners.length, 1); assert.equal(result.runners[0].qrToken, undefined); assert.equal(result.runners[0].payment, undefined);
+  assert.equal((await api(path + '/search?mode=qr&q=Runner', 'GET', null, null, headers)).runners.length, 0);
+  assert.equal((await api(path + '/checkin', 'POST', { registrationId: { $ne: null } }, null, headers)).status, 400);
+  assert.equal((await api(path + '/race-kit', 'POST', { qrToken: ticket.qrToken, issuedShirtSize: 'bad' }, null, headers)).status, 400);
+  const checks = await Promise.all([1,2].map(() => api(path + '/checkin', 'POST', { qrToken: ticket.qrToken }, null, headers)));
+  assert.ok(checks.every(x => x.status === 200)); assert.equal(checks.filter(x => x.alreadyCheckedIn).length, 1);
+  const issued = await api(path + '/race-kit', 'POST', { qrToken: ticket.qrToken, issuedShirtSize: 'XL' }, null, headers);
+  assert.equal(issued.status, 200); assert.equal(issued.registration.qrToken, undefined); assert.equal(issued.registration.payment, undefined);
+  await api(path + '/race-kit', 'POST', { qrToken: ticket.qrToken, issuedShirtSize: 'S' }, null, headers);
+  const saved = await Registration.findById(ticket._id);
+  assert.equal(String(saved.logistics.checkedInBy), String(staff._id)); assert.equal(String(saved.logistics.raceKitIssuedBy), String(staff._id));
+  assert.equal(saved.logistics.issuedShirtSize, 'XL'); assert.equal(saved.logistics.hasCheckedIn, true);
+  await Event.updateOne({ _id: f.event._id }, { status: 'COMPLETED' });
+  assert.equal((await api(path + '/checkin', 'POST', { qrToken: ticket.qrToken }, null, headers)).status, 409);
+});
+
 test('Signup persists runner details; profile edits are private and cannot elevate roles', async () => {
   const profile = { gender: 'Nữ', birthday: '1997-08-12', nationality: 'Việt Nam', club: 'Morning runners', shirtSize: 'XXL', emergencyContact: 'Người thân', emergencyPhone: '0900000001' };
   const created = await api('/auth/register', 'POST', { email: 'profile@test.local', password: 'long-test-password', fullName: 'Runner Profile', phone: '0900000000', profile, systemRole: 'SUPER_ADMIN' });

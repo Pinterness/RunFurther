@@ -235,3 +235,9 @@ Giữ bảng màu và cấu trúc hiện có. Hộp thư hỗ trợ và tri th�
 ## Bộ lọc giải chạy
 
 Nhãn rõ cho từ khóa/thành phố/sắp xếp. Chọn khoảng cự ly bằng radio có vùng bấm 44px, trạng thái chọn rõ và focus bàn phím. Mobile xếp một cột, input 16px. Hiển thị số kết quả và liên kết xóa bộ lọc; chỉ cập nhật sau khi người dùng xác nhận tìm kiếm để tránh danh sách đổi liên tục lúc gõ.
+
+## Quầy nhân sự trên điện thoại
+
+Trang phân công là điểm vào chung; chỉ hiển thị tab nghiệp vụ đúng vai trò. Tên giải, người thao tác và điểm tập trung/ca trực rõ ràng. Điểm danh và phát kit dùng chung bố cục: quét/tra cứu → chọn đúng người → xác nhận → quét tiếp. Không ghi dữ liệu ngay khi camera nhận mã. Trùng tên phải chọn, vé đã xử lý khóa nút và giữ trạng thái phản hồi.
+
+Nút quét camera nổi bật, luôn có đường nhập BIB và chọn ảnh QR. Modal có nhãn, focus và nút đóng; báo cụ thể khi thiếu HTTPS/quyền camera. Tắt camera khi đóng hoặc ẩn tab. Form mobile xếp dọc, nút có khoảng cách, kết quả có BIB/tên/cự ly/số điện thoại để đối chiếu. Mã nhân sự ẩn khi nhập và chỉ mở xem có chủ đích trong mục đơn/phân công.
