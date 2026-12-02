@@ -1,4 +1,5 @@
 const { availableEvent, lockOperationalEvent } = require('../services/eventPolicy');
+const { optionalObjectId, optionalEnum } = require('../lib/queryParams');
 const crypto = require('crypto');
 const MarketplaceListing = require('../models/MarketplaceListing');
 const Registration = require('../models/Registration');
@@ -14,8 +15,10 @@ async function listListings(req, res, next) {
     const page = Math.max(1, parseInt(req.query.page, 10) || 1);
     const limit = Math.min(50, Math.max(1, parseInt(req.query.limit, 10) || 20));
     const filter = { status: 'ACTIVE', $or: [{ listingType: 'GEAR' }, { eventId: { $in: await Event.distinct('_id', availableEvent) } }] };
-    if (req.query.listingType) filter.listingType = req.query.listingType;
-    if (req.query.eventId) filter.eventId = req.query.eventId;
+    const listingType = optionalEnum(req.query.listingType, ['BIB_TRANSFER', 'GEAR'], 'Loại tin');
+    const eventId = optionalObjectId(req.query.eventId, 'Mã giải');
+    if (listingType) filter.listingType = listingType;
+    if (eventId) filter.eventId = eventId;
     if (req.query.search) filter.title = { $regex: escapeRegex(String(req.query.search).slice(0, 120)), $options: 'i' };
     const [listings, total] = await Promise.all([
       MarketplaceListing.find(filter).populate('sellerId', 'fullName').populate('eventId', 'name slug dateInfo location').sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),

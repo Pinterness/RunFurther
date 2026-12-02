@@ -4,6 +4,7 @@ const Event = require("../models/Event");
 const EventCategory = require("../models/EventCategory");
 const Registration = require('./../models/Registration');
 const { assert, escapeRegex } = require('../lib/errors');
+const { optionalObjectId, optionalEnum } = require('../lib/queryParams');
 
 const PUBLIC_EVENT_STATUSES = [
   "PUBLISHED",
@@ -144,8 +145,10 @@ async function listResults(req, res, next) {
     const event = await Event.findOne({ slug: req.params.slug, ...availableEvent, status: { $in: PUBLIC_EVENT_STATUSES } }).lean();
     assert(event, 404, 'Event not found.');
     const filter = { eventId: event._id, status: { $in: ['CONFIRMED', 'CHECKED_IN', 'KIT_COLLECTED'] }, 'finishResult.chipTime': { $regex: '^\\d{1,3}:[0-5]\\d:[0-5]\\d$' } };
-    if (req.query.categoryId) filter.categoryId = req.query.categoryId;
-    if (req.query.gender) filter['runnerProfile.gender'] = req.query.gender;
+    const categoryId = optionalObjectId(req.query.categoryId, 'Cự ly');
+    const gender = optionalEnum(req.query.gender, ['Nam', 'Nữ', 'Khác'], 'Giới tính');
+    if (categoryId) filter.categoryId = categoryId;
+    if (gender) filter['runnerProfile.gender'] = gender;
     const seconds = value => value.split(':').reduce((total, part) => total * 60 + Number(part), 0);
     const registrations = await Registration.find(filter).select('bibNumber runnerProfile.fullName runnerProfile.gender categoryId finishResult.chipTime finishResult.gunTime').populate('categoryId', 'name code distance').lean();
     registrations.sort((a, b) => seconds(a.finishResult.chipTime) - seconds(b.finishResult.chipTime) || String(a._id).localeCompare(String(b._id)));

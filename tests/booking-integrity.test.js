@@ -136,3 +136,41 @@ describe('Task 2 · BIB ngắn, cấp theo thứ tự trong từng cự ly', () 
     assert.equal((await pay(second.runner, second.bookingId)).body.bibNumber, '21K-0003');
   });
 });
+
+describe('Task 3 · Tham số query phải là đúng một chuỗi hợp lệ', () => {
+  // Express 4 đọc ?categoryId[$ne]=x thành { $ne: 'x' } và ?a=1&a=2 thành mảng. Đưa thẳng vào bộ lọc Mongo thì
+  // người ngoài tự chèn toán tử, ví dụ xem kết quả của mọi cự ly khi trang chỉ cho chọn một.
+  const invalid = async (path, as) => {
+    const response = await request(path, as ? { as } : {});
+    assert.equal(response.status, 400, path + ' → ' + JSON.stringify(response.body));
+    assert.equal(response.body.code, ERROR_CODES.INVALID_QUERY);
+  };
+
+  it('kết quả giải: categoryId và gender không nhận toán tử, mảng hay giá trị lạ', async () => {
+    const f = await openEvent();
+    const base = '/events/' + f.event.slug + '/results';
+    await invalid(base + '?categoryId[$ne]=' + f.category._id);
+    await invalid(base + '?categoryId=' + f.category._id + '&categoryId=' + f.category._id);
+    await invalid(base + '?categoryId=abc');
+    await invalid(base + '?gender[$ne]=Nam');
+    await invalid(base + '?gender=Robot');
+    assert.equal((await request(base + '?categoryId=' + f.category._id + '&gender=' + encodeURIComponent('Nữ'))).status, 200);
+    assert.equal((await request(base + '?categoryId=&gender=')).status, 200);
+  });
+
+  it('marketplace: eventId và listingType không nhận toán tử hay mảng', async () => {
+    const f = await openEvent();
+    await invalid('/marketplace?eventId[$ne]=' + f.event._id);
+    await invalid('/marketplace?eventId=' + f.event._id + '&eventId=' + f.event._id);
+    await invalid('/marketplace?listingType[$ne]=GEAR');
+    await invalid('/marketplace?listingType=VE_SO');
+    assert.equal((await request('/marketplace?listingType=GEAR&eventId=' + f.event._id)).status, 200);
+  });
+
+  it('danh sách đơn xin làm ban tổ chức: status chỉ nhận ba giá trị', async () => {
+    const admin = await createUser({ role: 'SUPER_ADMIN' });
+    await invalid('/admin/platform/applications?status[$ne]=APPROVED', admin);
+    await invalid('/admin/platform/applications?status=ALL', admin);
+    assert.equal((await request('/admin/platform/applications?status=PENDING', { as: admin })).status, 200);
+  });
+});
