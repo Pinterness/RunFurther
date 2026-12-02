@@ -2,6 +2,7 @@
 import { API_BASE_URL } from '../../lib/apiUrl';
 
 import Link from 'next/link';
+import { distanceGroupOf } from '../../lib/eventFilterOptions.cjs';
 import { useEffect, useState } from 'react';
 import './landing.css';
 import EventCarousel from './EventCarousel';
@@ -74,7 +75,7 @@ export default function LandingPage() {
           {distances.map((item, index) => <button id={'distance-tab-' + index} key={item.km} role="tab" aria-selected={index === distance} aria-controls="distance-panel" tabIndex={index === distance ? 0 : -1} onKeyDown={event => tabKeys(event, index, distances.length, chooseDistance, 'distance-tab-')} onClick={() => chooseDistance(index)} className={index === distance ? 'is-selected' : ''}><span className="distance-tab-number">{item.km}<small> KM</small></span><span>{item.label}</span><Arrow diagonal /></button>)}
         </div>
         <div className="distance-panel" id="distance-panel" role="tabpanel" aria-labelledby={'distance-tab-' + distance} tabIndex={0}>
-          <div className="distance-panel-copy" key={selected.km}><p className="section-index">{selected.level}</p><h3>{selected.title}</h3><p>{selected.description}</p><Link className="text-action" href={'/events?distance=' + selected.km}>Tìm giải {selected.km} km <Arrow /></Link></div>
+          <div className="distance-panel-copy" key={selected.km}><p className="section-index">{selected.level}</p><h3>{selected.title}</h3><p>{selected.description}</p><Link className="text-action" href={'/events?distance=' + distanceGroupOf(Number(selected.km))}>Tìm giải {selected.km} km <Arrow /></Link></div>
           <div className="distance-art" aria-hidden="true"><div className="track-ring ring-one" /><div className="track-ring ring-two" /><div className="track-ring ring-three" /><span className="distance-big" key={selected.km}>{selected.km}<small>KM</small></span><div className="runner-orbit"><span className="track-runner"><svg viewBox="0 0 40 40" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="25" cy="7" r="3" fill="currentColor" stroke="none" /><path d="M22 13 18 23" /><path className="runner-arm" d="m21 14-8 2-4-4m12 2 5 7 6-2" /><path className="runner-leg" d="m18 23 8 5-2 8M18 23l-5 8-8 1" /></svg></span></div><p>{selected.line}</p></div>
         </div>
       </div>

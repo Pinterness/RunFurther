@@ -2,6 +2,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizeEventQuery, activeFilters, withoutFilter, monthOptions, eventsHref } from '../src/lib/eventQuery.js';
+import { distanceGroupOf } from '../src/lib/eventFilterOptions.cjs';
 
 describe('normalizeEventQuery', () => {
   it('URL chuẩn giữ nguyên, không chuyển hướng', () => {
@@ -51,5 +52,11 @@ describe('monthOptions', () => {
     assert.deepEqual(months[0], { value: '2026-12', label: 'Tháng 12/2026' });
     assert.equal(months[11].value, '2027-11');
     assert.equal(monthOptions(new Date('2026-11-30T18:00:00Z'), '2026-05')[0].value, '2026-05');
+  });
+});
+
+describe('Link "Tìm giải … km" ở trang chủ', () => {
+  it('4 tab 5, 10, 21, 42 km dẫn tới đúng nhóm cự ly của bộ lọc', () => {
+    assert.deepEqual(['5', '10', '21', '42'].map(km => distanceGroupOf(Number(km))), ['5k', '10k', 'half', 'full']);
   });
 });

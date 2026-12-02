@@ -32,7 +32,7 @@ const assert = require('node:assert/strict');
     await close('events');
     await open('distance');
     await page.locator('#distance-tab-0').click();
-    await expect(page.locator('#distance-panel a')).toHaveAttribute('href', '/events?distance=5');
+    await expect(page.locator('#distance-panel a')).toHaveAttribute('href', '/events?distance=5k');
     await close('distance');
     await open('guide');
     await expect(page.locator('#how-it-works')).toBeVisible();
