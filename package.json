@@ -28,6 +28,7 @@
     "start:web": "next start",
     "test:platform-ui": "node scripts/checkPlatformUI.js",
     "test:wallet-ui": "node scripts/checkWalletTopupUI.js",
+    "test:cancellation-ui": "node scripts/checkCancellationUI.js",
     "test:event-media-ui": "node scripts/checkEventMediaUI.js",
     "test:trail-scene": "node scripts/checkTrailScene.js",
     "test:camera": "node --test tests/race-camera.test.mjs",
