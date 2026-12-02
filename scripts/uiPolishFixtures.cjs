@@ -9,6 +9,8 @@ function respond(url, role = 'runner') {
   const path = new URL(url, 'https://fixture.example').pathname.replace(/^\/api/, '');
   if (path === '/events') return { events: races, pagination: { total: 3, totalPages: 1, page: 1 } };
   if (path === '/events/dalat-forest') return { event: { ...race, categories } };
+  // Giải đã hủy: trang giải không còn thanh đăng ký dính đáy trên điện thoại (checkUiPolish).
+  if (path === '/events/dalat-cancelled') return { event: { ...race, _id: 'race-9', slug: 'dalat-cancelled', status: 'CANCELLED', categories } };
   if (path.endsWith('/categories')) return { event: race, categories };
   if (path === '/auth/me') return { user: userFor(role), profile };
   if (path === '/admin/organizer-access') return { application: role === 'owner' ? { status: 'APPROVED' } : null };

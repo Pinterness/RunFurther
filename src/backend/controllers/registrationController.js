@@ -1,7 +1,27 @@
+const mongoose = require("mongoose");
 const Registration = require("../models/Registration");
+const Booking = require("../models/Booking");
 const Event = require("../models/Event");
 const EventCategory = require("../models/EventCategory");
+const { availableEvent } = require("../services/eventPolicy");
 function timeSeconds(value) { return value.split(':').reduce((total, part) => total * 60 + Number(part), 0); }
+
+/**
+ * Gắn receiptAvailable cho từng vé (P26) và che dữ liệu thanh toán không thuộc người xem. Vé mua lại trên marketplace
+ * đổi chủ sang người mua, nhưng đơn gốc vẫn của người bán: biên lai chỉ có khi đơn gốc đã trả là của chính người xem,
+ * và mã giao dịch ngân hàng của người bán bị bỏ. Giữ paidAmount vì trang marketplace dùng nó tính giá bán lại tối đa.
+ * @param {object[]} registrations Vé dạng lean, sửa tại chỗ.
+ * @param {string} userId Người đang xem.
+ * @returns {Promise<void>}
+ */
+async function markReceipts(registrations, userId) {
+  const bookingIds = registrations.map((item) => item.payment?.bookingId).filter(Boolean);
+  const ownPaid = new Set((await Booking.distinct("_id", { _id: { $in: bookingIds }, userId, status: "PAID" })).map(String));
+  for (const item of registrations) {
+    item.receiptAvailable = ownPaid.has(String(item.payment?.bookingId));
+    if (!item.receiptAvailable && item.payment) delete item.payment.transactionId;
+  }
+}
 
 async function listMyRegistrations(req, res, next) {
   try {
@@ -13,6 +33,7 @@ async function listMyRegistrations(req, res, next) {
       .populate("categoryId", "name code distance")
       .sort({ createdAt: -1 })
       .lean();
+    await markReceipts(registrations, req.userId);
 
     return res.status(200).json({ registrations });
   } catch (error) {
@@ -22,18 +43,17 @@ async function listMyRegistrations(req, res, next) {
 
 async function getRegistrationById(req, res, next) {
   try {
-    const registration = await Registration.findById(req.params.registrationId)
-      .populate("eventId", "name slug dateInfo location")
+    // Tìm theo cả mã vé lẫn chủ vé: vé của người khác và vé không tồn tại cùng trả 404, để người lạ không dò được mã
+    // vé nào có thật. Có status của giải để trang chứng nhận không cấp chứng nhận cho giải đã hủy.
+    const registration = await Registration.findOne({ _id: req.params.registrationId, userId: req.userId })
+      .populate("eventId", "name slug dateInfo location status")
       .populate("categoryId", "name code distance")
       .lean();
 
     if (!registration) {
-      return res.status(404).json({ message: "Registration not found." });
+      return res.status(404).json({ message: "Không tìm thấy vé này trong tài khoản của bạn." });
     }
-
-    if (registration.userId.toString() !== req.userId.toString()) {
-      return res.status(403).json({ message: "Forbidden." });
-    }
+    await markReceipts([registration], req.userId);
 
     return res.status(200).json({ registration });
   } catch (error) {
@@ -51,6 +71,8 @@ async function getMyAchievements(req, res, next) {
       .populate("categoryId", "name code distance")
       .sort({ "eventId.dateInfo.raceDate": -1 })
       .lean();
+    // history trả nguyên vé, nên cũng che mã giao dịch của người bán ở vé mua lại như /me và /:id.
+    await markReceipts(registrations, req.userId);
 
     let totalKm = 0;
     let completedRaces = 0;
@@ -87,55 +109,83 @@ async function getMyAchievements(req, res, next) {
   }
 }
 
+const LOOKUP_LIMIT = 10;
+// Vé đã hủy hoặc đã chuyển cho người khác không còn là vé của người tra cứu, nên không hiện.
+const LOOKUP_STATUSES = ["CONFIRMED", "CHECKED_IN", "KIT_COLLECTED", "PENDING_TRANSFER"];
+
+// Che họ tên cho trang tra cứu công khai: giữ nguyên tên gọi (chữ cuối), các chữ trước chỉ còn chữ cái đầu.
+// "Trần Thị Bích Ngọc" thành "T. T. B. Ngọc", đủ để chủ vé nhận ra mình. Tên một chữ hoặc viết liền thì chỉ còn chữ cái
+// đầu ("Madonna" thành "M…"). Gộp dấu (NFC) trước khi tách, và lấy "chữ cái đầu" theo cụm ký tự người đọc thấy là
+// một chữ (grapheme), để không cắt rời dấu hay emoji.
+// Lưu ý (soát bảo mật P22): che tên chỉ là một lớp. Ai biết SĐT vẫn thấy giải và BIB; có BIB thì trang kết quả công
+// khai của giải hiện họ tên đầy đủ của người đã có kết quả. Nhóm đã chấp nhận rủi ro này để giữ tra cứu một ô nhập.
+const graphemes = new Intl.Segmenter('vi', { granularity: 'grapheme' });
+const firstLetter = word => graphemes.segment(word)[Symbol.iterator]().next().value?.segment ?? '';
+function maskFullName(fullName = '') {
+  const words = String(fullName).normalize('NFC').trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return '';
+  if (words.length === 1) return `${firstLetter(words[0])}…`;
+  return [...words.slice(0, -1).map(word => `${firstLetter(word)}.`), words.at(-1)].join(' ');
+}
+
+// Ai cũng gọi được API tra cứu, nên chỉ trả các trường dưới đây; không có qrToken, SĐT, email hay mã đăng ký.
+function publicLookupTicket(registration) {
+  return {
+    fullName: maskFullName(registration.runnerProfile?.fullName),
+    eventName: registration.eventId?.name,
+    category: registration.categoryId?.name,
+    distance: registration.categoryId?.distance,
+    bibNumber: registration.bibNumber,
+    status: registration.status,
+    raceKitIssued: Boolean(registration.logistics?.raceKitIssued),
+  };
+}
+
 async function lookupTicket(req, res, next) {
   try {
     const { query, eventId } = req.query;
     if (typeof query !== 'string' || !query.trim() || query.length > 120) {
-      return res.status(400).json({ message: "Query parameter is required." });
+      return res.status(400).json({ message: "Nhập BIB, email hoặc số điện thoại đăng ký (tối đa 120 ký tự)." });
     }
 
     const trimmed = query.trim();
     const filter = {
+      status: { $in: LOOKUP_STATUSES },
       $or: [
+        // Không tra bằng qrToken: mã QR chỉ để nhân sự quét ở cổng (đã có route staff riêng).
         { bibNumber: trimmed.toUpperCase() },
-        { qrToken: trimmed },
         { "runnerProfile.phone": trimmed },
         { "runnerProfile.email": trimmed.toLowerCase() },
       ],
     };
 
-    if (eventId) {
+    if (eventId !== undefined) {
+      // Chỉ nhận đúng chuỗi 24 ký tự hex; isValidObjectId còn nhận mọi chuỗi 12 ký tự nên không dùng.
+      if (typeof eventId !== 'string' || !mongoose.isObjectIdOrHexString(eventId)) {
+        return res.status(400).json({ message: "Mã giải không hợp lệ." });
+      }
       filter.eventId = eventId;
     }
 
-    const registration = await Registration.findOne(filter)
-      .populate("eventId", "name slug dateInfo location")
-      .populate("categoryId", "name code distance")
+    // Giải đang bị ẩn hoặc tạm ngừng không lộ ra qua tra cứu công khai.
+    const hiddenEvents = await Event.find({ $nor: [availableEvent] }).distinct("_id");
+    if (hiddenEvents.length) filter.eventId = filter.eventId ? { $eq: filter.eventId, $nin: hiddenEvents } : { $nin: hiddenEvents };
+
+    // Một SĐT hoặc email có thể đứng tên nhiều vé (mua cho nhiều giải), nên trả danh sách, vé mới nhất trước.
+    const registrations = await Registration.find(filter)
+      .sort({ createdAt: -1 })
+      .limit(LOOKUP_LIMIT)
+      .populate("eventId", "name")
+      .populate("categoryId", "name distance")
       .lean();
 
-    if (!registration) {
+    if (!registrations.length) {
       return res
         .status(404)
         .json({ message: "Không tìm thấy thông tin đăng ký phù hợp." });
     }
 
-    // Sanitize sensitive info for public lookup
-    const safeData = {
-      id: registration._id,
-      bibNumber: registration.bibNumber,
-      eventName: registration.eventId?.name,
-      category: registration.categoryId?.name,
-      distance: registration.categoryId?.distance,
-      fullName: registration.runnerProfile?.fullName,
-      status: registration.status,
-      logistics: {
-        shirtSize: registration.logistics?.shirtSize,
-        hasCheckedIn: registration.logistics?.hasCheckedIn,
-        raceKitIssued: registration.logistics?.raceKitIssued,
-      },
-    };
-
-    return res.status(200).json({ ticket: safeData });
+    return res.status(200).json({ tickets: registrations.map(publicLookupTicket) });
   } catch (error) {
     return next(error);
   }

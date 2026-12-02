@@ -15,4 +15,7 @@ const chatMemberSchema = new mongoose.Schema(
   { timestamps: true },
 );
 
+// Hàng chờ báo cáo (chat và bài) tìm người đang bị khóa bởi các báo cáo của trang; chỉ đánh index dòng có khóa.
+chatMemberSchema.index({ lockReportId: 1 }, { partialFilterExpression: { lockReportId: { $type: 'objectId' } } });
+
 module.exports = mongoose.models.ChatMember || mongoose.model('ChatMember', chatMemberSchema);

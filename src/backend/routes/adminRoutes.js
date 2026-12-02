@@ -22,6 +22,13 @@ router.get('/platform/events/:eventId/history', verifyUserToken, requireSuperAdm
 const topupAccount = require('../controllers/topupAccountController');
 router.get('/platform/topup-account', verifyUserToken, requireSuperAdmin, topupAccount.getTopupAccountSetting);
 router.put('/platform/topup-account', verifyUserToken, requireSuperAdmin, topupAccount.saveTopupAccountSetting);
+const userAdmin = require('../controllers/userAdminController');
+router.get('/platform/users', verifyUserToken, requireSuperAdmin, userAdmin.listUsers);
+router.patch('/platform/users/:id/status', verifyUserToken, requireSuperAdmin, userAdmin.setUserStatus);
+router.post('/platform/users/:id/reset-password', verifyUserToken, requireSuperAdmin, userAdmin.resetUserPassword);
+router.delete('/platform/users/:id/avatar', verifyUserToken, requireSuperAdmin, userAdmin.removeUserAvatar);
+router.get('/platform/password-requests', verifyUserToken, requireSuperAdmin, userAdmin.listPasswordRequests);
+router.post('/platform/password-requests/:id/dismiss', verifyUserToken, requireSuperAdmin, userAdmin.dismissPasswordRequest);
 router.get('/events/:eventId', verifyUserToken, requireEventAdmin, organizer.getEvent);
 router.get('/events/:eventId/staff', verifyUserToken, requireEventAdmin, organizer.listStaff);
 router.get('/events/:eventId/volunteers', verifyUserToken, requireEventAdmin, volunteers.listVolunteerApplications);

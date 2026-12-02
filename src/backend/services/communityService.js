@@ -10,11 +10,14 @@ const CommunityProfile = require('../models/CommunityProfile');
 const Registration = require('../models/Registration');
 const Block = require('../models/Block');
 const { blockedBetween, senderEligible, inviteTarget } = require('./chatGate');
+const { removeCommunityContent } = require('./postCleanup');
+const transaction = require('./transaction');
 require('../models/EventCategory'); // populate('categoryId') cần model này đã đăng ký
 const { HANDLE_PATTERN, isReservedHandle, foldName, createProfileWithHandle } = require('./communityHandle');
 const { isAtLeastAge, latestBirthday } = require('../lib/age');
 const { calendarDate, ageOn } = require('../../lib/runnerValidation.cjs');
 const { PROFILE_CONSENT } = require('../../lib/communityConsent.cjs');
+const { avatarUrlOf } = require('./avatar');
 const { httpError, assert } = require('../lib/errors');
 const errorCodes = require('../lib/errorCodes');
 
@@ -27,7 +30,7 @@ const SEARCH_SCAN = 1000;
 // Danh sách cũng dừng ở 1.000 hồ sơ (50 trang), để mỗi request có chi phí giới hạn.
 const MAX_PAGE = SEARCH_SCAN / PAGE_SIZE;
 const DAY_MS = 24 * 60 * 60 * 1000;
-const USER_FIELDS = { fullName: 1, avatarTheme: 1, createdAt: 1, status: 1 };
+const USER_FIELDS = { fullName: 1, avatarTheme: 1, avatar: 1, createdAt: 1, status: 1 };
 const RUNNER_FIELDS = { dob: 1, club: 1 };
 const RESULT_STATUSES = ['CONFIRMED', 'CHECKED_IN', 'KIT_COLLECTED'];
 const CHIP_TIME = /^[0-9]+:[0-5][0-9]:[0-5][0-9]$/; // cùng mẫu với registrationController
@@ -116,13 +119,14 @@ async function blockedWith(viewerId) {
 /**
  * Dựng hồ sơ công khai theo danh sách trắng ở spec 4.2. Khóa tùy chọn đang tắt hay không có dữ liệu thì vắng mặt,
  * không phải null.
- * @returns {{ handle: string, displayName: string, avatarTheme: string, bio: string, memberSince: string, club?: string, results?: object, canMessage: boolean }}
+ * @returns {{ handle: string, displayName: string, avatarTheme: string, avatarUrl: string | null, bio: string, memberSince: string, club?: string, results?: object, canMessage: boolean }}
  */
 function presentProfile({ profile, user, runner, results, canMessage }) {
   return {
     handle: profile.handle,
     displayName: user.fullName,
     avatarTheme: user.avatarTheme ?? 'forest',
+    avatarUrl: avatarUrlOf(user.avatar),
     bio: profile.bio ?? '',
     // Tài khoản cũ có thể thiếu createdAt; _id của MongoDB chứa thời điểm tạo nên dùng thay.
     memberSince: calendarDate(user.createdAt || user._id.getTimestamp()).slice(0, 7),
@@ -225,9 +229,13 @@ async function saveMine(userId, body, { now = new Date() } = {}) {
   return createOrReuse(userId, fields, user.fullName, now);
 }
 
-// Tắt hồ sơ là xóa hẳn tài liệu (spec D2); không còn hồ sơ thì coi như đã xóa.
+// Tắt hồ sơ là xóa hẳn tài liệu (spec D2), cùng bài đăng và lượt thích của người đó (P20), trong một transaction để
+// không bao giờ còn bài của người đã tắt hồ sơ. Không còn hồ sơ thì coi như đã xóa.
 async function deleteMine(userId) {
-  await CommunityProfile.deleteOne({ userId });
+  await transaction(async session => {
+    await CommunityProfile.deleteOne({ userId }, { session });
+    await removeCommunityContent(userId, session);
+  });
 }
 
 function readPage(raw) {
@@ -261,8 +269,18 @@ function visibleProfilesPipeline(now) {
     { $lookup: { from: User.collection.name, localField: 'userId', foreignField: '_id', as: 'user', pipeline: [{ $project: USER_FIELDS }] } },
     { $lookup: { from: RunnerProfile.collection.name, localField: 'userId', foreignField: 'userId', as: 'runner', pipeline: [{ $project: RUNNER_FIELDS }] } },
     { $set: { user: { $first: '$user' }, runner: { $first: '$runner' } } },
-    { $match: { 'user.status': 'ACTIVE', 'runner.dob': { $lt: new Date(latestBirthday(MIN_AGE, now).getTime() + DAY_MS) } } },
+    { $match: visibleOwnerMatch(now) },
   ];
+}
+
+/**
+ * Điều kiện "chủ hồ sơ xem được" (ACTIVE, đủ 16 tuổi) viết thành $match, cho các pipeline đã nối sẵn `user` và
+ * `runner`. Hồ sơ cộng đồng và bài đăng (postService) dùng chung một chỗ để hai bên không lệch luật.
+ * @param {Date} now Thời điểm tính tuổi.
+ * @returns {object}
+ */
+function visibleOwnerMatch(now) {
+  return { 'user.status': 'ACTIVE', 'runner.dob': { $lt: new Date(latestBirthday(MIN_AGE, now).getTime() + DAY_MS) } };
 }
 
 /**
@@ -314,4 +332,7 @@ async function messageable(viewerId, handle, profile, now) {
   return self.ok && target !== null;
 }
 
-module.exports = { MIN_AGE, canSeeProfile, presentProfile, getMine, saveMine, deleteMine, listProfiles, getProfile, visibleProfilesPipeline };
+module.exports = {
+  MIN_AGE, canSeeProfile, blockedWith, presentProfile, getMine, saveMine, deleteMine, listProfiles, getProfile,
+  visibleProfilesPipeline, visibleOwnerMatch,
+};

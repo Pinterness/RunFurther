@@ -6,12 +6,22 @@ import useJourneyController from './useJourneyController';
 import './trail-scene.css';
 
 const checkpoints = [
-  { name: 'Xuất phát', eyebrow: 'VẠCH XUẤT PHÁT / 01', title: 'Bước ra ngoài.', accent: 'Chạy xa hơn.', body: 'Bạn đang đứng ở vạch xuất phát. Cuộn một lần để bắt đầu chạy đến trạm tiếp theo.', href: '/events', action: 'Tìm giải chạy' },
-  { name: 'Trạm nước', eyebrow: 'TRẠM 02 / TIẾP THÊM NĂNG LƯỢNG', title: 'Nghỉ một nhịp.', accent: 'Đi thêm một chặng.', body: 'Một ngụm nước, một hơi thở sâu. Khám phá lịch giải trong khi chuẩn bị cho chặng đường tiếp theo.', href: '#events-heading', action: 'Khám phá các giải' },
-  { name: 'Cung đường', eyebrow: 'TRẠM 03 / CHỌN THỬ THÁCH', title: 'Mỗi người một nhịp.', accent: 'Mỗi bước một hành trình.', body: 'Nhìn lại cung đường từ trên cao. Chọn 5, 10, 21 hay 42 km phù hợp với nhịp chạy của bạn.', href: '#your-distance', action: 'Chọn cự ly của bạn' },
-  { name: 'Race kit', eyebrow: 'TRẠM 04 / SẴN SÀNG LÊN ĐƯỜNG', title: 'Nhận hành trang.', accent: 'Mang theo háo hức.', body: 'Nhận race kit và tiếp tục đến vạch đích. Tìm hiểu các bước đăng ký, nhận vé và check-in ngay tại đây.', href: '#how-it-works', action: 'Cách tham gia giải' },
-  { name: 'Về đích', eyebrow: 'VỀ ĐÍCH / 05', title: 'Một tấm huy chương.', accent: 'Một khởi đầu mới.', body: 'Bạn đã hoàn thành hành trình. Giờ là lúc chọn một đường chạy thật và viết câu chuyện của riêng mình.', href: '/register', action: 'Bắt đầu hành trình' },
+  { name: 'Xuất phát', eyebrow: 'VẠCH XUẤT PHÁT / 01', title: 'Bước ra ngoài.', accent: 'Chạy xa hơn.', body: 'Bạn đang đứng ở vạch xuất phát. Cuộn một lần để bắt đầu chạy đến trạm tiếp theo.', href: '/events', action: 'Tìm giải chạy',
+    stillBody: 'Tìm giải chạy hợp với bạn, chọn cự ly và đăng ký trong vài phút.', alt: 'Vạch xuất phát trên đường chạy giữa rừng thông' },
+  { name: 'Trạm nước', eyebrow: 'TRẠM 02 / TIẾP THÊM NĂNG LƯỢNG', title: 'Nghỉ một nhịp.', accent: 'Đi thêm một chặng.', body: 'Một ngụm nước, một hơi thở sâu. Khám phá lịch giải trong khi chuẩn bị cho chặng đường tiếp theo.', href: '#events-heading', action: 'Khám phá các giải',
+    alt: 'Người chạy dừng ở trạm nước cột mốc 5 km' },
+  { name: 'Cung đường', eyebrow: 'TRẠM 03 / CHỌN THỬ THÁCH', title: 'Mỗi người một nhịp.', accent: 'Mỗi bước một hành trình.', body: 'Nhìn lại cung đường từ trên cao. Chọn 5, 10, 21 hay 42 km phù hợp với nhịp chạy của bạn.', href: '#your-distance', action: 'Chọn cự ly của bạn',
+    // Ở chế độ tĩnh, phần "Chọn cự ly" nằm ngay dưới đã dùng câu "Mỗi người một nhịp…", nên trạm này đổi câu để không lặp.
+    stillTitle: 'Nhìn cung đường từ trên cao.', stillAccent: 'Rồi chọn cự ly của bạn.',
+    stillBody: '5 km cho lần đầu, 10 hay 21 km khi đã quen nhịp, 42 km cho thử thách lớn nhất.', alt: 'Cung đường chạy nhìn từ trên cao với cột mốc 21 km' },
+  { name: 'Race kit', eyebrow: 'TRẠM 04 / SẴN SÀNG LÊN ĐƯỜNG', title: 'Nhận hành trang.', accent: 'Mang theo háo hức.', body: 'Nhận race kit và tiếp tục đến vạch đích. Tìm hiểu các bước đăng ký, nhận vé và check-in ngay tại đây.', href: '#how-it-works', action: 'Cách tham gia giải',
+    alt: 'Người chạy nhận race kit bên đường' },
+  { name: 'Về đích', eyebrow: 'VỀ ĐÍCH / 05', title: 'Một tấm huy chương.', accent: 'Một khởi đầu mới.', body: 'Bạn đã hoàn thành hành trình. Giờ là lúc chọn một đường chạy thật và viết câu chuyện của riêng mình.', href: '/register', action: 'Bắt đầu hành trình',
+    alt: 'Người chạy giơ tay qua vạch đích' },
 ];
+// Ảnh tĩnh của từng trạm, chụp từ chính cảnh 3D (scripts/captureJourneyStills.js). Dùng khi không có cảnh 3D: chế độ
+// ít chuyển động, WebGL lỗi, màn hình thấp hay tắt JavaScript.
+const still = (index, mobile) => '/assets/landing/journey-0' + (index + 1) + (mobile ? '-mobile' : '') + '.webp';
 const panelNames = { distance: 'Chọn cự ly', events: 'Lịch giải', guide: 'Cách tham gia', faq: 'Hỏi đáp' };
 const hashes = { '#your-distance': 'distance', '#events-heading': 'events', '#how-it-works': 'guide', '#questions': 'faq' };
 const activityLabels = { idle: 'Cuộn một lần để đến trạm tiếp theo', running: 'Đang chạy đến trạm tiếp theo…', drinking: 'Tiếp nước trước chặng mới…', 'receiving-kit': 'Nhận race kit…', medal: 'Nhận huy chương về đích…' };
@@ -78,16 +88,19 @@ export default function TrailScene({ panels = {} }) {
   return <section ref={root} className="landing-hero immersive-journey" data-enhanced={enhanced} data-chapter={chapter} data-activity={activity} data-panel-open={Boolean(panel)} aria-label="Hành trình RunFurther" onClickCapture={anchors}>
     <div className="immersive-stage">
       <div className="immersive-canvas" ref={canvasHost} aria-hidden="true" />
-      <img className="immersive-fallback-photo" src="/assets/figma/event-trail.png" alt="" fetchPriority="high" />
       <div className="immersive-vignette" aria-hidden="true" />
       <div className="hero-scroll-mist" aria-hidden="true" />
       <div className="immersive-topline" aria-hidden="true"><span>RUNFURTHER — YOUR NEXT CHAPTER</span><span>CHẠY THEO NHỊP CỦA BẠN.</span></div>
       <div className="immersive-library" inert={enhanced && Boolean(panel)} aria-label="Khám phá RunFurther">{Object.entries(panelNames).map(([key,label]) => <button type="button" key={key} className="immersive-panel-trigger" data-panel={key} onClick={() => openPanel(key)}>{label}</button>)}</div>
       {checkpoints.map((item, i) => <div key={i} className={'immersive-chapter immersive-chapter-' + i} inert={enhanced && (chapter !== i || Boolean(panel))} aria-hidden={enhanced && (chapter !== i || Boolean(panel)) ? true : undefined}>
+        {!enhanced && <picture className="immersive-chapter-photo">
+          {i === 0 && <source media="(max-width: 700px)" srcSet={still(i, true)} />}
+          <img src={still(i)} alt={item.alt} width="1600" height="900" loading={i === 0 ? 'eager' : 'lazy'} fetchPriority={i === 0 ? 'high' : undefined} />
+        </picture>}
         <div className="immersive-copy">
           <p className="hero-eyebrow"><span />{item.eyebrow}</p>
-          {i === 0 ? <h1 id="hero-heading">{item.title}<br /><span>{item.accent}</span></h1> : <h2>{item.title}<br /><em>{item.accent}</em></h2>}
-          <p className="immersive-description">{item.body}</p>
+          {i === 0 ? <h1 id="hero-heading">{item.title}<br /><span>{item.accent}</span></h1> : <h2>{(!enhanced && item.stillTitle) || item.title}<br /><em>{(!enhanced && item.stillAccent) || item.accent}</em></h2>}
+          <p className="immersive-description">{(!enhanced && item.stillBody) || item.body}</p>
           <div className="hero-actions"><Link className="action-primary" href={item.href}>{item.action}<ArrowUpRight size={18} aria-hidden="true" /></Link>{i === 0 && <a className="hero-secondary" href="#your-distance">Chọn cự ly</a>}{i === 4 && <a className="hero-secondary" href="#questions">Giải đáp trước khi đăng ký</a>}</div>
           {i === 2 && <p className="immersive-disclaimer">Sa bàn minh họa. Lộ trình chính thức tại trang của từng giải.</p>}
           {i === 3 && <p className="immersive-disclaimer">Race kit minh họa. Vật phẩm thực tế tùy theo ban tổ chức.</p>}

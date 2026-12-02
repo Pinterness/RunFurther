@@ -72,8 +72,25 @@ const assert = require('node:assert/strict');
     await expect(page.locator('.pin-spacer')).toHaveCount(0);
     await expect(page.locator('.immersive-canvas canvas')).toHaveCount(0);
     for (const selector of ['#your-distance', '.landing-events', '#how-it-works', '#questions', '.landing-cta']) await expect(page.locator(selector)).toBeVisible();
+    // Không có cảnh 3D: mỗi trạm một ảnh tĩnh riêng, rõ nét; trạm 01 là hero vừa màn hình chứ không còn một tấm ảnh mờ
+    // bị kéo giãn phủ cả trang; không còn nút mũi tên vô nghĩa và câu không bị lặp (soát 30-11).
+    const stills = page.locator('.immersive-chapter-photo img');
+    await expect(stills).toHaveCount(5);
+    for (let index = 0; index < 5; index++) {
+      await stills.nth(index).scrollIntoViewIfNeeded();
+      await expect.poll(() => stills.nth(index).evaluate(node => node.complete && node.naturalWidth)).toBeGreaterThan(0);
+    }
+    const sources = await stills.evaluateAll(nodes => nodes.map(node => node.currentSrc));
+    assert.equal(new Set(sources).size, 5, 'mỗi trạm một ảnh riêng: ' + sources.join(', '));
+    assert.deepEqual(await stills.evaluateAll(nodes => nodes.map(node => getComputedStyle(node).opacity)), ['1', '1', '1', '1', '1']);
+    const heroHeight = await page.locator('.immersive-chapter-0').evaluate(node => node.getBoundingClientRect().height);
+    assert.ok(heroHeight <= Math.max(600, page.viewportSize().height * 1.2), 'hero cao ' + heroHeight);
+    await expect(page.locator('.immersive-step-controls')).toBeHidden();
+    assert.equal((await page.locator('main').innerText()).split('Mỗi người một nhịp.').length - 1, 1, 'câu "Mỗi người một nhịp." chỉ xuất hiện một lần');
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await expect(scene).toHaveAttribute('data-enhanced', 'true');
+    // Có cảnh 3D thì không còn ảnh tĩnh.
+    await expect(page.locator('.immersive-chapter-photo')).toHaveCount(0);
     await expect(page.locator('.pin-spacer')).toHaveCount(1);
     await open('distance');
     await close('distance');
@@ -84,6 +101,8 @@ const assert = require('node:assert/strict');
     for (const selector of ['#your-distance', '#how-it-works', '#questions', '.landing-cta']) await expect(staticPage.locator(selector)).toBeVisible();
     await expect(staticPage.locator('.pin-spacer')).toHaveCount(0);
     assert.equal(await staticPage.locator('.journey-panel').evaluate(node => getComputedStyle(node).opacity), '1');
+    // Tắt JavaScript vẫn thấy đủ 5 ảnh tĩnh của hành trình (render sẵn từ server).
+    await expect(staticPage.locator('.immersive-chapter-photo img')).toHaveCount(5);
     await noJS.close();
     console.log('PASS: immersive panels, async events, persistent selections, focus/Escape, isolated panel wheel scrolling, reduced-motion and no-JS content.');
   } finally { await browser.close(); }

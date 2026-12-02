@@ -21,7 +21,10 @@ const base = process.env.WEB_TEST_URL || 'http://localhost:3000';
     });
     await page.goto(base + '/lookup', { waitUntil: 'networkidle' });
     const menu = page.locator('#account-dropdown');
-    const organizer = menu.locator('a[href="/organizer"]');
+    // Mọi mục trong menu dẫn tới /organizer; riêng "Khu vực ban tổ chức" chỉ dành cho người đã được duyệt (P22 task 3).
+    const organizerLinks = menu.locator('a[href="/organizer"]');
+    const organizer = menu.getByRole('link', { name: 'Khu vực ban tổ chức', exact: true });
+    const ORGANIZER_LABELS = { null: 'Đăng ký làm ban tổ chức', PENDING: 'Đơn ban tổ chức: đang chờ duyệt', REJECTED: 'Đăng ký lại làm ban tổ chức', APPROVED: 'Khu vực ban tổ chức' };
     const platform = menu.locator('a[href="/admin"]');
     async function signIn(id, role = 'RUNNER') {
       await page.evaluate(({ id, role }) => {
@@ -47,17 +50,20 @@ const base = process.env.WEB_TEST_URL || 'http://localhost:3000';
         await expect(menu.locator('a[href="/account"]')).toBeVisible();
         await expect(menu.locator('a[href="/account/wallet"]')).toBeVisible();
         await expect(platform).toHaveCount(0);
-        if (value === 'APPROVED') await expect(organizer).toBeVisible();
-        else await expect(organizer).toHaveCount(0);
+        // Đúng một mục dẫn tới /organizer, nhãn theo trạng thái đơn; chưa duyệt thì không có Khu vực ban tổ chức.
+        await expect(organizerLinks).toHaveCount(1);
+        await expect(organizerLinks).toHaveText(ORGANIZER_LABELS[value]);
+        if (value !== 'APPROVED') await expect(organizer).toHaveCount(0);
         await page.keyboard.press('Escape');
       }
     }
     await signIn('moderator', 'SUPER_ADMIN');
     await page.locator('.account-trigger').click();
-    await expect(platform).toBeVisible(); await expect(organizer).toHaveCount(0);
+    await expect(platform).toBeVisible(); await expect(organizerLinks).toHaveCount(0);
     await page.keyboard.press('Escape');
     status = 'APPROVED'; unavailable = true;
-    await signIn('offline'); await openMenu(); await expect(organizer).toHaveCount(0);
+    // API lỗi: không hiện mục nào về ban tổ chức, kể cả lời mời đăng ký, để menu không báo sai trạng thái.
+    await signIn('offline'); await openMenu(); await expect(organizerLinks).toHaveCount(0);
     await page.keyboard.press('Escape'); unavailable = false;
 
     // A late approval response for a previous session must not leak into this one.
@@ -70,10 +76,11 @@ const base = process.env.WEB_TEST_URL || 'http://localhost:3000';
     release();
     await page.waitForTimeout(150);
     await expect(organizer).toHaveCount(0); await expect(platform).toHaveCount(0);
+    await expect(organizerLinks).toHaveText(ORGANIZER_LABELS.null);
     await menu.locator('button').click();
     await expect(page).toHaveURL(/\/login$/);
     await expect(page.locator('.account-trigger')).toHaveCount(0);
     assert.deepEqual(errors, []);
-    console.log('PASS: runner/pending/rejected hide organizer controls; approved organizer and Super Admin have distinct menus; desktop/mobile, unavailable API, stale cached role, account switch during loading and logout. API fixtures only.');
+    console.log('PASS: chưa có đơn / đang chờ / bị từ chối thấy đúng một mục dẫn tới /organizer với nhãn Đăng ký, Đang chờ duyệt, Đăng ký lại; API lỗi không hiện mục nào; approved organizer and Super Admin have distinct menus; desktop/mobile, unavailable API, stale cached role, account switch during loading and logout. API fixtures only.');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

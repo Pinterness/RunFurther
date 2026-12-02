@@ -15,20 +15,31 @@ const navigation = [
   { href: '/lookup', label: 'Tra cứu' },
 ];
 
+// Mục ban tổ chức trong menu tài khoản, theo trạng thái đơn. Mọi mục đều dẫn tới /organizer: trang đó hiện form xin
+// quyền, trạng thái chờ duyệt, lý do từ chối hoặc khu vực quản lý giải. Chưa biết trạng thái (null) thì không hiện.
+const ORGANIZER_MENU_LABELS = {
+  NONE: 'Đăng ký làm ban tổ chức',
+  PENDING: 'Đơn ban tổ chức: đang chờ duyệt',
+  REJECTED: 'Đăng ký lại làm ban tổ chức',
+  APPROVED: 'Khu vực ban tổ chức',
+};
+
 export default function SiteHeader() {
   const pathname = usePathname();
   const router = useRouter();
   const [user, setUser] = useState(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
-  const [organizerApproved, setOrganizerApproved] = useState(false);
+  // Trạng thái đơn xin quyền tổ chức đọc từ API mỗi lần mở menu: null là chưa biết (đang tải hoặc lỗi), 'NONE' là
+  // chưa có đơn, còn lại là PENDING, REJECTED, APPROVED.
+  const [organizerStatus, setOrganizerStatus] = useState(null);
   const accountRef = useRef(null);
   const menuButtonRef = useRef(null);
   const accountButtonRef = useRef(null);
 
   useEffect(() => {
     const sync = () => {
-      setOrganizerApproved(false);
+      setOrganizerStatus(null);
       try {
         const token = localStorage.getItem('rf_token');
         const stored = JSON.parse(localStorage.getItem('rf_user') || 'null');
@@ -44,7 +55,7 @@ export default function SiteHeader() {
   }, [pathname]);
 
   useEffect(() => {
-    setOrganizerApproved(false);
+    setOrganizerStatus(null);
     if (!accountOpen || !user || user.systemRole === 'SUPER_ADMIN') return;
     const token = localStorage.getItem('rf_token');
     if (!token) return;
@@ -58,8 +69,8 @@ export default function SiteHeader() {
         });
         if (!response.ok) return;
         const data = await readApiJson(response);
-        if (!controller.signal.aborted && localStorage.getItem('rf_token') === token) setOrganizerApproved(data.application?.status === 'APPROVED');
-      } catch { /* Keep organizer navigation hidden when approval cannot be verified. */ }
+        if (!controller.signal.aborted && localStorage.getItem('rf_token') === token) setOrganizerStatus(data.application?.status || 'NONE');
+      } catch { /* Không kiểm được thì không hiện mục nào về ban tổ chức, để menu không báo sai trạng thái. */ }
     }
     checkOrganizerAccess();
     return () => controller.abort();
@@ -82,7 +93,7 @@ export default function SiteHeader() {
   function logout() {
     localStorage.removeItem('rf_token');
     localStorage.removeItem('rf_user');
-    setUser(null); setOrganizerApproved(false); setAccountOpen(false); setMenuOpen(false);
+    setUser(null); setOrganizerStatus(null); setAccountOpen(false); setMenuOpen(false);
     router.push('/login'); router.refresh();
   }
 
@@ -103,15 +114,17 @@ export default function SiteHeader() {
       <div className="app-user">
         {user && <NotificationBell userId={user.id || user._id} />}
         {user ? <div className="account-control" ref={accountRef}>
-          <button ref={accountButtonRef} className="account-trigger" onClick={() => setAccountOpen(!accountOpen)} aria-expanded={accountOpen} aria-controls="account-dropdown">
-            <RunnerAvatar name={user.fullName} theme={user.avatarTheme} />
+          {/* Tên đọc được của nút nằm ở aria-label: avatar bị ẩn khỏi trình đọc màn hình (P29), còn chữ họ tên bị CSS giấu ở
+              bề rộng 801–900px và trên điện thoại. */}
+          <button ref={accountButtonRef} className="account-trigger" onClick={() => setAccountOpen(!accountOpen)} aria-expanded={accountOpen} aria-controls="account-dropdown" aria-label={user.fullName}>
+            <RunnerAvatar name={user.fullName} theme={user.avatarTheme} src={user.avatarUrl} />
             <span className="account-name">{user.fullName}</span><svg className={`account-chevron ${accountOpen ? 'is-open' : ''}`} aria-hidden="true" viewBox="0 0 20 20" width="20" height="20" fill="none"><path d="m5 7.5 5 5 5-5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
           </button>
           {accountOpen && <div className="account-dropdown" id="account-dropdown">
             <p>TÀI KHOẢN CỦA BẠN</p>
             <Link href="/account" onClick={() => setAccountOpen(false)}>Hồ sơ & vé của tôi</Link>
             <Link href="/account/wallet" onClick={() => setAccountOpen(false)}>Ví & RunPoints</Link>
-            {user.systemRole === 'SUPER_ADMIN' ? <Link href="/admin" onClick={() => setAccountOpen(false)}>Kiểm duyệt nền tảng</Link> : organizerApproved && <Link href="/organizer" onClick={() => setAccountOpen(false)}>Khu vực ban tổ chức</Link>}
+            {user.systemRole === 'SUPER_ADMIN' ? <Link href="/admin" onClick={() => setAccountOpen(false)}>Kiểm duyệt nền tảng</Link> : ORGANIZER_MENU_LABELS[organizerStatus] && <Link href="/organizer" onClick={() => setAccountOpen(false)}>{ORGANIZER_MENU_LABELS[organizerStatus]}</Link>}
             <button onClick={logout}>Đăng xuất</button>
           </div>}
         </div> : <>

@@ -10,6 +10,7 @@ const Message = require('../models/Message');
 const ChatMember = require('../models/ChatMember');
 const { findMine, otherOf, loadPeople } = require('./chatService');
 const chatNotifier = require('./chatNotifier');
+const { lockMember } = require('./memberLock');
 const transaction = require('./transaction');
 const { httpError } = require('../lib/errors');
 const errorCodes = require('../lib/errorCodes');
@@ -68,7 +69,7 @@ async function listReports({ status = 'OPEN' } = {}) {
     ChatMember.find({ lockReportId: { $in: rows.map(row => row._id) }, lockedAt: { $ne: null } }).select({ lockReportId: 1 }).lean(),
   ]);
   const lockedBy = new Set(locks.map(lock => String(lock.lockReportId)));
-  const person = id => { const found = people.get(String(id)); return { displayName: found?.displayName ?? 'Người dùng RunFurther', avatarTheme: found?.avatarTheme ?? 'forest' }; };
+  const person = id => { const found = people.get(String(id)); return { displayName: found?.displayName ?? 'Người dùng RunFurther', avatarTheme: found?.avatarTheme ?? 'forest', avatarUrl: found?.avatarUrl ?? null }; };
   return {
     reports: rows.map(row => ({
       id: String(row._id),
@@ -107,11 +108,8 @@ async function resolveReport(adminId, rawId, body) {
     ).lean();
     if (!report) throw (await Report.exists({ _id: id }).session(session)) ? handled() : missing();
     if (action === 'LOCK') {
-      await ChatMember.updateOne(
-        { userId: report.reportedUserId },
-        { $set: { lockedAt: now, lockedBy: new mongoose.Types.ObjectId(String(adminId)), lockReportId: report._id } },
-        { upsert: true, session },
-      );
+      const lock = { lockedAt: now, lockedBy: new mongoose.Types.ObjectId(String(adminId)), lockReportId: report._id };
+      await lockMember(report.reportedUserId, lock, session);
     }
     return report;
   });

@@ -47,6 +47,8 @@ app.use("/api/notifications", require("./routes/notificationRoutes"));
 app.use("/api/support", require("./routes/supportRoutes"));
 app.use("/api/community", require("./routes/communityRoutes"));
 app.use("/api/chat", require("./routes/chatRoutes"));
+app.use("/api/posts", require("./routes/postRoutes"));
+app.use("/api/withdrawals", require("./routes/withdrawalRoutes"));
 app.get('/api/media/images/:imageId', require('./controllers/imageController').read);
 app.get('/api/banks', async (_req, res, next) => {
   try { res.json({ banks: await require('./services/bankService').listBanks() }); } catch (error) { next(error); }
@@ -71,6 +73,8 @@ async function startServer() {
   const topology = await mongoose.connection.db.admin().command({ hello: 1 });
   if (!topology.setName && topology.msg !== 'isdbgrid') throw new Error('MongoDB replica set or sharded cluster is required for transactions.');
   await Promise.all(Object.values(mongoose.models).map(model => model.init()));
+  // P27: index unique cũ của báo cáo bài chặn báo cáo bình luận; gỡ một lần, các lần khởi động sau không làm gì.
+  await require('./models/PostReport').dropLegacyIndexes();
   const { expireBookings } = require('./services/bookingService');
   let cleaning = false;
   const clean = async () => {

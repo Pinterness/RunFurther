@@ -1,21 +1,28 @@
 'use client';
 import { API_BASE_URL, readApiJson } from '../../../../../lib/apiUrl';
 
-import { useState, useEffect, use } from 'react';
+import { useState, useEffect, useRef, use } from 'react';
 import Link from 'next/link';
 import { Clock3, CircleCheck } from 'lucide-react';
 import '../../../../../components/site/checkout.css';
 import { api } from '../../../../../lib/clientApi';
+import { loadPaymentReviews, paymentReviewOf } from '../../../../../lib/bookingGroups';
 import EventPhoto from '../../../../../components/site/EventPhoto';
 import TransferDetails from '../../../../../components/site/TransferDetails';
 import { birthdayError } from '../../../../../lib/runnerValidation.cjs';
 import BirthdayField from '../../../../../components/site/BirthdayField';
 import NationalitySelect from '../../../../../components/site/NationalitySelect';
 import { registrationPhase } from '../../../../../lib/eventPhase';
+import { formatPrice } from '../../../../../lib/format';
 
-export default function RegistrationPage({ params }) {
+export default function RegistrationPage({ params, searchParams }) {
   const unwrappedParams = use(params);
   const eventSlug = unwrappedParams.eventSlug;
+  // "Tiếp tục thanh toán" ở Vé của tôi (/account) mở trang này kèm ?booking=<mã đơn> để vào thẳng bước thanh toán.
+  const resumeParam = use(searchParams)?.booking;
+  const resumeBookingId = typeof resumeParam === 'string' && /^[a-f0-9]{24}$/i.test(resumeParam) ? resumeParam : null;
+  // Mã đơn đã thử mở; so theo mã để chuyển sang ?booking= khác (cùng trang) vẫn mở được đơn mới.
+  const resumeTried = useRef(null);
 
   const [loading, setLoading] = useState(true);
   const [event, setEvent] = useState(null);
@@ -135,6 +142,51 @@ export default function RegistrationPage({ params }) {
     }
     loadEventData();
   }, [eventSlug]);
+
+  // Mở lại đơn giữ chỗ cũ: chờ tải xong giải và hồ sơ (để cự ly đã tải không ghi đè cự ly của đơn), rồi đọc đơn
+  // qua GET /bookings/:id. API chỉ trả đơn của chính người đăng nhập. Đơn đã thanh toán thì hiện vé; đơn hết hạn
+  // hoặc đã hủy thì báo. Hồ sơ tải lỗi vẫn mở được đơn, vì đọc đơn chỉ cần token.
+  useEffect(() => {
+    if (!resumeBookingId || resumeTried.current === resumeBookingId || loading || profileLoading || !['loaded', 'failed'].includes(profileState)) return;
+    resumeTried.current = resumeBookingId;
+    // Mỗi mã đơn chỉ thử một lần, nên không hủy kết quả khi deps đổi; React bỏ qua setState sau khi trang đã đóng.
+    async function resumeBooking() {
+      // Mở đơn khác (đổi ?booking= trên cùng trang) thì bỏ trạng thái của đơn trước.
+      setTransferPending(false); setErrorMessage(''); setBookingData(null); setConfirmData(null); setStep(1);
+      try {
+        // Đọc kèm yêu cầu đối soát của chính người dùng: đơn đã gửi đối soát thì khóa nút trả tiền, để không trả
+        // hai lần (chuyển khoản rồi lại trả bằng ví). Không đọc được thì dừng, không mở màn thanh toán.
+        const [data, payments] = await Promise.all([api('/bookings/' + resumeBookingId), loadPaymentReviews(api)]);
+        const { booking } = data;
+        const review = paymentReviewOf(payments, booking);
+        if (booking.eventId?.slug && booking.eventId.slug !== eventSlug) throw new Error('Đơn này thuộc giải khác. Mở lại từ Vé của tôi trong trang tài khoản.');
+        const category = categories.find(item => item._id === (booking.categoryId?._id ?? booking.categoryId)) ?? booking.categoryId;
+        if (category && typeof category === 'object') setSelectedCat(category);
+        if (booking.status === 'PAID') {
+          // Vé đã chuyển nhượng cho người khác thì API không trả registration của mình nữa.
+          if (!data.registration) { setErrorMessage(`Đơn ${booking.orderCode} đã thanh toán. Vé nằm trong Vé của tôi, hoặc đã được chuyển nhượng.`); return; }
+          setConfirmData({ ...data, bibNumber: data.registration.bibNumber });
+          setStep(3);
+          return;
+        }
+        if (booking.status !== 'HOLD' || data.holdSecondsRemaining <= 0) {
+          // Hết giờ khi chuyển khoản còn chờ đối soát: chủ giải không duyệt được đơn đã hết hạn nữa, nên không mời đặt
+          // lại (sẽ trả hai lần cho một suất) mà dặn liên hệ chủ giải.
+          if (review?.status === 'PENDING' && review.submitted) setErrorMessage(`Đơn ${booking.orderCode} đã hết giờ giữ chỗ khi chuyển khoản còn chờ đối soát. Nếu bạn đã chuyển tiền, đừng đặt lại hay chuyển thêm; hãy liên hệ chủ giải để được xác nhận hoặc hoàn tiền.`);
+          else setErrorMessage(`Đơn ${booking.orderCode} đã hết thời gian giữ chỗ hoặc đã hủy.${closedPhase ? '' : ' Bạn có thể đặt lại bằng form bên dưới.'}`);
+          return;
+        }
+        if (review?.status === 'PENDING' && review.submitted) setTransferPending(true);
+        if (review?.status === 'REJECTED') setErrorMessage(`Chủ giải đã từ chối đối soát chuyển khoản của đơn này${review.note ? ` (lý do: ${review.note})` : ''}. Nếu đã chuyển tiền, hãy liên hệ chủ giải trước khi thanh toán lại.`);
+        setBookingData(data);
+        setSecondsLeft(data.holdSecondsRemaining);
+        setStep(2);
+      } catch (error) {
+        setErrorMessage(error.status === 404 ? 'Không tìm thấy đơn này trong tài khoản của bạn.' : error.message);
+      }
+    }
+    resumeBooking();
+  }, [resumeBookingId, loading, profileLoading, profileState, categories, eventSlug, closedPhase]);
 
   // 10-minute hold countdown timer
   useEffect(() => {
@@ -260,7 +312,9 @@ export default function RegistrationPage({ params }) {
   };
 
   if (loading || profileLoading) return <div className="runner-shell" role="status">Đang tải thông tin đăng ký...</div>;
-  if (profileState === 'guest') return <div className="runner-shell runner-guest"><h1>Đăng nhập để đăng ký giải.</h1><p>Hồ sơ người chạy của bạn sẽ được tự điền khi mua vé.</p><Link className="button-primary" href={'/login?next=' + encodeURIComponent('/events/' + eventSlug + '/register')}>Đăng nhập</Link><Link className="text-action" href={'/register?next=' + encodeURIComponent('/events/' + eventSlug + '/register')}>Tạo tài khoản</Link></div>;
+  // Đăng nhập xong quay lại đúng trang, giữ cả ?booking= để vẫn mở lại được đơn đang giữ chỗ.
+  const returnPath = '/events/' + eventSlug + '/register' + (resumeBookingId ? '?booking=' + resumeBookingId : '');
+  if (profileState === 'guest') return <div className="runner-shell runner-guest"><h1>Đăng nhập để đăng ký giải.</h1><p>Hồ sơ người chạy của bạn sẽ được tự điền khi mua vé.</p><Link className="button-primary" href={'/login?next=' + encodeURIComponent(returnPath)}>Đăng nhập</Link><Link className="text-action" href={'/register?next=' + encodeURIComponent(returnPath)}>Tạo tài khoản</Link></div>;
   return (
     <div className="page-container checkout-page" style={{ maxWidth: 1100, margin: '0 auto', padding: '24px 16px' }}>
       {event && <div className="checkout-event-photo"><EventPhoto src={event.bannerUrl} alt={'Ảnh bìa ' + event.name} />{event.logoUrl && <EventPhoto className="checkout-logo" src={event.logoUrl} alt={'Logo ' + event.name} />}</div>}
@@ -331,7 +385,7 @@ export default function RegistrationPage({ params }) {
                         {cat.name}
                       </span>
                       <b style={{ color: 'var(--foreground)', fontSize: 14 }}>
-                        {formatCurrency(cat.price ?? 0)}
+                        {formatPrice(cat.price ?? 0)}
                       </b>
                     </button>
                   );

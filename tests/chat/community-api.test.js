@@ -20,10 +20,11 @@ const { yearsAgo } = require('../helpers/dates');
 const harness = createBackendHarness({ app, dbName: 'runfurther_community' });
 const { request, createUser } = harness;
 
-const ALLOWED = new Set(['handle', 'displayName', 'avatarTheme', 'bio', 'memberSince', 'club', 'results', 'canMessage', 'completedRaces', 'totalKm', 'bestTimes', '5K', '10K', '21K', '42K']);
+const ALLOWED = new Set(['handle', 'displayName', 'avatarTheme', 'avatarUrl', 'bio', 'memberSince', 'club', 'results', 'canMessage', 'completedRaces', 'totalKm', 'bestTimes', '5K', '10K', '21K', '42K']);
 const MARK = 'leakmark';
 function keysDeep(v, out = new Set()) { if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) { if (!Array.isArray(v)) out.add(k); keysDeep(x, out); } return out; }
-const CONSENT = { consentVersion: 'profile-v1' };
+// Bật hồ sơ qua API phải gửi đúng phiên bản hiện hành (profile-v2 từ P29); bản ghi cũ tạo thẳng trong DB vẫn là v1.
+const CONSENT = { consentVersion: 'profile-v2' };
 
 // Người đủ tuổi đã có hồ sơ; trả người dùng và handle được cấp. Hồ sơ tạo thẳng qua service vì route ghi giới hạn 30
 // lệnh mỗi phút mỗi IP; đường PUT /me được kiểm riêng ở các test bên dưới.
@@ -52,7 +53,7 @@ test('hồ sơ công khai chỉ có khóa trong danh sách trắng, không lộ 
   } });
   const { status, body } = await profileOf(handle);
   assert.equal(status, 200);
-  assert.deepEqual(body, { handle, displayName: 'Chủ Hồ Sơ', avatarTheme: 'forest', bio: 'Chạy sáng ven sông', memberSince: '2026-01', club: 'CLB Sông Hàn', canMessage: false });
+  assert.deepEqual(body, { handle, displayName: 'Chủ Hồ Sơ', avatarTheme: 'forest', avatarUrl: null, bio: 'Chạy sáng ven sông', memberSince: '2026-01', club: 'CLB Sông Hàn', canMessage: false });
 
   const list = await request('/community/profiles', { as: viewer });
   const item = list.body.profiles.find(p => p.handle === handle);
@@ -138,7 +139,7 @@ test('GET /me cho chủ hồ sơ thấy cài đặt của mình và văn bản �
   assert.equal(before.status, 200);
   assert.equal(before.body.profile, null);
   assert.equal(before.body.eligible, true);
-  assert.equal(before.body.consentText.version, 'profile-v1');
+  assert.equal(before.body.consentText.version, 'profile-v2');
   assert.match(before.body.consentText.text, /xóa hẳn/);
 
   await request('/community/me', { method: 'PUT', as: user, body: { ...CONSENT, bio: 'Xin chào', showClub: true } });

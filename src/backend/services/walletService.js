@@ -4,7 +4,9 @@ const Ledger = require('../models/Ledger');
 const transaction = require('./transaction');
 const { assert } = require('../lib/errors');
 
-async function changeBalance({ userId, amount, type, referenceType, referenceId, key }, session) {
+// allowInactive: chỉ cho CREDIT, dùng khi trả lại đúng số tiền hệ thống đã giữ của người dùng (ví dụ hoàn tiền rút bị hủy
+// hay bị từ chối). Ví bị tạm khóa vẫn nhận lại tiền của chính mình, nếu không số tiền đó kẹt mãi ở trạng thái giữ.
+async function changeBalance({ userId, amount, type, referenceType, referenceId, key, allowInactive = false }, session) {
   assert(session, 500, 'A transaction is required.');
   assert(Number.isSafeInteger(amount) && amount > 0, 400, 'Amount must be a positive integer in VND.');
   assert(['CREDIT', 'DEBIT'].includes(type), 400, 'Invalid ledger type.');
@@ -18,7 +20,7 @@ async function changeBalance({ userId, amount, type, referenceType, referenceId,
   if (!wallet && type === 'CREDIT') {
     [wallet] = await Wallet.create([{ userId, balance: 0, currency: 'VND' }], { session });
   }
-  assert(wallet && wallet.status === 'ACTIVE', 409, 'Active wallet is required.');
+  assert(wallet && (wallet.status === 'ACTIVE' || (allowInactive && type === 'CREDIT')), 409, 'Active wallet is required.');
   assert(type !== 'DEBIT' || wallet.balance >= amount, 409, 'Insufficient wallet balance.');
   const before = wallet.balance;
   wallet.balance += type === 'CREDIT' ? amount : -amount;

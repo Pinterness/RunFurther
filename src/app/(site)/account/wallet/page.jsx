@@ -2,12 +2,19 @@
 import { useCallback, useEffect } from 'react';
 import Link from 'next/link';
 import WalletTopup from '../../../../components/site/WalletTopup';
+import WalletWithdraw from '../../../../components/site/WalletWithdraw';
 import { formatDateTime, formatVnd } from '../../../../lib/format';
 import { PAYMENT_KIND_LABELS, PAYMENT_STATUS_LABELS } from '../../../../lib/payments';
 import { useApiQuery } from '../../../../lib/useApiQuery';
 
 const POLL_INTERVAL_MS = 15_000;
-const LEDGER_LABELS = { TOPUP: 'Nạp ví', REGISTRATION: 'Thanh toán vé' };
+const LEDGER_LABELS = {
+  TOPUP: 'Nạp ví',
+  REGISTRATION: 'Thanh toán vé',
+  MARKETPLACE: 'Chuyển nhượng BIB',
+  WITHDRAWAL: 'Giữ tiền rút về ngân hàng',
+  WITHDRAWAL_REFUND: 'Hoàn tiền rút (hủy hoặc bị từ chối)',
+};
 
 // Legacy requests have no code or expiry, so they never stop "waiting": do not poll for them.
 const isWaitingTopup = (payment) =>
@@ -112,6 +119,15 @@ function PaymentHistory({ payments }) {
       ]
         .filter(Boolean)
         .join(' · ')}
+      {/* Lệnh nạp đã duyệt có biên lai in được. */}
+      {payment.kind === 'TOPUP' && payment.status === 'APPROVED' && (
+        <>
+          {' · '}
+          <Link className="text-action" href={`/receipts/topup/${payment._id}`}>
+            Biên lai
+          </Link>
+        </>
+      )}
     </p>
   ));
 }
@@ -139,6 +155,7 @@ export default function WalletPage() {
         <BalanceCard summary={summary} />
         <WalletTopup rules={summary?.topup} payments={payments} onChanged={refresh} />
       </div>
+      <WalletWithdraw balance={summary?.wallet.balance} onChanged={refresh} />
       <section className="section panel">
         <h2>Lịch sử giao dịch</h2>
         <LedgerList entries={entries} />

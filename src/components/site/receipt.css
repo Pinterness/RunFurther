@@ -1,0 +1,57 @@
+/* Biên lai (P26): một tờ A4 dọc trên màn hình và khi in. Màu, bo góc lấy từ token trong src/app/globals.css.
+   Khi in chỉ giữ tờ biên lai, cùng cách với trang chứng nhận hoàn thành (certificate.css). */
+
+.receipt-page { max-width: 860px; margin: 0 auto; padding: 40px 24px 72px; }
+.receipt-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.receipt-tip { margin: 10px 0 20px; color: var(--muted); font-size: 13px; }
+.receipt-message { max-width: 640px; display: grid; gap: 14px; justify-items: start; }
+
+.receipt-sheet {
+  display: grid;
+  gap: 28px;
+  padding: 48px 56px 40px;
+  border: 1px solid var(--border);
+  border-top: 8px solid var(--forest-deep);
+  border-radius: var(--radius-panel);
+  background: #fff;
+  box-shadow: 0 18px 40px rgba(20, 40, 31, .08);
+}
+.receipt-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 16px; padding-bottom: 22px; border-bottom: 2px solid var(--forest-deep); }
+.receipt-brand { font-size: 26px; font-weight: 800; letter-spacing: -.04em; color: var(--forest-deep); }
+.receipt-brand span { color: var(--accent); }
+.receipt-head > div { text-align: right; }
+.receipt-head h1 { font-size: 22px; letter-spacing: -.02em; text-transform: uppercase; }
+.receipt-no { font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace; color: var(--muted); overflow-wrap: anywhere; }
+
+.receipt-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 32px; margin: 0; }
+.receipt-facts dt { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .06em; }
+.receipt-facts dd { margin: 2px 0 0; font-weight: 600; overflow-wrap: anywhere; }
+
+.receipt-race { padding: 18px 20px; border-left: 4px solid var(--accent); background: var(--surface-muted); border-radius: 0 var(--radius-control) var(--radius-control) 0; }
+.receipt-race-name { font-size: 19px; font-weight: 700; }
+
+.receipt-lines { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.receipt-lines th, .receipt-lines td { padding: 12px 0; text-align: left; border-bottom: 1px solid var(--border); }
+.receipt-lines th:last-child, .receipt-lines td:last-child { text-align: right; white-space: nowrap; padding-left: 16px; }
+.receipt-lines thead th { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .06em; font-weight: 600; }
+.receipt-lines tfoot th { font-weight: 500; color: var(--muted); }
+.receipt-total th, .receipt-total td { border-bottom: 0; border-top: 2px solid var(--forest-deep); padding-top: 16px; font-size: 20px; font-weight: 800; color: var(--forest-deep) !important; }
+
+.receipt-foot { display: grid; gap: 4px; padding-top: 18px; border-top: 1px dashed var(--border); color: var(--muted); font-size: 12px; }
+
+@media (max-width: 640px) {
+  .receipt-page { padding: 24px 16px 56px; }
+  .receipt-sheet { padding: 28px 20px 24px; gap: 22px; }
+  .receipt-head > div { text-align: left; }
+  .receipt-facts { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media print {
+  @page { size: A4 portrait; margin: 14mm; }
+  html, body { background: #fff !important; }
+  /* Chỉ in tờ biên lai: bỏ header, footer, khung Hỗ trợ, thanh công cụ và lớp phủ của next dev. */
+  .app-shell > :not(main), nextjs-portal, .receipt-toolbar, .receipt-tip { display: none !important; }
+  main#main-content { margin: 0 !important; padding: 0 !important; }
+  .receipt-page { max-width: none; margin: 0; padding: 0; }
+  .receipt-sheet { border: 0; border-top: 6px solid var(--forest-deep); border-radius: 0; box-shadow: none; padding: 0; break-inside: avoid; }
+}

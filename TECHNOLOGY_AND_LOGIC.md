@@ -11,6 +11,7 @@ Cập nhật: 18/11/2026. Tài liệu tổng hợp phần đã triển khai và 
 - Giữ chỗ vé vẫn 10 phút. Nếu tiền vào đúng hạn nhưng webhook chậm, hệ thống có thể lấy lại quota đã được trả chỉ khi còn chỗ, trong cùng transaction. Tiền chuyển sau hạn, giải đã hủy/kết thúc/ẩn/ngừng, hết chỗ, sai tiền/mã hoặc ví khóa được lưu REVIEW để đối soát; không cấp vé vượt quota.
 - Super Admin xem/retry receipt TOPUP; chủ giải xem/retry receipt BOOKING của mình. UI có bảng giao dịch cần kiểm tra, trạng thái trống/lỗi/tải, phân trang và nút kiểm tra lại không bỏ qua điều kiện nghiệp vụ. Không lưu raw payload, số dư ngân hàng hoặc thông tin người gửi không cần thiết.
 - Cấu hình ban đầu bằng `.env.sepay.local` tạo qua `npm run sepay:env`, đưa biến JSON vào Render, giữ khóa khỏi Git/Vercel. Chưa có OAuth tự kết nối chủ giải, hoàn/rút tiền hoặc quyết toán tiền vé thanh toán bằng ví. Xem [SEPAY_SETUP.md](SEPAY_SETUP.md) để điền form, kiểm thử sandbox riêng và triển khai Live.
+- Lỗi cấu hình lúc khởi động chỉ rõ vị trí/trường và cách sửa, ví dụ `SEPAY_CONNECTIONS[0].secret` yêu cầu 32–256 ký tự. Thông báo không chứa giá trị đầu vào, kể cả khóa bị dán nhầm vào trường khác hoặc JSON lỗi; `subAccount: ""` vẫn hợp lệ khi dùng tài khoản chính.
 - Build trên mã vừa pull phát hiện Next.js 16.4.3 có cảnh báo bảo mật. Đã nâng bản vá cùng nhánh lên 16.4.6, cập nhật lockfile bằng npm 11.21.0; không bỏ qua kiểm tra bảo mật của Next.js.
 
 
@@ -666,6 +667,7 @@ Tìm kiếm regex không dấu chạy trực tiếp trên dữ liệu hiện có
 
 Kiểm chứng: 112 test backend, 220 test trợ lý và 13 test cảnh chạy đạt; production build thành công. `scripts/checkEventSearchUI.js` đạt ở 1440/768/390/360px: gõ không điều hướng, gửi giữ URL/bộ lọc, radio cự ly, xóa bộ lọc và không tràn ngang. Dùng API fixture/MongoDB tạm, không thay dữ liệu thật.
 
+
 ## Cổng tình nguyện viên và nhân sự — 30/11/2026
 
 Nhánh `feat/volunteer-staff-workflow` bắt đầu từ GitHub main `ee95fa1` (gồm các bản vá chat, trạng thái giải và giờ Việt Nam). PR audit thanh toán #23 vẫn độc lập. Phạm vi đã thống nhất: đăng ký/duyệt/phân công, điểm danh và phát race kit; các vai trò tiếp nước, y tế, điều phối, tính giờ, trạm kiểm soát xem phân công, không tự có quyền thao tác vé.
@@ -682,3 +684,42 @@ Nhánh `feat/volunteer-staff-workflow` bắt đầu từ GitHub main `ee95fa1` (
 Kiểm chứng được thực hiện với MongoDB tạm, API fixture và video camera giả lập chứa QR thật. Chưa thay thế bước kiểm tra camera vật lý trên iOS/Android qua HTTPS sau triển khai.
 
 Kết quả: 136 test backend, 220 trợ lý, 177 chat/cộng đồng và 13 cảnh chạy đạt (546 test); build production thành công. Sau bổ sung kiểm tra kiểu registrationId, chạy lại 46 test trong `backend.test.js` đều đạt. `checkStaffPortalUI`, `checkVolunteerUI`, `checkOrganizerFlows` đạt, gồm duyệt bằng mã STAFF_MANAGER và sửa phân công từ tài khoản chủ giải; viewport 360/390/768/1440 không tràn ngang. `npm audit --omit=dev --audit-level=high` báo 0 lỗ hổng. Không thử camera vật lý hoặc ghi vào database thật.
+
+## Rà soát thanh toán, nghiệp vụ và hiệu năng — 28/11/2026
+
+Phạm vi: main `4144702` (gồm cộng đồng/chat realtime), nhánh `fix/payment-business-audit`. Kiểm tra mã và chạy test bằng MongoDB tạm/API fixture; không gọi webhook thật, không chuyển tiền, không truy vấn database production. Kết quả không chứng nhận ngân hàng/SePay/Render production đã cấu hình và vận hành đúng.
+
+### Kết luận nghiệp vụ
+
+- Nạp ví: snapshot tài khoản nhận, mã lệnh, HMAC raw body, đúng luồng/tài khoản/số tiền/thời điểm; ledger và idempotency trong transaction. Duyệt tay nạp ví yêu cầu số thực nhận, không tự duyệt lệnh mình.
+- Tiền vé: chủ giải đúng event mới duyệt; Super Admin không duyệt vé. SePay đối soát tự động, duplicate/đua với ví không cấp vé hai lần. Webhook đến chậm chỉ lấy lại suất còn trống nếu thời điểm trả tiền hợp lệ; các trường hợp khác vào REVIEW.
+- Marketplace: debit/credit/đổi chủ và QR trong transaction; không bán vượt 110%, không chuyển vé đã check-in/nhận kit. Không có cơ chế escrow/hoàn trả hàng cho GEAR; thao tác mua hiện chuyển tiền ngay.
+- Chưa thể coi toàn bộ nghiệp vụ tiền đã hoàn thiện. Các điểm cần xử lý trước khi mở rộng vận hành thật:
+  1. Duyệt vé thủ công (`approveBookingPayment`, `PaymentReview`) chỉ có mã giao dịch, chưa bắt buộc số tiền thực nhận như nạp ví. Bổ sung nhập số thực nhận không điền sẵn, kiểm tra khớp và lưu chứng từ.
+  2. Mua vé bằng ví ghi DEBIT của người mua và vé; chưa thấy sổ phải trả/quyết toán hoặc payout cho chủ giải. Cần chốt cách trả chủ giải và phí trước khi triển khai, không tự credit thêm ví chủ giải vì có thể tạo sai dòng tiền.
+  3. Chưa có hoàn tiền/rút tiền tự động; đơn quá hạn, sai tiền, trả hai lần phải đối soát/hoàn thủ công. Cần trạng thái xử lý và chứng từ hoàn tiền để tránh bỏ sót.
+  4. `buyListing` kiểm hồ sơ người nhận nhưng chưa truyền `category.rules.minAge` và ngày chạy như mua vé mới; cần thống nhất áp dụng điều kiện cự ly khi chuyển BIB.
+  5. Gói ảnh/Pasta Party và giá vẫn cố định, chưa cấu hình theo giải (U06).
+  6. RunPoints được kiểm/trừ lúc hoàn tất, không giữ trước lúc tạo đơn. Nhiều đơn dùng cùng điểm có thể khiến giao dịch ngân hàng hợp lệ phải REVIEW. Cần chốt giữ điểm hoặc bỏ sử dụng điểm cho chuyển khoản trước khi đổi quy tắc.
+
+### Đã vá và tối ưu trong nhánh
+
+- Giải CANCELLED/COMPLETED: ẩn QR của đơn HOLD, báo paymentBlocked và chặn tạo yêu cầu xác nhận chuyển khoản. Trước đó cấp vé đã chặn nhưng hướng dẫn trả tiền vẫn có thể hiện.
+- Dọn HOLD hết hạn ở request chỉ quét đúng giải (tạo đơn), đúng user (danh sách), đúng đơn + user (xem/xác nhận); job nền giữ quét toàn cục. Không cache số dư/quota hoặc bỏ transaction để tăng tốc.
+- Danh sách giải: chọn đúng 5 trường category cần dùng, bỏ truy vấn category khi không có giải; nhóm bằng Map một lần thay vì filter toàn bộ category cho từng giải. Bước ghép giảm từ O(E×C) xuống O(E+C).
+- Chuyển BIB: dùng document đã khóa từ `lockOperationalEvent` để kiểm trạng thái/ngày, bỏ 1 lần đọc Event trong mỗi lượt tạo/mua tin BIB. Vẫn giữ khóa transaction chống đổi trạng thái giải đồng thời.
+
+### Việc tối ưu tiếp cần đo
+
+- Tìm kiếm regex không dấu vẫn quét dữ liệu; sort trong facet chưa tận dụng chỉ mục cho nhánh không tìm kiếm. Đo explain/latency với dữ liệu đại diện rồi tách truy vấn thường và xây chỉ mục phù hợp.
+- Danh sách đối soát vé lấy toàn bộ bookingIds của giải và giới hạn 100 payment; khi nhiều đơn cần cursor/pagination và lọc ở DB, không bỏ đơn cũ khỏi màn vận hành.
+- Ảnh local `event-trail.png` khoảng 1,79 MiB, `runner-avatar.png` 1,32 MiB; kiểm kê chỗ thực sự dùng trước khi xóa hoặc chuyển định dạng. Không coi file chưa thấy import là vô dụng: còn đường dẫn lưu trong dữ liệu.
+- Thông báo poll 60s có bỏ qua tab ẩn; checkout poll 5s. Cần đo số request và thời gian API p50/p95, Web Vitals trên production. Chưa có số đo trước/sau thực địa, nên không khẳng định web nhanh hơn một tỷ lệ cụ thể.
+- Bài trợ lý seed còn mô tả thanh toán chỉ duyệt thủ công và đơn hết hạn không cấp vé; cần sửa nội dung đã xuất bản qua luồng tri thức để phản ánh SePay và webhook đến chậm. Không ghi đè bài người quản trị đã chỉnh trong DB.
+
+### Kết quả kiểm chứng
+
+- Đạt 114 test backend, 220 test trợ lý, 167 test chat/cộng đồng và 13 test cảnh chạy. Production build thành công. `npm audit --omit=dev --audit-level=high` báo 0 lỗ hổng tại thời điểm kiểm tra.
+- Playwright đạt `checkWalletTopupUI`, `checkRunnerFlows`, `checkEventMediaUI`, `checkVolunteerUI`: nạp ví/SePay giả lập, hồ sơ/đăng ký/mua vé/marketplace, bật/tắt/xóa tài khoản nhận, QR lỗi/thử lại/hết hạn, duyệt/từ chối tình nguyện viên và theo dõi kết quả. Các script có kiểm viewport mobile/desktop; không có lỗi runtime trong phạm vi kiểm thử.
+- Sửa selector `checkEventMediaUI` còn trỏ nhãn checkout cũ. Test tình nguyện viên chạy cùng preload `scripts/uiPolishSsr.cjs` để cả lượt đọc API phía Node dùng fixture; không phụ thuộc API local/production. Checkout build cô lập được loại file route `[username]` cũ đã bị xóa trên main để tránh xung đột với `[handle]`.
+

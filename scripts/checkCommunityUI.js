@@ -179,13 +179,13 @@ async function checkUnslopText(page, path) {
     await page.evaluate(() => localStorage.setItem('rf_token', 'community-fixture-only'));
 
     // Danh sách trống có lời mời bật hồ sơ.
-    await page.goto(base + '/community');
+    await page.goto(base + '/community?tab=nguoi-chay');
     await expect(page.getByText('Chưa có ai bật hồ sơ cộng đồng')).toBeVisible();
     await expect(page.getByRole('link', { name: 'Bật hồ sơ của bạn' })).toHaveAttribute('href', '/account#community');
 
     // Danh sách có người: họ tên và lời giới thiệu chứa HTML hiện ra là chữ; "Xem thêm" nối trang 2.
     pages = { 1: { profiles: [card('nguoi-xss', XSS, XSS)], page: 1, hasMore: true }, 2: { profiles: [card('le-van-c', 'Lê Văn C')], page: 2, hasMore: false } };
-    await page.goto(base + '/community');
+    await page.goto(base + '/community?tab=nguoi-chay');
     await expect(page.getByRole('link', { name: new RegExp(XSS.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) })).toHaveAttribute('href', '/community/nguoi-xss');
     await page.getByRole('button', { name: 'Xem thêm' }).click();
     await expect(page.getByRole('link', { name: /Lê Văn C/ })).toHaveAttribute('href', '/community/le-van-c');
@@ -221,7 +221,7 @@ async function checkUnslopText(page, path) {
 
     // Phản hồi 401 về muộn sau khi người dùng đã sang trang khác: không bị kéo về trang đăng nhập.
     slowExpired = true;
-    await page.goto(base + '/community');
+    await page.goto(base + '/community?tab=nguoi-chay');
     await page.getByRole('navigation', { name: 'Điều hướng chính' }).getByRole('link', { name: 'Tra cứu', exact: true }).click();
     await expect(page).toHaveURL(/\/lookup$/);
     await page.waitForTimeout(2500);
@@ -261,16 +261,16 @@ async function checkUnslopText(page, path) {
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       assert.ok(overflow <= 0, `${path} cuộn ngang ${overflow}px`);
     }
-    // Bốn tab của /account xếp 2 × 2: hai tab đầu cùng một hàng, hai tab sau cùng hàng dưới.
+    // Năm tab của /account (có thêm "Bảo mật" từ P19) xếp lưới 2 cột: hai hàng đầu mỗi hàng hai tab, "Bảo mật" ở hàng 3.
     // Đo vị trí thật vì luật lưới chung của .runner-tabs (3 cột) có thể đè lên và đẩy "Cộng đồng" xuống một mình.
     const tabs = await page.locator('.account-tabs button').evaluateAll(buttons => buttons.map(b => { const r = b.getBoundingClientRect(); return { top: Math.round(r.top), width: Math.round(r.width) }; }));
-    assert.equal(tabs.length, 4);
-    assert.ok(tabs[0].top === tabs[1].top && tabs[2].top === tabs[3].top && tabs[2].top > tabs[0].top, `tab không xếp 2 × 2: ${JSON.stringify(tabs)}`);
+    assert.equal(tabs.length, 5);
+    assert.ok(tabs[0].top === tabs[1].top && tabs[2].top === tabs[3].top && tabs[2].top > tabs[0].top && tabs[4].top > tabs[2].top, `tab không xếp lưới 2 cột: ${JSON.stringify(tabs)}`);
     assert.ok(tabs[3].width < 220, `tab Cộng đồng rộng ${tabs[3].width}px`);
 
     // Header có thêm mục "Cộng đồng": với tên người dùng dài, các bề rộng quanh 800px vẫn không cuộn ngang.
     await page.evaluate(() => localStorage.setItem('rf_user', JSON.stringify({ fullName: 'Nguyễn Hoàng Bảo Ngọc Trâm Anh', systemRole: 'RUNNER' })));
-    await page.goto(base + '/community');
+    await page.goto(base + '/community?tab=nguoi-chay');
     await page.setViewportSize({ width: 801, height: 800 });
     // Đợi header hiện tên người dùng rồi mới đo; quét từng pixel quanh 800px vì chỗ tràn chỉ rộng chừng 10px.
     await expect(page.locator('.account-name')).toHaveText('Nguyễn Hoàng Bảo Ngọc Trâm Anh');
@@ -291,7 +291,7 @@ async function checkUnslopText(page, path) {
     guest.on('pageerror', error => errors.push(error.message));
     await guest.goto(base + '/chinh-sach-rieng-tu');
     await expect(guest).toHaveURL(/\/chinh-sach-rieng-tu$/);
-    await expect(guest).toHaveTitle('Chính sách quyền riêng tư | RunFurther');
+    await expect(guest).toHaveTitle('Chính sách quyền riêng tư · RunFurther');
     await expect(guest.getByRole('heading', { level: 1, name: 'Chính sách quyền riêng tư' })).toBeVisible();
     for (const consentVersion of CONSENT_HISTORY) {
       const entry = guest.locator(`#${consentVersion.version}`);

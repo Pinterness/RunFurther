@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- Logo ba vạch của RunFurther trên nền xanh rừng; Next tự gắn <link rel="icon"> từ file này. -->
+  <rect width="64" height="64" rx="14" fill="#1b3327"/>
+  <g fill="#f26a3d">
+    <path d="M17 48 26 16h6l-9 32z"/>
+    <path d="M28 48 37 16h6l-9 32z"/>
+    <path d="M39 48 48 16h6l-9 32z"/>
+  </g>
+</svg>

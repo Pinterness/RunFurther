@@ -1,0 +1,98 @@
+/* Rút tiền ví (P26): khối "Rút tiền về ngân hàng" ở trang ví và hàng chờ của Super Admin ở /admin/withdrawals.
+   Màu, bo góc, thời gian chuyển động lấy từ token trong src/app/globals.css. */
+
+.withdraw-panel { margin-top: 24px; }
+.withdraw-title { display: grid; gap: 4px; margin-bottom: 18px; }
+.withdraw-title p { color: var(--muted); max-width: 62ch; }
+
+/* Ba lớp selector để thắng `.wallet-page .panel form { display: flex }` của form nạp ví trong site.css. */
+.wallet-page .withdraw-panel .withdraw-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 20px;
+}
+.withdraw-form label { display: grid; gap: 6px; font-weight: 600; font-size: 13px; }
+.withdraw-form label small { color: var(--muted); font-weight: 400; }
+.withdraw-wide, .withdraw-amount { grid-column: 1 / -1; }
+.withdraw-amount span { display: flex; gap: 8px; }
+.withdraw-amount input { flex: 1; min-width: 0; font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.withdraw-note { color: var(--muted); font-size: 13px; border-left: 3px solid var(--accent-soft); padding-left: 12px; }
+.withdraw-empty { color: var(--muted); }
+
+/* Yêu cầu đang chờ: một "phiếu giữ tiền" nền rừng đậm, mép răng cưa ở hai bên như cuống vé. */
+.withdraw-hold {
+  position: relative;
+  display: grid;
+  gap: 14px;
+  padding: 24px 28px;
+  border-radius: var(--radius-panel);
+  background: var(--forest-deep);
+  color: #fff;
+}
+.withdraw-hold::before, .withdraw-hold::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  width: 18px;
+  height: 18px;
+  margin-top: -9px;
+  border-radius: 50%;
+  background: var(--surface);
+}
+.withdraw-hold::before { left: -9px; }
+.withdraw-hold::after { right: -9px; }
+.withdraw-hold-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 16px; border-bottom: 1px dashed rgba(255, 255, 255, .28); padding-bottom: 14px; }
+.withdraw-hold-head span { color: var(--accent-soft); font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.withdraw-hold-head strong { font-size: 30px; font-variant-numeric: tabular-nums; }
+.withdraw-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0; padding: 0; list-style: none; counter-reset: step; }
+.withdraw-steps li { counter-increment: step; position: relative; padding-top: 12px; border-top: 3px solid rgba(255, 255, 255, .2); color: rgba(255, 255, 255, .62); font-size: 12px; }
+.withdraw-steps li::before { content: counter(step) '. '; font-weight: 700; }
+.withdraw-steps li[data-done='true'] { border-top-color: var(--accent); color: #fff; }
+.withdraw-dest { font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace; overflow-wrap: anywhere; }
+.withdraw-meta { color: rgba(255, 255, 255, .62); font-size: 12px; }
+.withdraw-hold .quiet-button { justify-self: start; background: transparent; color: #fff; border-color: rgba(255, 255, 255, .4); }
+
+/* Lịch sử: vạch màu bên trái cho biết kết cục, chữ vẫn ghi rõ trạng thái (không chỉ dựa vào màu). */
+.withdraw-history { margin-top: 24px; }
+.withdraw-history h3 { margin-bottom: 4px; }
+.withdraw-row { display: flex; justify-content: space-between; gap: 16px; padding: 14px 0 14px 14px; border-bottom: 1px solid var(--border); border-left: 3px solid var(--border); }
+.withdraw-row > span:first-child { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.withdraw-row small { color: var(--muted); }
+.withdraw-row[data-status='PAID'] { border-left-color: var(--forest); }
+.withdraw-row[data-status='REJECTED'] { border-left-color: var(--accent-strong); }
+.withdraw-status { flex-shrink: 0; align-self: start; padding: 2px 10px; border-radius: 999px; background: var(--surface-muted); font-size: 12px; font-weight: 600; }
+.withdraw-row[data-status='PAID'] .withdraw-status { background: var(--forest); color: #fff; }
+.withdraw-row[data-status='REJECTED'] .withdraw-status { background: var(--error-surface); color: var(--error-text); }
+
+/* Hàng chờ của Super Admin. */
+.withdraw-queue { display: grid; gap: 14px; margin-top: 16px; }
+.withdraw-card { display: grid; grid-template-columns: minmax(150px, auto) minmax(0, 1fr) auto; gap: 16px 24px; align-items: start; padding: 20px 22px; border: 1px solid var(--border); border-radius: var(--radius-panel); background: var(--surface); }
+.withdraw-card-amount strong { display: block; font-size: 22px; font-variant-numeric: tabular-nums; }
+.withdraw-card-amount small, .withdraw-card-meta { color: var(--muted); font-size: 12px; }
+.withdraw-account { display: grid; gap: 4px; min-width: 0; }
+.withdraw-account dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 12px; margin: 0; }
+.withdraw-account dt { color: var(--muted); font-size: 12px; }
+.withdraw-account dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.withdraw-account .mono { font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace; letter-spacing: .04em; }
+.withdraw-card-actions { display: grid; gap: 8px; justify-items: stretch; }
+/* Yêu cầu đã nhận xử lý: viền cam để admin thấy ngay việc đang dở (đã có đủ số tài khoản, chờ bấm "Đã chuyển"). */
+.withdraw-card[data-status='PROCESSING'] { border-color: var(--accent); box-shadow: inset 4px 0 0 var(--accent); }
+.withdraw-confirm { display: flex; align-items: center; gap: 10px; margin: 12px 0; font-weight: 600; }
+.withdraw-confirm input { width: 18px; height: 18px; }
+.withdraw-lock { margin: 4px 0 8px; padding: 8px 12px; border-radius: var(--radius-control); background: var(--error-surface); color: var(--error-text); font-size: 13px; font-weight: 600; }
+/* Phiếu giữ tiền khi Super Admin đã nhận xử lý: chặng 3 sáng, không còn nút hủy. */
+.withdraw-hold[data-status='PROCESSING'] .withdraw-hold-head span { color: #fff; }
+
+@media (max-width: 800px) {
+  .wallet-page .withdraw-panel .withdraw-form { grid-template-columns: minmax(0, 1fr); }
+  .withdraw-card { grid-template-columns: minmax(0, 1fr); }
+  .withdraw-steps { grid-template-columns: minmax(0, 1fr); }
+  .withdraw-hold { padding: 22px; }
+  /* Màn hẹp: huy hiệu trạng thái xuống dòng riêng, để số tiền và tên ngân hàng không bị bẻ từng chữ. */
+  .withdraw-row { flex-direction: column; gap: 6px; }
+  .withdraw-status { align-self: flex-start; }
+}
+
+/* Nút "Sao chép" nằm cùng dòng với số tài khoản: bỏ gạch chân và khoảng đệm của .text-action để dòng không bị lệch. */
+.withdraw-account dd { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.withdraw-account dd .text-action { padding: 0; border: 0; font-size: 12px; text-decoration: underline; }
