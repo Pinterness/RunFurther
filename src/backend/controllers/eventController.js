@@ -1,9 +1,11 @@
+const mongoose = require('mongoose');
 const { words, searchConditions, relevance } = require('../services/eventSearch');
 const { availableEvent } = require('../services/eventPolicy');
 const Event = require("../models/Event");
 const EventCategory = require("../models/EventCategory");
 const Registration = require('./../models/Registration');
 const { assert, escapeRegex } = require('../lib/errors');
+const { optionalObjectId, optionalEnum } = require('../lib/queryParams');
 
 const PUBLIC_EVENT_STATUSES = [
   "PUBLISHED",
@@ -144,19 +146,43 @@ async function listResults(req, res, next) {
     const event = await Event.findOne({ slug: req.params.slug, ...availableEvent, status: { $in: PUBLIC_EVENT_STATUSES } }).lean();
     assert(event, 404, 'Event not found.');
     const filter = { eventId: event._id, status: { $in: ['CONFIRMED', 'CHECKED_IN', 'KIT_COLLECTED'] }, 'finishResult.chipTime': { $regex: '^\\d{1,3}:[0-5]\\d:[0-5]\\d$' } };
-    if (req.query.categoryId) filter.categoryId = req.query.categoryId;
-    if (req.query.gender) filter['runnerProfile.gender'] = req.query.gender;
-    const seconds = value => value.split(':').reduce((total, part) => total * 60 + Number(part), 0);
-    const registrations = await Registration.find(filter).select('bibNumber runnerProfile.fullName runnerProfile.gender categoryId finishResult.chipTime finishResult.gunTime').populate('categoryId', 'name code distance').lean();
-    registrations.sort((a, b) => seconds(a.finishResult.chipTime) - seconds(b.finishResult.chipTime) || String(a._id).localeCompare(String(b._id)));
-    let results = registrations.map((reg, index) => ({ rank: index + 1, bibNumber: reg.bibNumber, fullName: reg.runnerProfile.fullName, gender: reg.runnerProfile.gender, category: reg.categoryId, ...reg.finishResult }));
-    if (req.query.search) {
-      const search = String(req.query.search).toLocaleLowerCase();
-      results = results.filter(row => row.fullName.toLocaleLowerCase().includes(search) || row.bibNumber.toLocaleLowerCase().includes(search));
-    }
+    const categoryId = optionalObjectId(req.query.categoryId, 'Cự ly');
+    // Chữ có dấu gõ kiểu tổ hợp (NFD) vẫn là "Nữ": chuẩn hóa về NFC trước khi so.
+    const gender = optionalEnum(typeof req.query.gender === 'string' ? req.query.gender.normalize('NFC') : req.query.gender, ['Nam', 'Nữ', 'Khác'], 'Giới tính');
+    // aggregate không tự ép kiểu như find, nên đổi chuỗi id sang ObjectId.
+    if (categoryId) filter.categoryId = new mongoose.Types.ObjectId(categoryId);
+    if (gender) filter['runnerProfile.gender'] = gender;
     const page = parsePositiveInteger(req.query.page, 1, 100000);
     const limit = parsePositiveInteger(req.query.limit, 20, 100);
-    res.json({ results: results.slice((page - 1) * limit, page * limit), pagination: { page, limit, total: results.length, totalPages: Math.ceil(results.length / limit) } });
+    // Cự ly dài đứng trước; trong mỗi cự ly xếp theo hạng.
+    const categories = await EventCategory.find({ eventId: event._id }).select('name code distance').sort({ distance: -1, code: 1 }).lean();
+    // Chuẩn hóa NFC như tên đã lưu, để chữ có dấu gõ kiểu tổ hợp vẫn tìm ra.
+    const search = typeof req.query.search === 'string' ? escapeRegex(req.query.search.normalize('NFC').trim().slice(0, 120)) : '';
+    // chipTime đã được lọc đúng dạng H:MM:SS ở $match, nên tách ra giây an toàn.
+    const part = index => ({ $toInt: { $arrayElemAt: [{ $split: ['$finishResult.chipTime', ':'] }, index] } });
+    const [facet] = await Registration.aggregate([
+      { $match: filter },
+      { $addFields: { chipSeconds: { $add: [{ $multiply: [part(0), 3600] }, { $multiply: [part(1), 60] }, part(2)] } } },
+      // Hạng tính trong từng cự ly (và trong giới tính nếu đang lọc), trước khi tìm kiếm và phân trang,
+      // để người về nhất 5K và người về nhất 21K đều hạng 1, và tìm tên không làm đổi hạng.
+      { $setWindowFields: { partitionBy: '$categoryId', sortBy: { chipSeconds: 1, _id: 1 }, output: { rank: { $sum: 1, window: { documents: ['unbounded', 'current'] } } } } },
+      ...(search ? [{ $match: { $or: [
+        { 'runnerProfile.fullName': { $regex: search, $options: 'i' } }, { bibNumber: { $regex: search, $options: 'i' } },
+      ] } }] : []),
+      // Vé thuộc cự ly không còn tồn tại xuống cuối bảng; thêm categoryId và _id để thứ tự giữa các trang ổn định.
+      { $addFields: { categoryOrder: { $let: { vars: { index: { $indexOfArray: [categories.map(category => category._id), '$categoryId'] } },
+        in: { $cond: [{ $lt: ['$$index', 0] }, categories.length, '$$index'] } } } } },
+      { $sort: { categoryOrder: 1, categoryId: 1, rank: 1, _id: 1 } },
+      { $facet: {
+        rows: [{ $skip: (page - 1) * limit }, { $limit: limit },
+          { $project: { rank: 1, bibNumber: 1, categoryId: 1, fullName: '$runnerProfile.fullName', gender: '$runnerProfile.gender', chipTime: '$finishResult.chipTime', gunTime: '$finishResult.gunTime' } }],
+        total: [{ $count: 'count' }],
+      } },
+    ]);
+    const byId = new Map(categories.map(category => [String(category._id), category]));
+    const results = facet.rows.map(({ categoryId, _id, ...row }) => ({ ...row, category: byId.get(String(categoryId)) || null }));
+    const total = facet.total[0]?.count || 0;
+    res.json({ results, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } });
   } catch (error) { next(error); }
 }
 module.exports = { listEvents, getEventBySlug, listEventCategories, listResults };

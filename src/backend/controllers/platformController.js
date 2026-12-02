@@ -1,4 +1,5 @@
 const Application = require('../models/OrganizerApplication');
+const { optionalEnum } = require('../lib/queryParams');
 const Event = require('../models/Event');
 const Moderation = require('../models/EventModeration');
 const transaction = require('../services/transaction');
@@ -29,7 +30,10 @@ async function apply(req, res, next) {
   } catch (error) { next(error); }
 }
 async function listApplications(req, res, next) {
-  try { res.json({ applications: await Application.find(req.query.status ? { status: req.query.status } : {}).populate('userId', 'fullName email').sort({ updatedAt: -1 }).limit(100).lean() }); } catch (error) { next(error); }
+  try {
+    const status = optionalEnum(req.query.status, ['PENDING', 'APPROVED', 'REJECTED'], 'Trạng thái');
+    res.json({ applications: await Application.find(status ? { status } : {}).populate('userId', 'fullName email').sort({ updatedAt: -1 }).limit(100).lean() });
+  } catch (error) { next(error); }
 }
 async function reviewApplication(req, res, next) {
   try {

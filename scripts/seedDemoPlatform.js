@@ -32,6 +32,7 @@ const PASSWORD_MIN_LENGTH = 12;
 const { DEMO_BANNERS } = require('../src/lib/imageCredits.cjs');
 const bannerPath = slug => path.join(__dirname, 'demo-assets', slug + '.webp');
 // Trạng thái cổng nhân sự nhận phát kit/check-in (khớp operatingStatuses của backend).
+const { canChangeEventStatus } = require('../src/lib/eventStatus.cjs');
 const OPERATING_STATUSES = Object.freeze(['PUBLISHED', 'REGISTRATION_OPEN', 'REGISTRATION_CLOSED']);
 const DAY = 24 * 3600 * 1000;
 const HOUR = 3600 * 1000;
@@ -392,6 +393,15 @@ async function seedDemoPlatform({ apply = false, base, password, adminEmail, adm
     }
     const id = String(event._id);
     const patch = body => call(`/admin/events/${id}`, { method: 'PATCH', token: owner.token, body });
+    // Kịch bản demo đôi khi phải đi ngược luật trạng thái giải (src/lib/eventStatus.cjs), ví dụ mở lại giải đã kết
+    // thúc để bù vé khi lần chạy trước dừng giữa chừng. API chặn đúng việc này (P23), nên chỉ bước đi ngược được ghi
+    // thẳng vào DB demo; bước hợp lệ vẫn đi qua API của chủ giải như người dùng thật.
+    const moveTo = async (status, extra = {}) => {
+      const { status: from } = await Event.findById(id).select('status').lean();
+      if (canChangeEventStatus(from, status)) return patch({ status, ...extra });
+      await Event.updateOne({ _id: id }, { $set: { status } });
+      if (Object.keys(extra).length) await patch(extra);
+    };
 
     // Giải đã có mà kịch bản đổi (tên, địa điểm, lịch của giải không có mốc cuối, quy định cự ly) thì cập nhật qua API
     // của chủ giải. Giải đang bị ẩn thì API không cho sửa, nên bỏ qua.
@@ -437,7 +447,7 @@ async function seedDemoPlatform({ apply = false, base, password, adminEmail, adm
       const current = await Event.findById(id).lean();
       const { registrationStart, registrationEnd } = current.dateInfo || {};
       const openNow = current.status === 'REGISTRATION_OPEN' && new Date(registrationStart) <= now && new Date(registrationEnd) > now;
-      if (!openNow) await patch({ status: 'REGISTRATION_OPEN', dateInfo: item.open(now) });
+      if (!openNow) await moveTo('REGISTRATION_OPEN', { dateInfo: item.open(now) });
       for (const [runner, code] of missing) {
         const person = fixture(runner);
         const token = await tokenOf(runner);
@@ -470,7 +480,7 @@ async function seedDemoPlatform({ apply = false, base, password, adminEmail, adm
       // Cổng nhân sự chỉ nhận giải đang hoạt động. Giải đã kết thúc (vd. lần chạy trước dừng giữa chừng sau khi đã
       // trả về COMPLETED) thì mở lại như khi bù vé; bước "trạng thái cuối" bên dưới trả về trạng thái và mốc ngày gốc.
       const current = await Event.findById(id).lean();
-      if (!OPERATING_STATUSES.includes(current.status)) await patch({ status: 'REGISTRATION_OPEN', dateInfo: item.open(now) });
+      if (!OPERATING_STATUSES.includes(current.status)) await moveTo('REGISTRATION_OPEN', { dateInfo: item.open(now) });
       const loginCodes = {};
       for (const { accountType, route, registrationId } of pendingLogistics) {
         loginCodes[accountType] ||= (await EventAccount.findOne({ eventId: id, accountType, status: 'ACTIVE' }).lean()).loginCode;
@@ -503,7 +513,7 @@ async function seedDemoPlatform({ apply = false, base, password, adminEmail, adm
     const datesDiffer = finalDates && ['registrationStart', 'registrationEnd', 'raceDate']
       .some(key => Math.abs(new Date(current.dateInfo[key]) - finalDates[key]) > DAY);
     if (current.status !== item.status || datesDiffer) {
-      await patch({ status: item.status, ...(datesDiffer ? { dateInfo: finalDates } : {}) });
+      await moveTo(item.status, datesDiffer ? { dateInfo: finalDates } : {});
       changed = true;
     }
 

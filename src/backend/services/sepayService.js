@@ -74,7 +74,8 @@ async function processReceipt(receiptId) {
   } catch (error) {
     // Expected business failures roll back every financial write, then keep durable review evidence.
     if (![400, 403, 404, 409].includes(error.statusCode) && error.code !== 11000) throw error;
-    const reason = error.code === 11000 ? 'BANK_REFERENCE_USED' :
+    // Chỉ trùng mã giao dịch ngân hàng mới là BANK_REFERENCE_USED; trùng khóa khác (vé, BIB) ghi lý do riêng.
+    const reason = error.code === 11000 ? (error.keyPattern?.bankReference ? 'BANK_REFERENCE_USED' : 'DUPLICATE_RECORD') :
       typeof error.code === 'string' ? error.code : 'ORDER_UNAVAILABLE';
     await Receipt.updateOne({ _id: receiptId, status: 'RECEIVED' }, {
       $set: { status: 'REVIEW', reason, processedAt: new Date() }, $inc: { attempts: 1 },

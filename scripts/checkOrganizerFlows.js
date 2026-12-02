@@ -66,6 +66,8 @@ const base = process.env.WEB_TEST_URL || 'http://localhost:3000';
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(page.locator('.organizer-event')).toContainText('21 km');
     await page.getByRole('button', { name: 'Thông tin giải', exact: true }).click();
+    // Giải nháp chỉ cho chọn các bước hợp lệ (P23): không nhảy thẳng sang "Đã kết thúc" hay "Đóng đăng ký".
+    assert.deepEqual(await page.locator('select[name="status"] option').evaluateAll(options => options.map(option => option.value)), ['DRAFT', 'PUBLISHED', 'REGISTRATION_OPEN', 'CANCELLED']);
     await page.locator('select[name="status"]').selectOption('REGISTRATION_OPEN');
     await page.getByRole('button', { name: 'Lưu thông tin sự kiện' }).click();
     await expect(page.locator('#main-content > .organizer-page > .notice[role="status"]')).toHaveText('Đã lưu thông tin sự kiện.');

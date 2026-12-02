@@ -7,8 +7,10 @@ const Registration = require('../models/Registration');
 const RunPoints = require('../models/RunPoints');
 const PaymentRequest = require('../models/PaymentRequest');
 const transaction = require('../services/transaction');
-const { expireBookings, completeBooking } = require('../services/bookingService');
-const { assert } = require('../lib/errors');
+const { expireBookings, completeBooking, ACTIVE_TICKET_STATUSES } = require('../services/bookingService');
+const { assert, httpError } = require('../lib/errors');
+const errorCodes = require('../lib/errorCodes');
+const { PAYABLE_EVENT_STATUSES } = require('../../lib/eventStatus.cjs');
 const { paymentInstructions, activeBankAccount, sameBankAccount } = require('../services/bankService');
 const { runnerDetails } = require('../services/runnerProfileService');
 const { automaticTransfer } = require('../config/sepay');
@@ -38,6 +40,15 @@ async function createBookingHold(req, res, next) {
       const now = new Date();
       const event = await lockOperationalEvent(eventId, session);
       assert(event.status === 'REGISTRATION_OPEN' && event.dateInfo.registrationStart <= now && event.dateInfo.registrationEnd > now, 409, 'Registration is not open for this event.');
+      // Một tài khoản một vé mỗi giải. Kiểm trong transaction đã khóa giải (lockOperationalEvent tăng activityRevision),
+      // nên hai request giữ chỗ cùng lúc bị xếp hàng và request sau thấy đơn của request trước.
+      const openHold = await Booking.findOne({ userId: req.userId, eventId, status: 'HOLD', expiresAt: { $gt: now } }).select('_id').session(session).lean();
+      if (openHold) {
+        throw Object.assign(httpError(409, 'Bạn đang giữ chỗ ở giải này. Hãy thanh toán đơn đang giữ.', errorCodes.BOOKING_HOLD_EXISTS),
+          { details: { bookingId: String(openHold._id) } });
+      }
+      const ticket = await Registration.exists({ userId: req.userId, eventId, status: { $in: ACTIVE_TICKET_STATUSES } }).session(session);
+      assert(!ticket, 409, 'Bạn đã có vé giải này. Xem vé trong mục Vé của tôi.', errorCodes.ALREADY_REGISTERED);
       const category = await EventCategory.findOneAndUpdate({
         _id: categoryId, eventId,
         $expr: { $lt: [{ $add: ['$quotaSold', '$quotaHold'] }, '$quotaTotal'] },
@@ -79,7 +90,7 @@ async function confirmBooking(req, res, next) {
       }
       assert(booking.status === 'HOLD' && booking.expiresAt > new Date(), 409, 'Booking has expired.');
       const event = await lockOperationalEvent(booking.eventId, session);
-      assert(!['CANCELLED', 'COMPLETED'].includes(event.status), 409, 'Giải đã hủy hoặc kết thúc.', 'EVENT_NOT_PAYABLE');
+      assert(PAYABLE_EVENT_STATUSES.includes(event.status), 409, 'Giải không còn nhận thanh toán (chưa mở bán, đã hủy hoặc đã kết thúc).', 'EVENT_NOT_PAYABLE');
       assert(!bookingTransfer(booking, event).transferBlocked, 409, 'Chuyển khoản đã tắt hoặc tài khoản nhận đã thay đổi. Không chuyển theo mã cũ; dùng ví hoặc liên hệ chủ giải nếu đã chuyển tiền.');
       assert(paymentInstructions(booking.bankSnapshot, booking.finalAmount, booking.orderCode).vietQrUrl, 409, 'Đơn chưa có thông tin chuyển khoản hợp lệ. Thanh toán bằng ví hoặc tạo đơn mới sau khi chủ giải cấu hình ngân hàng.');
       const paymentRequest = await PaymentRequest.findOneAndUpdate({ requestKey: 'BOOKING-' + booking._id }, {
@@ -99,16 +110,32 @@ async function listMyBookings(req, res, next) {
     res.json({ bookings: bookings.map(publicBooking) });
   } catch (error) { next(error); }
 }
+// Lý do đơn không trả tiền được, để trang thanh toán báo đúng (trước đây luôn báo "bị ẩn hoặc tạm ngừng").
+// Kiểm duyệt đứng trước: giải bị ẩn thì người chạy không cần biết trạng thái bên trong của giải.
+function blockedReason(event) {
+  if (!event || ['HIDDEN', 'SUSPENDED'].includes(event.moderation?.state)) return 'EVENT_UNAVAILABLE';
+  if (PAYABLE_EVENT_STATUSES.includes(event.status)) return null;
+  if (event.status === 'CANCELLED') return 'EVENT_CANCELLED';
+  if (event.status === 'COMPLETED') return 'EVENT_COMPLETED';
+  return 'EVENT_NOT_OPEN';
+}
 async function getBookingById(req, res, next) {
   try {
     await expireBookings({ userId: req.userId, bookingId: req.params.bookingId });
     const booking = await Booking.findOne({ _id: req.params.bookingId, userId: req.userId }).populate('eventId', 'name slug status dateInfo location moderation bankAccountInfo bankTransferEnabled').populate('categoryId', 'name code distance price').lean();
     assert(booking, 404, 'Booking not found.');
     const registration = booking.status === 'PAID' ? await Registration.findOne({ 'payment.bookingId': booking._id, userId: req.userId }).lean() : null;
-    const paymentBlocked = !booking.eventId || ['CANCELLED', 'COMPLETED'].includes(booking.eventId.status) || ['HIDDEN', 'SUSPENDED'].includes(booking.eventId.moderation?.state);
+    const paymentBlockedReason = blockedReason(booking.eventId);
+    const paymentBlocked = paymentBlockedReason !== null;
+    // moderation chỉ dùng để tính lý do ở trên; lý do kiểm duyệt do Super Admin ghi là nội bộ. Giải bị ẩn thì
+    // cũng không trả trạng thái bên trong của giải (soát chuyên gia P23).
+    if (booking.eventId) {
+      delete booking.eventId.moderation;
+      if (paymentBlockedReason === 'EVENT_UNAVAILABLE') delete booking.eventId.status;
+    }
     const instructions = bookingTransfer(booking, booking.eventId);
     if (paymentBlocked || booking.status !== 'HOLD' || new Date(booking.expiresAt) <= new Date()) instructions.vietQrUrl = null;
-    res.json({ booking: publicBooking(booking), registration, ...instructions, paymentBlocked, holdSecondsRemaining: Math.max(0, Math.floor((new Date(booking.expiresAt) - Date.now()) / 1000)) });
+    res.json({ booking: publicBooking(booking), registration, ...instructions, paymentBlocked, paymentBlockedReason, holdSecondsRemaining: Math.max(0, Math.floor((new Date(booking.expiresAt) - Date.now()) / 1000)) });
   } catch (error) { next(error); }
 }
 module.exports = { createBookingHold, confirmBooking, listMyBookings, getBookingById };

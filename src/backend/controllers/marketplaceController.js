@@ -1,7 +1,10 @@
 const { availableEvent, lockOperationalEvent } = require('../services/eventPolicy');
+const { optionalObjectId, optionalEnum } = require('../lib/queryParams');
 const crypto = require('crypto');
 const MarketplaceListing = require('../models/MarketplaceListing');
 const Registration = require('../models/Registration');
+const Booking = require('../models/Booking');
+const { ACTIVE_TICKET_STATUSES } = require('../services/bookingService');
 const Event = require('../models/Event');
 const User = require('../models/User');
 const { changeBalance } = require('../services/walletService');
@@ -14,8 +17,10 @@ async function listListings(req, res, next) {
     const page = Math.max(1, parseInt(req.query.page, 10) || 1);
     const limit = Math.min(50, Math.max(1, parseInt(req.query.limit, 10) || 20));
     const filter = { status: 'ACTIVE', $or: [{ listingType: 'GEAR' }, { eventId: { $in: await Event.distinct('_id', availableEvent) } }] };
-    if (req.query.listingType) filter.listingType = req.query.listingType;
-    if (req.query.eventId) filter.eventId = req.query.eventId;
+    const listingType = optionalEnum(req.query.listingType, ['BIB_TRANSFER', 'GEAR'], 'Loại tin');
+    const eventId = optionalObjectId(req.query.eventId, 'Mã giải');
+    if (listingType) filter.listingType = listingType;
+    if (eventId) filter.eventId = eventId;
     if (req.query.search) filter.title = { $regex: escapeRegex(String(req.query.search).slice(0, 120)), $options: 'i' };
     const [listings, total] = await Promise.all([
       MarketplaceListing.find(filter).populate('sellerId', 'fullName').populate('eventId', 'name slug dateInfo location').sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
@@ -66,6 +71,12 @@ async function buyListing(req, res, next) {
         const profile = req.body.newRunnerProfile;
         assert(profile && ['fullName', 'email', 'phone'].every(k => typeof profile[k] === 'string' && profile[k].trim()), 400, 'New runner name, email and phone are required.');
         await transferableEvent(listing.eventId, session);
+        // Một tài khoản một vé mỗi giải (P23), giống bước giữ chỗ: người mua đã có vé hoặc đang giữ chỗ giải này thì
+        // không mua thêm vé chuyển nhượng. Giải đã bị khóa ở transferableEvent nên kiểm này không bị chạy chen.
+        const owned = await Registration.exists({ userId: req.userId, eventId: listing.eventId, status: { $in: ACTIVE_TICKET_STATUSES } }).session(session);
+        assert(!owned, 409, 'Bạn đã có vé giải này. Xem vé trong mục Vé của tôi.', 'ALREADY_REGISTERED');
+        const holding = await Booking.exists({ userId: req.userId, eventId: listing.eventId, status: 'HOLD', expiresAt: { $gt: new Date() } }).session(session);
+        assert(!holding, 409, 'Bạn đang giữ chỗ ở giải này. Hãy thanh toán hoặc chờ đơn đang giữ hết hạn.', 'BOOKING_HOLD_EXISTS');
         const reg = await Registration.findOne({ _id: listing.registrationId, userId: listing.sellerId, status: 'PENDING_TRANSFER', 'logistics.hasCheckedIn': false, 'logistics.raceKitIssued': false }).session(session);
         assert(reg, 409, 'Ticket cannot be transferred.');
         reg.userId = req.userId;

@@ -75,16 +75,14 @@ async function startServer() {
   await Promise.all(Object.values(mongoose.models).map(model => model.init()));
   // P27: index unique cũ của báo cáo bài chặn báo cáo bình luận; gỡ một lần, các lần khởi động sau không làm gì.
   await require('./models/PostReport').dropLegacyIndexes();
-  const { expireBookings } = require('./services/bookingService');
+  // P23: bộ đếm BIB đổi khóa từ cự ly sang tiền tố mã; gỡ index cũ nếu DB còn.
+  await require('./models/BibCounter').dropLegacyIndexes();
+  const { runPaymentMaintenance } = require('./services/paymentMaintenance');
   let cleaning = false;
   const clean = async () => {
     if (cleaning) return;
     cleaning = true;
-    try {
-      await expireBookings();
-      await require('./services/sepayService').resumePendingReceipts();
-    } catch (error) { console.error('Payment maintenance failed:', error.message); }
-    finally { cleaning = false; }
+    try { await runPaymentMaintenance(); } finally { cleaning = false; }
   };
   await clean();
   const expiryTimer = setInterval(clean, 30000);
