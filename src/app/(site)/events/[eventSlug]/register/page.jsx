@@ -16,6 +16,14 @@ import NationalitySelect from '../../../../../components/site/NationalitySelect'
 import { registrationPhase } from '../../../../../lib/eventPhase';
 import { formatPrice } from '../../../../../lib/format';
 
+// Câu báo theo paymentBlockedReason của GET /bookings/:id.
+const PAYMENT_BLOCKED_REASONS = {
+  EVENT_UNAVAILABLE: 'Giải đang bị ẩn hoặc tạm ngừng.',
+  EVENT_CANCELLED: 'Giải đã hủy.',
+  EVENT_COMPLETED: 'Giải đã kết thúc.',
+  EVENT_NOT_OPEN: 'Giải chưa mở bán.',
+};
+
 export default function RegistrationPage({ params, searchParams }) {
   const router = useRouter();
   const unwrappedParams = use(params);
@@ -95,7 +103,7 @@ export default function RegistrationPage({ params, searchParams }) {
         if (disposed) return;
         if (!response.ok) throw new Error(data.message);
         setSecondsLeft(data.holdSecondsRemaining);
-        setBookingData(previous => ({ ...previous, ...(data.bankInfo !== undefined ? { bankInfo: data.bankInfo, vietQrUrl: data.vietQrUrl } : {}), paymentBlocked: data.paymentBlocked, transferBlocked: data.transferBlocked, automaticConfirmation: data.automaticConfirmation }));
+        setBookingData(previous => ({ ...previous, ...(data.bankInfo !== undefined ? { bankInfo: data.bankInfo, vietQrUrl: data.vietQrUrl } : {}), paymentBlocked: data.paymentBlocked, paymentBlockedReason: data.paymentBlockedReason, transferBlocked: data.transferBlocked, automaticConfirmation: data.automaticConfirmation }));
         if (data.booking.status === 'PAID' && data.registration) {
           setConfirmData({ ...data, bibNumber: data.registration.bibNumber });
           setErrorMessage('');
@@ -627,7 +635,7 @@ export default function RegistrationPage({ params, searchParams }) {
             </div>
           </div>
 
-          {bookingData.paymentBlocked ? <p className="notice notice-error">Giải đang bị ẩn hoặc tạm ngừng. Không chuyển tiền; liên hệ chủ giải nếu bạn đã thanh toán.</p> : <TransferDetails blocked={bookingData.transferBlocked} bankInfo={bookingData.bankInfo} amount={bookingData.booking.finalAmount} orderCode={bookingData.booking.orderCode} qrUrl={bookingData.vietQrUrl} expired={secondsLeft <= 0} />}
+          {bookingData.paymentBlocked ? <p className="notice notice-error">{PAYMENT_BLOCKED_REASONS[bookingData.paymentBlockedReason] || 'Giải không còn nhận thanh toán.'} Không chuyển tiền; liên hệ chủ giải nếu bạn đã thanh toán.</p> : <TransferDetails blocked={bookingData.transferBlocked} bankInfo={bookingData.bankInfo} amount={bookingData.booking.finalAmount} orderCode={bookingData.booking.orderCode} qrUrl={bookingData.vietQrUrl} expired={secondsLeft <= 0} />}
           {bookingData.automaticConfirmation && !transferPending && <p role="status" className="notice">Chuyển khoản đúng số tiền và nội dung. Hệ thống sẽ tự xác nhận khi nhận được thông báo từ ngân hàng; bạn có thể giữ trang này mở để nhận vé.</p>}
           {transferPending && <p role="status" className="notice">Đã gửi yêu cầu đối soát. Vui lòng không chuyển tiền lần nữa; vé sẽ xuất hiện khi thanh toán được xác nhận.</p>}
               <div style={{ marginTop: 24, display: 'flex', flexDirection: 'column', gap: 12 }}>

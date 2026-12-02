@@ -8,6 +8,8 @@ const { chromium, expect } = require('@playwright/test');
 const assert = require('node:assert/strict');
 const base = process.env.WEB_TEST_URL || 'http://localhost:3000';
 
+// Đơn của giải đã hủy (P23 task 9): không nằm trong Vé của tôi, chỉ mở qua link.
+const CANCELLED_EVENT_ID = '64b0000000000000000000cc';
 const HOLD_ID = '64b000000000000000000001', OLD_HOLD_ID = '64b000000000000000000002';
 const EXPIRED_ID = '64b000000000000000000003', CANCELLED_ID = '64b000000000000000000004', PAID_ID = '64b000000000000000000005';
 const PENDING_ID = '64b000000000000000000006', REJECTED_ID = '64b000000000000000000007';
@@ -72,6 +74,10 @@ const BOOKED_AT = '2026-11-30T03:15:00.000Z', CLICKED_AT = '2026-11-30T03:17:00.
       const match = path.match(/^\/bookings\/([a-f0-9]{24})$/);
       if (match) {
         bookingReads.push(match[1]);
+        if (match[1] === CANCELLED_EVENT_ID) {
+          const held = bookings.find(item => item._id === HOLD_ID);
+          return reply({ booking: { ...held, _id: CANCELLED_EVENT_ID }, registration: null, bankInfo: null, vietQrUrl: null, transferBlocked: false, automaticConfirmation: false, paymentBlocked: true, paymentBlockedReason: 'EVENT_CANCELLED', holdSecondsRemaining: 300 });
+        }
         const found = bookings.find(item => item._id === match[1]);
         if (!found) return reply({ message: 'Booking not found.' }, 404);
         const seconds = Math.max(0, Math.floor((new Date(found.expiresAt) - Date.now()) / 1000));
@@ -186,6 +192,11 @@ const BOOKED_AT = '2026-11-30T03:15:00.000Z', CLICKED_AT = '2026-11-30T03:17:00.
     await page.waitForURL(url => url.search === `?booking=${HOLD_ID}`);
     await expect(page.getByText('Đang giữ chỗ cự ly cho bạn')).toBeVisible();
 
+    // Giải đã hủy khi đơn còn giữ chỗ: báo đúng lý do (trước đây luôn ghi "bị ẩn hoặc tạm ngừng") và khóa nút trả tiền.
+    await page.goto(base + `/events/dalat-forest/register?booking=${CANCELLED_EVENT_ID}`, { waitUntil: 'networkidle' });
+    await expect(page.getByText('Giải đã hủy. Không chuyển tiền; liên hệ chủ giải nếu bạn đã thanh toán.')).toBeVisible();
+    await expect(walletButton()).toBeDisabled();
+
     // Mã đơn không thuộc tài khoản: 404 thành câu tiếng Việt. Mã sai định dạng thì không gọi API.
     await page.goto(base + '/events/dalat-forest/register?booking=64b0000000000000000000ff', { waitUntil: 'networkidle' });
     await expect(page.getByText('Không tìm thấy đơn này trong tài khoản của bạn.')).toBeVisible();
@@ -207,6 +218,6 @@ const BOOKED_AT = '2026-11-30T03:15:00.000Z', CLICKED_AT = '2026-11-30T03:17:00.
     if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT + '-mobile.png', fullPage: true });
 
     if (errors.length) throw new Error('Lỗi trang: ' + errors.join(' | '));
-    console.log('PASS: ba nhóm đúng thứ tự, số phút giữ chỗ, đơn HOLD quá giờ vào nhóm hết hạn, đơn đã trả không lặp, "Tiếp tục thanh toán" vào thẳng bước 2 đúng đơn, đơn đã bấm chuyển khoản khóa nút trả tiền, đơn SePay vừa giữ chỗ vẫn trả được, đơn bị từ chối còn hạn ở nhóm giữ chỗ kèm lý do, hết giờ khi chờ đối soát không có "Đặt lại", API đối soát gọi theo trạng thái và lỗi thì không mở thanh toán, hồ sơ lỗi vẫn mở đơn, khách giữ ?booking= khi đăng nhập, "Đặt lại", link đơn hết hạn và đơn lạ báo tiếng Việt, đặt lại khi còn đơn đang giữ thì mở lại đơn đó, mã sai định dạng không gọi API, 400px không cuộn ngang (API giả).');
+    console.log('PASS: ba nhóm đúng thứ tự, số phút giữ chỗ, đơn HOLD quá giờ vào nhóm hết hạn, đơn đã trả không lặp, "Tiếp tục thanh toán" vào thẳng bước 2 đúng đơn, đơn đã bấm chuyển khoản khóa nút trả tiền, đơn SePay vừa giữ chỗ vẫn trả được, đơn bị từ chối còn hạn ở nhóm giữ chỗ kèm lý do, hết giờ khi chờ đối soát không có "Đặt lại", API đối soát gọi theo trạng thái và lỗi thì không mở thanh toán, hồ sơ lỗi vẫn mở đơn, khách giữ ?booking= khi đăng nhập, "Đặt lại", link đơn hết hạn và đơn lạ báo tiếng Việt, đặt lại khi còn đơn đang giữ thì mở lại đơn đó, giải đã hủy báo đúng lý do, mã sai định dạng không gọi API, 400px không cuộn ngang (API giả).');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exit(1); });

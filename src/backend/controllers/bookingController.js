@@ -110,16 +110,26 @@ async function listMyBookings(req, res, next) {
     res.json({ bookings: bookings.map(publicBooking) });
   } catch (error) { next(error); }
 }
+// Lý do đơn không trả tiền được, để trang thanh toán báo đúng (trước đây luôn báo "bị ẩn hoặc tạm ngừng").
+// Kiểm duyệt đứng trước: giải bị ẩn thì người chạy không cần biết trạng thái bên trong của giải.
+function blockedReason(event) {
+  if (!event || ['HIDDEN', 'SUSPENDED'].includes(event.moderation?.state)) return 'EVENT_UNAVAILABLE';
+  if (PAYABLE_EVENT_STATUSES.includes(event.status)) return null;
+  if (event.status === 'CANCELLED') return 'EVENT_CANCELLED';
+  if (event.status === 'COMPLETED') return 'EVENT_COMPLETED';
+  return 'EVENT_NOT_OPEN';
+}
 async function getBookingById(req, res, next) {
   try {
     await expireBookings({ userId: req.userId, bookingId: req.params.bookingId });
     const booking = await Booking.findOne({ _id: req.params.bookingId, userId: req.userId }).populate('eventId', 'name slug status dateInfo location moderation bankAccountInfo bankTransferEnabled').populate('categoryId', 'name code distance price').lean();
     assert(booking, 404, 'Booking not found.');
     const registration = booking.status === 'PAID' ? await Registration.findOne({ 'payment.bookingId': booking._id, userId: req.userId }).lean() : null;
-    const paymentBlocked = !booking.eventId || !PAYABLE_EVENT_STATUSES.includes(booking.eventId.status) || ['HIDDEN', 'SUSPENDED'].includes(booking.eventId.moderation?.state);
+    const paymentBlockedReason = blockedReason(booking.eventId);
+    const paymentBlocked = paymentBlockedReason !== null;
     const instructions = bookingTransfer(booking, booking.eventId);
     if (paymentBlocked || booking.status !== 'HOLD' || new Date(booking.expiresAt) <= new Date()) instructions.vietQrUrl = null;
-    res.json({ booking: publicBooking(booking), registration, ...instructions, paymentBlocked, holdSecondsRemaining: Math.max(0, Math.floor((new Date(booking.expiresAt) - Date.now()) / 1000)) });
+    res.json({ booking: publicBooking(booking), registration, ...instructions, paymentBlocked, paymentBlockedReason, holdSecondsRemaining: Math.max(0, Math.floor((new Date(booking.expiresAt) - Date.now()) / 1000)) });
   } catch (error) { next(error); }
 }
 module.exports = { createBookingHold, confirmBooking, listMyBookings, getBookingById };

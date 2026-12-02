@@ -368,3 +368,23 @@ describe('Task 8 · Người bán vé lại không xem được vé của ngư�
     for (const secret of [ticket.qrToken, 'nguoimua@test.local', '0911222333']) assert.ok(!text.includes(secret), 'lộ ' + secret);
   });
 });
+
+describe('Task 9 · Trang thanh toán biết đúng lý do không trả tiền được', () => {
+  const reasonFor = async (setup) => {
+    const f = await openEvent(), runner = await createUser({ balance: 1000000 });
+    const held = await hold(runner, f);
+    await setup(f);
+    const read = await request('/bookings/' + held.body.booking._id, { as: runner });
+    assert.equal(read.status, 200, JSON.stringify(read.body));
+    return [read.body.paymentBlocked, read.body.paymentBlockedReason];
+  };
+
+  it('mỗi tình huống chặn thanh toán có mã lý do riêng', async () => {
+    assert.deepEqual(await reasonFor(async () => {}), [false, null]);
+    assert.deepEqual(await reasonFor(f => Event.updateOne({ _id: f.event._id }, { status: 'CANCELLED' })), [true, 'EVENT_CANCELLED']);
+    assert.deepEqual(await reasonFor(f => Event.updateOne({ _id: f.event._id }, { status: 'COMPLETED' })), [true, 'EVENT_COMPLETED']);
+    assert.deepEqual(await reasonFor(f => Event.updateOne({ _id: f.event._id }, { status: 'DRAFT' })), [true, 'EVENT_NOT_OPEN']);
+    // Bị ẩn hay tạm ngừng thì báo theo kiểm duyệt, kể cả khi trạng thái giải cũng không nhận tiền.
+    assert.deepEqual(await reasonFor(f => Event.updateOne({ _id: f.event._id }, { status: 'CANCELLED', 'moderation.state': 'SUSPENDED' })), [true, 'EVENT_UNAVAILABLE']);
+  });
+});
