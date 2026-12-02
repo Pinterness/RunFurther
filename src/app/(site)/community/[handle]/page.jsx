@@ -7,7 +7,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import RunnerAvatar from '../../../../components/site/RunnerAvatar';
 import { api } from '../../../../lib/clientApi';
-import InviteComposer from '../../../../components/site/chat/InviteComposer';
+import ContactButton from '../../../../components/site/chat/ContactButton';
 import { chatMe } from '../../../../lib/chatClient';
 import { bestTimeEntries, loginHref, memberSinceLabel } from '../../../../lib/communityClient';
 import PostFeed from '../../../../components/site/posts/PostFeed';
@@ -20,7 +20,7 @@ export default function CommunityProfilePage({ params }) {
   const [profile, setProfile] = useState(null), [state, setState] = useState('loading'), [error, setError] = useState('');
   // Nút "Nhắn tin" (P13.3): hiện khi API báo canMessage. Không nhắn được thì không nói lý do của người kia (spec T9);
   // chỉ nhắc khi lý do là của chính người xem (chưa bật nhắn tin).
-  const [composing, setComposing] = useState(false), [myChat, setMyChat] = useState(null);
+  const [myChat, setMyChat] = useState(null);
   // Handle của chính người xem (P27), để hồ sơ của mình không có nút Theo dõi.
   const [myHandle, setMyHandle] = useState(undefined);
   // Đổi handle hay rời trang thì phản hồi của lần tải cũ bị bỏ qua (kể cả lỗi 401 về muộn).
@@ -46,7 +46,6 @@ export default function CommunityProfilePage({ params }) {
     load();
     chatMe().then(setMyChat).catch(() => {});
     api('/community/me').then(data => setMyHandle(data.profile?.handle ?? null)).catch(() => setMyHandle(null));
-    setComposing(false);
     return () => { latest.current += 1; };
   }, [handle]);
 
@@ -70,9 +69,8 @@ export default function CommunityProfilePage({ params }) {
     </section>
     {myHandle !== undefined && <FollowButton handle={profile.handle} mine={myHandle === profile.handle} onExpired={() => router.replace(loginHref('/community/' + handle))} />}
     <div className="community-message">
-      {profile.canMessage && !composing && <button type="button" className="button-primary" onClick={() => setComposing(true)}>Nhắn tin</button>}
-      {profile.canMessage && composing && <InviteComposer handle={profile.handle} name={profile.displayName} onCancel={() => setComposing(false)} />}
-      {!profile.canMessage && myChat?.eligible && !myChat.consent && <p className="community-message-hint">Muốn nhắn tin với người chạy khác, bạn bật “Cho phép nhắn tin” trong <Link href="/account#community">tab Cộng đồng</Link>.</p>}
+        {profile.canMessage && <ContactButton key={profile.handle} target={{ handle: profile.handle }} name={profile.displayName} returnTo={'/community/' + profile.handle} />}
+      {!profile.canMessage && myChat?.eligible && !myChat.consent && <p className="community-message-hint">Muốn nhắn tin với người chạy khác, bạn bật “Cho phép nhắn tin” trong <Link href="/messages/settings">Cài đặt tin nhắn</Link>.</p>}
     </div>
     {profile.results && <section className="runner-metrics community-results" aria-label="Thành tích">
       <div><span>{profile.results.completedRaces}</span><small>Giải đã hoàn thành</small></div>

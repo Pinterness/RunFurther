@@ -125,7 +125,7 @@ test('rút đồng ý chat không bỏ được khóa; Super Admin bỏ khóa th
   const filed = await report(a, id, { seq: 2, reason: 'SPAM' });
   await request(`/chat/admin/reports/${filed.body.report.id}/resolve`, { method: 'POST', as: admin, body: { action: 'LOCK' } });
   await request('/chat/me/consent', { method: 'DELETE', as: b });
-  await request('/chat/me/consent', { method: 'PUT', as: b, body: { consentVersion: 'chat-v1' } });
+  await request('/chat/me/consent', { method: 'PUT', as: b, body: { consentVersion: 'chat-v2' } });
   assert.ok((await ChatMember.findOne({ userId: b.id }).lean()).lockedAt, 'rút rồi đồng ý lại vẫn còn khóa');
   assert.equal((await send(b, id, 'thử')).body.code, 'CHAT_LOCKED');
   const listed = (await request('/chat/admin/reports?status=LOCKED', { as: admin })).body.reports.find(r => r.id === filed.body.report.id);

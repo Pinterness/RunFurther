@@ -1,12 +1,12 @@
 // Kiểm các đường vào tính năng nhắn tin (P13.3) trên web đang chạy (npm run dev:web): nút "Nhắn tin" và hộp soạn lời
-// mời trên hồ sơ cộng đồng, phần "Tin nhắn" trong tab Cộng đồng của /account, và lời mời người nhận đã từ chối.
+// mời trên hồ sơ cộng đồng, trang cài đặt tin nhắn và lời mời người nhận đã từ chối.
 // Mọi API là dữ liệu giả qua page.route, không cần backend hay database.
 // Chạy: node scripts/checkChatEntryUI.js (WEB_TEST_URL để đổi địa chỉ, CHROME_PATH nếu không có Chrome cài sẵn).
 const { chromium, expect } = require('@playwright/test');
 const assert = require('node:assert/strict');
 const base = process.env.WEB_TEST_URL || 'http://localhost:3000';
 
-const CHAT_CONSENT = { version: 'chat-v1', text: 'Văn bản đồng ý nhắn tin mẫu.' };
+const CHAT_CONSENT = { version: 'chat-v2', text: 'Văn bản đồng ý nhắn tin mẫu.' };
 const card = (handle, displayName, canMessage) => ({ handle, displayName, avatarTheme: 'ocean', bio: '', memberSince: '2026-01', canMessage });
 const conversation = (id, status, isRequester, name) => ({ id, status, isRequester, other: { displayName: name, avatarTheme: 'forest', handle: null }, lastMessage: { seq: 1, mine: isRequester, text: 'Chào bạn' }, lastMessageAt: '2026-11-26T03:00:00.000Z', unread: false });
 
@@ -21,7 +21,7 @@ const conversation = (id, status, isRequester, name) => ({ id, status, isRequest
       user: { _id: 'u1', fullName: 'Người Chạy Thử', email: 'runner@test.local', phone: '0900000000', avatarTheme: 'forest', createdAt: '2026-01-02T00:00:00.000Z' },
       profile: { gender: 'Không chia sẻ', birthday: '1995-03-10', nationality: 'Việt Nam', shirtSize: 'M', club: '', emergencyContact: '', emergencyPhone: '' },
     };
-    const chatMe = { consent: true, consentText: CHAT_CONSENT, locked: false, eligible: true, realtime: false };
+    const chatMe = { consent: true, marketplaceConsent: true, consentText: CHAT_CONSENT, locked: false, eligible: true, realtime: false };
     const profiles = {
       'nguoi-moi': card('nguoi-moi', 'Người Được Mời', true),
       'da-co-cuoc': card('da-co-cuoc', 'Đã Có Cuộc', true),
@@ -48,7 +48,8 @@ const conversation = (id, status, isRequester, name) => ({ id, status, isRequest
       const profile = /^\/community\/profiles\/([^/]+)$/.exec(path);
       if (profile) return profiles[profile[1]] ? reply(profiles[profile[1]]) : reply({ message: 'Không tìm thấy hồ sơ.', code: 'COMMUNITY_NOT_FOUND' }, 404);
       if (path === '/chat/me') return reply(chatMe);
-      if (path === '/chat/me/consent' && method === 'PUT') { consents.push(request.postDataJSON()); chatMe.consent = true; return reply(chatMe); }
+      if (path === '/chat/target') return reply({ conversationId: url.searchParams.get('handle') === 'da-co-cuoc' ? 'c3' : null });
+      if (path === '/chat/me/consent' && method === 'PUT') { consents.push(request.postDataJSON()); chatMe.consent = true; chatMe.marketplaceConsent = true; return reply(chatMe); }
       if (path === '/chat/me/consent' && method === 'DELETE') { consents.push('DELETE'); chatMe.consent = false; return route.fulfill({ status: 204 }); }
       if (path === '/chat/blocks') return reply({ blocks });
       const unblock = /^\/chat\/blocks\/([^/]+)$/.exec(path);
@@ -94,11 +95,9 @@ const conversation = (id, status, isRequester, name) => ({ id, status, isRequest
     assert.equal(invites[0].clientMessageId, invites[1].clientMessageId, 'gửi lại dùng cùng clientMessageId');
     assert.equal(invites[1].handle, 'nguoi-moi');
 
-    // Hai người đã có cuộc (409): mở cuộc đó. Người nhận đã từ chối thấy dòng giải thích và nút Chấp nhận.
+    // Hai người đã có cuộc: mở thẳng cuộc đó. Người nhận đã từ chối thấy dòng giải thích và nút Chấp nhận.
     await page.goto(base + '/community/da-co-cuoc');
     await page.getByRole('button', { name: 'Nhắn tin' }).click();
-    await page.getByLabel('Tin nhắn đầu tiên').fill('Mình mời lại nhé');
-    await page.getByRole('button', { name: 'Gửi lời mời' }).click();
     await expect(page).toHaveURL(/\/messages\?c=c3$/);
     await expect(page.getByText('Bạn đã từ chối lời mời này')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Từ chối' })).toHaveCount(0);
@@ -120,9 +119,9 @@ const conversation = (id, status, isRequester, name) => ({ id, status, isRequest
     await expect(page.getByRole('button', { name: 'Nhắn tin' })).toHaveCount(0);
     await expect(page.getByText('bạn bật “Cho phép nhắn tin”', { exact: false })).toBeVisible();
 
-    // Tab Cộng đồng: ô đồng ý không tick sẵn, nút khóa tới khi tick, bật gửi đúng chat-v1, tắt gọi DELETE.
-    await page.goto(base + '/account#community');
-    const agree = page.getByLabel('Cho phép thành viên gửi lời mời nhắn tin cho tôi');
+    // Cài đặt tin nhắn: ô đồng ý không tick sẵn, nút khóa tới khi tick, bật gửi đúng chat-v2, tắt gọi DELETE.
+    await page.goto(base + '/messages/settings');
+    const agree = page.getByLabel('Cho phép thành viên gửi lời mời nhắn tin từ Cộng đồng và Marketplace');
     await expect(agree).not.toBeChecked();
     // Văn bản đồng ý nhắn tin có link sang trang chính sách (P15.3).
     await expect(page.locator('section[aria-labelledby="chat-settings-title"]').getByRole('link', { name: 'Chính sách quyền riêng tư' }))
@@ -131,7 +130,7 @@ const conversation = (id, status, isRequester, name) => ({ id, status, isRequest
     await agree.check();
     await page.getByRole('button', { name: 'Bật nhắn tin' }).click();
     await expect(page.getByText('Đã bật nhắn tin', { exact: false })).toBeVisible();
-    assert.deepEqual(consents[0], { consentVersion: 'chat-v1' });
+    assert.deepEqual(consents[0], { consentVersion: 'chat-v2' });
     await page.getByRole('button', { name: 'Tắt nhắn tin' }).click();
     await expect(page.getByText('Đã tắt nhắn tin', { exact: false })).toBeVisible();
     assert.equal(consents[1], 'DELETE');

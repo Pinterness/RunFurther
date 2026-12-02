@@ -140,10 +140,10 @@ export default function MessagesPage() {
   let gate = null;
   if (me && !me.eligible) gate = <p className="notice">Bạn cần đủ 16 tuổi và có ngày sinh trong <Link href="/account">Hồ sơ người chạy</Link> để nhắn tin. Bạn vẫn đọc được các cuộc trò chuyện đã có.</p>;
   else if (me?.locked) gate = <p className="notice notice-error">Quyền nhắn tin của bạn đang bị khóa. Bạn vẫn đọc được các cuộc trò chuyện đã có.</p>;
-  else if (me && !me.consent) gate = <p className="notice">Bạn cần bật “Cho phép nhắn tin” trong <Link href="/account#community">tab Cộng đồng</Link> trước khi gửi tin.</p>;
+  else if (me && !me.consent) gate = <p className="notice">Bạn cần bật “Cho phép nhắn tin” trong <Link href="/messages/settings">Cài đặt tin nhắn</Link> trước khi gửi tin.</p>;
 
   return <div className="chat-shell">
-    <div className="runner-page-heading chat-heading"><div><p className="section-index">Tin nhắn RunFurther</p><h1>Tin nhắn</h1></div><Link className="text-action" href="/community">Tìm người chạy trong Cộng đồng</Link></div>
+    <div className="runner-page-heading chat-heading"><div><p className="section-index">Tin nhắn RunFurther</p><h1>Tin nhắn</h1></div><Link className="text-action" href="/messages/settings">Cài đặt tin nhắn</Link></div>
     {gate}
     {notice && <p className="notice notice-error" role="alert">{notice}</p>}
     <div className={'chat-layout' + (selected ? ' has-open' : '')}>

@@ -5,13 +5,16 @@
 //   - pairOpen: hai người trong một cuộc còn nhắn cho nhau được không (cả hai đạt senderEligible, không có Block chiều
 //     nào). Hồ sơ công khai không cần ở đây: xóa hồ sơ không làm đóng cuộc đang có. Route gửi tin và chấp nhận dùng
 //     checkPair: cùng phép kiểm nhưng trả luôn lỗi của chính người gọi, nên tư cách người gọi chỉ đọc một lần.
-//   - inviteTarget: handle này có nhận lời mời của người gửi không (thêm điều kiện có hồ sơ công khai).
+//   - chatTargetOwner: tìm tài khoản từ hồ sơ cộng đồng hoặc tin đang bán.
 // Luật "thiếu dữ liệu thì từ chối": không có RunnerProfile, không có ngày sinh hay không có ChatMember đều là chưa đạt.
 const User = require('../models/User');
 const RunnerProfile = require('../models/RunnerProfile');
 const ChatMember = require('../models/ChatMember');
 const Block = require('../models/Block');
 const CommunityProfile = require('../models/CommunityProfile');
+const MarketplaceListing = require('../models/MarketplaceListing');
+const Event = require('../models/Event');
+const { availableEvent } = require('./eventPolicy');
 const { HANDLE_PATTERN } = require('../models/CommunityProfile');
 const { isAtLeastAge } = require('../lib/age');
 const { httpError } = require('../lib/errors');
@@ -71,28 +74,39 @@ async function pairOpen(aId, bId, { now = new Date() } = {}) {
   return (await checkPair(aId, bId, { now })).open;
 }
 
-/**
- * Người nhận của một lời mời theo handle (spec D3). Không nhận được vì bất kỳ lý do nào thì trả null, để route trả cùng
- * một 404 và người gửi không đoán được người kia chặn mình, chưa đồng ý hay không tồn tại.
- * @param {string} senderId Người gửi lời mời.
- * @param {{ handle?: unknown }} target Handle của người nhận.
- * @param {{ now?: Date }} [options]
- * @returns {Promise<string | null>} userId người nhận.
- */
-async function inviteTarget(senderId, { handle } = {}, { now = new Date() } = {}) {
+// Resolve either entry point to the account ID shared by both chat surfaces.
+async function chatTargetOwner({ handle, listingId } = {}) {
+  if (listingId !== undefined) {
+    if (handle !== undefined || typeof listingId !== 'string' || !/^[0-9a-f]{24}$/i.test(listingId)) return null;
+    const listing = await MarketplaceListing.findOne({ _id: listingId, status: 'ACTIVE' }).select('sellerId eventId listingType').lean();
+    if (!listing) return null;
+    if (listing.listingType === 'BIB_TRANSFER' && !(await Event.exists({
+      _id: listing.eventId, ...availableEvent, status: { $nin: ['DRAFT', 'COMPLETED', 'CANCELLED'] },
+    }))) return null;
+    return String(listing.sellerId);
+  }
   if (typeof handle !== 'string') return null;
   const normalized = handle.trim().toLowerCase();
   if (!HANDLE_PATTERN.test(normalized)) return null;
   const profile = await CommunityProfile.findOne({ handle: normalized }).select({ userId: 1 }).lean();
-  if (!profile || String(profile.userId) === String(senderId)) return null;
-  const [eligible, blocked] = await Promise.all([senderEligible(profile.userId, { now }), blockedBetween(senderId, profile.userId)]);
-  return eligible.ok && !blocked ? String(profile.userId) : null;
+  return profile ? String(profile.userId) : null;
+}
+
+async function mayInvite(senderId, targetId, { now = new Date() } = {}) {
+  if (!targetId || String(senderId) === String(targetId)) return false;
+  const [eligible, blocked] = await Promise.all([senderEligible(targetId, { now }), blockedBetween(senderId, targetId)]);
+  return eligible.ok && !blocked;
+}
+
+async function inviteTarget(senderId, target, options) {
+  const targetId = await chatTargetOwner(target);
+  return await mayInvite(senderId, targetId, options) ? targetId : null;
 }
 
 // Lỗi khi chính người gọi không đạt cổng: nói rõ lý do, vì đó là thông tin của chính họ.
 const SELF_ERRORS = {
   AGE: [errorCodes.CHAT_AGE_REQUIRED, 'Bạn cần đủ 16 tuổi và có ngày sinh trong hồ sơ người chạy để nhắn tin.'],
-  CONSENT: [errorCodes.CHAT_CONSENT_REQUIRED, 'Bạn cần bật "Cho phép nhắn tin" trong tab Cộng đồng trước khi nhắn tin.'],
+  CONSENT: [errorCodes.CHAT_CONSENT_REQUIRED, 'Bạn cần bật "Cho phép nhắn tin" trong Cài đặt tin nhắn trước khi nhắn tin.'],
   LOCKED: [errorCodes.CHAT_LOCKED, 'Quyền nhắn tin của bạn đang bị khóa.'],
 };
 
@@ -124,4 +138,4 @@ async function assertSelfEligible(userId, { now = new Date() } = {}) {
   if (error) throw error;
 }
 
-module.exports = { MIN_AGE, senderEligible, pairOpen, checkPair, inviteTarget, blockedBetween, assertSelfEligible, unavailable };
+module.exports = { MIN_AGE, senderEligible, pairOpen, checkPair, chatTargetOwner, inviteTarget, mayInvite, blockedBetween, assertSelfEligible, unavailable };

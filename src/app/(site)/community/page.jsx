@@ -133,7 +133,7 @@ export default function CommunityPage() {
   }
 
   return <div className="runner-shell community-shell">
-    <div className="runner-page-heading"><div><p className="section-index">Cộng đồng RunFurther</p><h1>Những người chạy cùng bạn.</h1></div><Link className="text-action" href="/account#community">Hồ sơ cộng đồng của bạn</Link></div>
+    <div className="runner-page-heading"><div><p className="section-index">Cộng đồng RunFurther</p><h1>Những người chạy cùng bạn.</h1></div><div className="chat-invite-actions"><Link className="text-action" href="/messages">Tin nhắn</Link><Link className="text-action" href="/account#community">Hồ sơ cộng đồng của bạn</Link></div></div>
     <p className="community-lead">Chỉ thành viên đã đăng nhập mới xem được trang này. Mỗi người tự bật hồ sơ của mình, tự chọn có hiện câu lạc bộ và thành tích hay không, và tắt lúc nào cũng được.</p>
     <div className="chat-tabs community-switch" role="tablist" aria-label="Nội dung cộng đồng" onKeyDown={event => handleTabKeys(event, TABS.map(([key]) => key), tab, choose)}>
       {TABS.map(([key, label]) => <button key={key} id={'community-tab-' + key} data-tab={key} type="button" role="tab" className="chat-tab" aria-selected={tab === key} tabIndex={tab === key ? 0 : -1} aria-controls={tab ? 'community-panel' : undefined} onClick={() => choose(key)}>{label}</button>)}

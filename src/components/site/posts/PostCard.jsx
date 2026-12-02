@@ -6,6 +6,7 @@
 import { useRef, useState } from 'react';
 import Link from 'next/link';
 import RunnerAvatar from '../RunnerAvatar';
+import '../content-image.css';
 import PostReportForm from './PostReportForm';
 import CommentSection, { errorText } from './CommentSection';
 import { deletePost, likePost, timeAgo, unlikePost } from '../../../lib/postClient';
@@ -53,6 +54,7 @@ export default function PostCard({ post, onChange, onRemove, onExpired }) {
       </div>
     </header>
     <p className="post-text">{post.text}</p>
+    {post.imageUrl && <img className="post-attached-image" src={post.imageUrl} alt="Ảnh đính kèm bài viết" loading="lazy" referrerPolicy="no-referrer" />}
     <div className="post-actions">
       <button type="button" className="post-action" aria-pressed={post.likedByMe} aria-label={`Thích bài của ${name}, ${post.likeCount} lượt thích`} disabled={busy} onClick={toggleLike}>
         <span aria-hidden="true">{post.likedByMe ? '♥' : '♡'}</span> Thích · {post.likeCount}

@@ -65,6 +65,7 @@ const marketplaceListingSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    image: { publicId: String, version: Number },
     images: {
       type: [String],
       default: [],

@@ -26,7 +26,7 @@ app.use(helmet());
 app.use(cors(corsOptions(httpConfig)));
 // HMAC verification must see the original bytes, before express.json consumes the stream.
 app.use('/api/payments/webhooks/sepay', require('./controllers/sepayController').webhookRouter);
-app.use(express.json());
+app.use(require('./middlewares/contentImageBody').usualJson);
 app.use(express.urlencoded({ extended: true }));
 const rateLimit = require('./middlewares/rateLimit');
 app.use('/api/auth', rateLimit(30));
@@ -89,6 +89,15 @@ async function startServer() {
   await clean();
   const expiryTimer = setInterval(clean, 30000);
   expiryTimer.unref();
+  let cleaningImages = false;
+  const imageTimer = setInterval(async () => {
+    if (cleaningImages) return;
+    cleaningImages = true;
+    try { await require('./services/contentImages').cleanupImages(); }
+    catch (error) { console.error('Image maintenance failed:', error.message); }
+    finally { cleaningImages = false; }
+  }, 60_000);
+  imageTimer.unref();
 
   const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`Server is running on port ${PORT}`);

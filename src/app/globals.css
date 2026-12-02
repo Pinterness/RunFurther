@@ -251,3 +251,14 @@ body .birthday-confirmation input[type="checkbox"] { appearance: auto; width: 18
   html:has(.event-mobile-cta) { scroll-padding-bottom: 96px; }
   body:has(.event-mobile-cta) .support-widget { --support-bottom: 88px; }
 }
+
+/* The site preference complements the device's reduced-motion setting. */
+html[data-rf-reduce-motion] { scroll-behavior: auto; }
+html[data-rf-reduce-motion] *,
+html[data-rf-reduce-motion] *::before,
+html[data-rf-reduce-motion] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}

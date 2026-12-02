@@ -1,4 +1,4 @@
-// Bài đăng cộng đồng (P20): chỉ có chữ, vì ảnh đang lưu Buffer trong Atlas Free 512 MB. Tác giả phải có hồ sơ cộng
+// Bài đăng cộng đồng. Tác giả phải có hồ sơ cộng
 // đồng; tắt hồ sơ là xóa hẳn bài (communityService.deleteMine). Super Admin ẩn bài bằng hiddenAt, không xóa, để bản
 // chụp trong báo cáo vẫn đối chiếu được với bài gốc.
 const mongoose = require('mongoose');
@@ -9,6 +9,7 @@ const postSchema = new mongoose.Schema(
   {
     authorId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
     text: { type: String, required: true, trim: true, minlength: 1, maxlength: TEXT_MAX },
+    image: { publicId: String, version: Number },
     likeCount: { type: Number, default: 0, min: 0 },
     // Số bình luận chưa bị ẩn (P27).
     commentCount: { type: Number, default: 0, min: 0 },

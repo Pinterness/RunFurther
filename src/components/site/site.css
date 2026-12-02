@@ -40,8 +40,6 @@ button:disabled { transform: none; box-shadow: none; opacity: .5; }
 .account-initial { display: grid; place-items: center; width: 31px; height: 31px; background: #293b2a; color: white; font-size: 13px; font-weight: 600; border-radius: 3px; }
 .account-name { max-width: 115px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size:12px; }
 .account-trigger:active:not(:disabled) { transform: none; }
-.account-chevron { display: block; width: 20px; height: 20px; flex: 0 0 20px; align-self: center; transform-origin: 50% 50%; transition: transform .2s var(--ease-out); }
-.account-chevron.is-open { transform: rotate(180deg); }
 .account-dropdown { position: absolute; right: 0; top: calc(100% + 12px); min-width: 225px; padding: 10px; border: 1px solid var(--border); border-radius: var(--radius-panel); background: var(--surface); color: var(--foreground); box-shadow: 0 16px 40px #20241e18; animation: menu-enter .2s var(--ease-out) both; }
 .account-dropdown p { font-size:12px; letter-spacing: 1.2px; color: #6b7166; padding: 10px; }
 .account-dropdown a, .account-dropdown button { display: block; width: 100%; text-align: left; border: 0; background: transparent; padding: 11px 10px; font-size: 12px; border-radius: 3px; }
@@ -113,9 +111,8 @@ input::placeholder, textarea::placeholder { color: #69715f; }
   .header-register { display: none; }
   .footer-bottom { margin: 0 48px; }
 }
-/* Menu có 5 mục (thêm "Cộng đồng"): ở 801–900px, chữ 12px cộng tên người dùng dài sẽ tràn ngang, nên chỉ hiện avatar. */
 @media (min-width: 801px) and (max-width: 900px) {
-  .account-name { display: none; }
+  .account-name { max-width: 64px; }
 }
 @media (max-width: 800px) {
   .page, .page-container { padding: 32px 24px 48px; }
@@ -147,7 +144,7 @@ input::placeholder, textarea::placeholder { color: #69715f; }
   .header-login { font-size:12px; gap: 6px; }
   .header-login .link-arrow { display: none; }
   .app-user { gap: 10px; }
-  .account-name { display: none; }
+  .account-name { max-width: clamp(60px, 20vw, 88px); }
   .account-trigger { padding: 4px 8px 4px 4px; }
   .account-dropdown { right: -40px; }
   .footer-grid { grid-template-columns: 1fr 1fr; gap: 25px 20px; }
@@ -193,3 +190,10 @@ input::placeholder, textarea::placeholder { color: #69715f; }
 .header-register:hover,.account-dropdown :is(a,button):hover { transform:none; }
 :where(.button,.button-dark,.button-primary):hover:not(:disabled) { transform:none; box-shadow:0 2px 8px #20241e12; }
 @media(max-width:480px) { .app-header { padding-inline:16px; gap:8px; }.app-user { gap:4px; } }
+
+@media (max-width: 360px) {
+  .app-header { padding-inline: 12px; gap: 4px; }
+  .app-brand { font-size: 20px; }
+  .account-trigger { gap: 4px; padding-inline: 4px; }
+  .account-name { max-width: 40px; }
+}
