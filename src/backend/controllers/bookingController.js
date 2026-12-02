@@ -14,7 +14,7 @@ const { PAYABLE_EVENT_STATUSES } = require('../../lib/eventStatus.cjs');
 const { paymentInstructions, activeBankAccount, sameBankAccount } = require('../services/bankService');
 const { runnerDetails } = require('../services/runnerProfileService');
 const { automaticTransfer } = require('../config/sepay');
-const { cancelBooking } = require('../services/cancellationService');
+const { cancelBooking, previewCancellation } = require('../services/cancellationService');
 const Wallet = require('../models/Wallet');
 
 function bookingTransfer(booking, event) {
@@ -150,5 +150,9 @@ async function cancelMyBooking(req, res, next) {
     res.json({ ...result, wallet: { balance: wallet?.balance ?? 0, lockedBalance: wallet?.lockedBalance ?? 0 } });
   } catch (error) { next(error); }
 }
-module.exports = { createBookingHold, confirmBooking, listMyBookings, getBookingById, cancelMyBooking };
+// Xem trước khi hủy (P24): hộp xác nhận hiện đúng số tiền sẽ hoàn, phần bị khóa, số điểm và hạn hủy.
+async function previewMyCancellation(req, res, next) {
+  try { res.set('Cache-Control', 'no-store').json(await previewCancellation(req.userId, req.params.bookingId)); } catch (error) { next(error); }
+}
+module.exports = { createBookingHold, confirmBooking, listMyBookings, getBookingById, cancelMyBooking, previewMyCancellation };
 

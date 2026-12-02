@@ -9,6 +9,7 @@ import { bannerCaption } from '../../../../lib/imageCredits.cjs';
 import EventForum from '../../../../components/site/posts/EventForum';
 import { eventDescription, shareImageUrl } from '../../../../lib/seo';
 import { API_BASE_URL } from '../../../../lib/apiUrl';
+import { CANCEL_DEADLINE_DAYS, cancelDeadline } from '../../../../lib/cancellationPolicy.cjs';
 
 // Title tab và mô tả trên Google là tên giải. getEvent dùng fetch nên Next gộp với lần gọi của trang (memoization),
 // không gọi API hai lần; giải không tồn tại thì getEvent trả 404 như trang.
@@ -66,6 +67,12 @@ export default async function EventPage({ params }) {
             <li>Mở đăng ký: {formatDateTime(event.dateInfo.registrationStart)}.</li>
             <li>Đóng đăng ký: {formatDateTime(event.dateInfo.registrationEnd)}.</li>
             <li>Ngày chạy: {formatDateTime(event.dateInfo.raceDate)}.</li>
+          </ul>
+          <h2 id="cancellation">Chính sách hủy vé</h2>
+          <ul className="checklist">
+            <li>Tự hủy vé tới {formatDateTime(cancelDeadline(event))} ({CANCEL_DEADLINE_DAYS} ngày trước ngày chạy), hoàn 100% số đã trả vào ví RunFurther. Sau mốc này bạn vẫn nhượng vé được trên marketplace.</li>
+            <li>Vé trả bằng chuyển khoản được hoàn vào phần ví chỉ dùng để mua vé, vì tiền đang ở tài khoản của ban tổ chức.</li>
+            <li>Giải bị hủy thì mọi vé được hoàn 100%, không tính hạn.</li>
           </ul>
           <h2>Race-kit và quyền lợi</h2>
           <p>Thông tin chi tiết về race-kit, huy chương và quyền lợi do ban tổ chức công bố. Vui lòng xác nhận với ban tổ chức trước khi đăng ký.</p>

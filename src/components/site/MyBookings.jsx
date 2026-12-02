@@ -34,7 +34,8 @@ function Summary({ booking, note }) {
 
 // Nhóm "Đang giữ chỗ": đơn chưa thanh toán còn hạn, nút "Tiếp tục thanh toán" mở lại đúng đơn ở bước thanh toán.
 // payments: yêu cầu đối soát của người dùng (loadPaymentReviews), để biết đơn nào đã gửi hoặc bị từ chối.
-export function HoldingBookings({ bookings, payments }) {
+// onCancel(booking): mở hộp hủy giữ chỗ (P24) cho người chọn nhầm cự ly; đơn đã báo chuyển khoản thì không có nút này.
+export function HoldingBookings({ bookings, payments, onCancel }) {
   const { holding } = groupBookings(bookings, useNow(), payments);
   if (!holding.length) return null;
   return <section className="pending-bookings booking-group booking-group-holding" aria-labelledby="holding-bookings-title">
@@ -48,6 +49,7 @@ export function HoldingBookings({ bookings, payments }) {
           <span className="ticket-status">{HOLDING_LABELS[review] || (minutesLeft === null ? 'Chưa cấp vé' : `Chưa cấp vé · còn ${minutesLeft} phút`)}</span>
           {/* Đã gửi đối soát thì chỉ xem lại đơn: màn thanh toán khóa nút trả tiền để không trả hai lần. */}
           {href && <Link className="button-dark" href={href} aria-describedby={'booking-' + booking._id}>{review === 'PENDING' ? 'Xem đơn' : 'Tiếp tục thanh toán'}</Link>}
+          {onCancel && review !== 'PENDING' && <button type="button" className="text-action" onClick={() => onCancel(booking)} aria-describedby={'booking-' + booking._id}>Hủy giữ chỗ</button>}
         </span>
       </div>;
     })}

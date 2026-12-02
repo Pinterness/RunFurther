@@ -640,3 +640,74 @@ describe('Task 5 · Tiền thừa từ SePay: chủ giải bấm nút cộng và
     assert.deepEqual(summary.body.excess, { count: 1, amount: 100000 });
   });
 });
+
+describe('Task 6 · Xem trước số tiền hoàn cho hộp xác nhận, và thông tin hoàn trong Vé của tôi', () => {
+  const preview = (user, bookingId) => request('/bookings/' + bookingId + '/cancel-preview', { as: user });
+
+  it('xem trước vé còn hạn: số tiền hoàn, hạn hủy, và không ghi gì vào ví hay đơn', async () => {
+    const f = await openEvent(), runner = await createUser({ balance: 300000 });
+    const bookingId = await buyWithWallet(runner, f);
+    const result = await preview(runner, bookingId);
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    assert.equal(result.body.kind, 'PAID');
+    assert.equal(result.body.eligible, true);
+    assert.equal(result.body.amount, 100000);
+    assert.equal(result.body.lockedAmount, 0);
+    assert.equal(new Date(result.body.deadline).getTime(), f.event.dateInfo.raceDate.getTime() - 7 * DAY);
+    assert.equal((await walletOf(runner)).balance, 200000);
+    assert.equal((await Booking.findById(bookingId)).status, 'PAID');
+    assert.equal(await Refund.countDocuments({ bookingId }), 0);
+  });
+
+  it('xem trước vé chuyển khoản: báo toàn bộ tiền hoàn sẽ bị khóa', async () => {
+    const f = await openEvent(), runner = await createUser();
+    const result = await preview(runner, await buyWithTransfer(runner, f));
+    assert.deepEqual([result.body.amount, result.body.lockedAmount], [100000, 100000]);
+  });
+
+  it('xem trước khi điểm thưởng đã tiêu: báo số tiền bị trừ, khớp với lúc hủy thật', async () => {
+    const f = await openEvent(), runner = await createUser({ balance: 300000 });
+    const bookingId = await buyWithWallet(runner, f);
+    await RunPoints.updateOne({ userId: runner.id }, { $set: { balance: 0 } });
+    const before = await preview(runner, bookingId);
+    assert.deepEqual([before.body.amount, before.body.pointsShortfallDeducted, before.body.pointsRevoked], [98000, 2000, 0]);
+    const done = await cancel(runner, bookingId);
+    assert.equal(done.body.refund.amount, before.body.amount);
+  });
+
+  it('xem trước vé quá hạn: báo không hủy được, kèm mã lỗi và hạn', async () => {
+    const f = await openEvent({ raceInDays: 5 }), runner = await createUser({ balance: 300000 });
+    const result = await preview(runner, await buyWithWallet(runner, f));
+    assert.equal(result.status, 200);
+    assert.equal(result.body.eligible, false);
+    assert.equal(result.body.code, ERROR_CODES.CANCEL_DEADLINE_PASSED);
+    assert.ok(result.body.deadline);
+  });
+
+  it('xem trước đơn giữ chỗ: hủy được khi chưa báo chuyển khoản, không hủy được sau khi đã báo', async () => {
+    const f = await openEvent(), runner = await createUser();
+    const held = await request('/bookings/hold', { method: 'POST', as: runner, body: { eventId: f.event._id, categoryId: f.category._id, runnerInfo, paymentMethod: 'VIETQR' } });
+    const open = await preview(runner, held.body.booking._id);
+    assert.deepEqual([open.body.kind, open.body.eligible], ['HOLD', true]);
+    await request('/bookings/' + held.body.booking._id + '/confirm', { method: 'POST', as: runner, body: { paymentMethod: 'VIETQR' } });
+    const sent = await preview(runner, held.body.booking._id);
+    assert.deepEqual([sent.body.eligible, sent.body.code], [false, ERROR_CODES.TRANSFER_SUBMITTED]);
+  });
+
+  it('người khác không xem trước được đơn của mình', async () => {
+    const f = await openEvent(), runner = await createUser({ balance: 300000 }), other = await createUser();
+    assert.equal((await preview(other, await buyWithWallet(runner, f))).status, 404);
+  });
+
+  it('Vé của tôi có hạn tự hủy của từng vé và số tiền đã hoàn của vé đã hủy', async () => {
+    const f = await openEvent(), runner = await createUser({ balance: 300000 });
+    const bookingId = await buyWithWallet(runner, f);
+    const before = await request('/registrations/me', { as: runner });
+    assert.equal(new Date(before.body.registrations[0].cancelDeadline).getTime(), f.event.dateInfo.raceDate.getTime() - 7 * DAY);
+    await cancel(runner, bookingId);
+    const after = await request('/registrations/me', { as: runner });
+    const ticket = after.body.registrations.find(item => String(item.payment.bookingId) === String(bookingId));
+    assert.equal(ticket.status, 'CANCELLED');
+    assert.deepEqual([ticket.refund.amount, ticket.refund.lockedAmount, ticket.refund.reason], [100000, 0, 'SELF_CANCEL']);
+  });
+});
