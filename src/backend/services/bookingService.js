@@ -52,6 +52,9 @@ async function completeBooking(bookingId, userId, method, session, bankReference
   if (booking.status === 'PAID') {
     const registration = await Registration.findOne({ 'payment.bookingId': booking._id }).session(session);
     assert(registration, 409, 'Paid booking needs reconciliation.');
+    // Vé đã bán lại qua marketplace thì thuộc người mua (giữ nguyên payment.bookingId của đơn gốc). Người bán gọi lại
+    // xác nhận đơn gốc chỉ biết đơn đã xong, không nhận vé kèm mã QR, email, số điện thoại của người mua.
+    if (String(registration.userId) !== String(userId)) return { booking, registration: null, bibNumber: null, transferred: true, pointsAwarded: 0 };
     return { booking, registration, bibNumber: registration.bibNumber, pointsAwarded: 0 };
   }
   const delayedTransfer = method === 'VIETQR' && bankReference && verifiedPaidAt instanceof Date &&

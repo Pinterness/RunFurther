@@ -348,3 +348,23 @@ describe('Task 6 · Một đơn dữ liệu lệch không làm kẹt việc nh�
     assert.equal(paid.body.code, 'EVENT_UNAVAILABLE');
   });
 });
+
+describe('Task 8 · Người bán vé lại không xem được vé của người mua', () => {
+  it('gọi lại xác nhận đơn gốc sau khi bán vé không trả mã QR, email, số điện thoại của người mua', async () => {
+    const f = await openEvent(), seller = await createUser({ balance: 1000000 }), buyer = await createUser({ balance: 1000000 });
+    const held = await hold(seller, f);
+    const paid = await pay(seller, held.body.booking._id);
+    assert.equal(paid.status, 200);
+    const listing = await request('/marketplace', { method: 'POST', as: seller, body: { listingType: 'BIB_TRANSFER', registrationId: paid.body.registration._id, title: 'Nhượng vé 21K', price: 100000 } });
+    assert.equal(listing.status, 201, JSON.stringify(listing.body));
+    const bought = await request('/marketplace/' + listing.body.listing._id + '/buy', { method: 'POST', as: buyer, body: { newRunnerProfile: { fullName: 'Người mua vé', email: 'nguoimua@test.local', phone: '0911222333', birthday: '1994-03-08', nationality: 'Việt Nam' } } });
+    assert.equal(bought.status, 200, JSON.stringify(bought.body));
+    const ticket = await Registration.findById(paid.body.registration._id).lean();
+    assert.equal(String(ticket.userId), buyer.id);
+
+    const again = await pay(seller, held.body.booking._id);
+    const text = JSON.stringify(again.body);
+    assert.equal(again.body.registration ?? null, null);
+    for (const secret of [ticket.qrToken, 'nguoimua@test.local', '0911222333']) assert.ok(!text.includes(secret), 'lộ ' + secret);
+  });
+});
