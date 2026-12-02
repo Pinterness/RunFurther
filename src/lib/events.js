@@ -9,6 +9,16 @@ export async function getEventPage(query = {}) {
   return response.json();
 }
 export async function getEvents() { return (await getEventPage()).events; }
+// Thành phố đang có giải công khai kèm số giải, cho ô chọn thành phố của bộ lọc. Lỗi thì trả rỗng để trang vẫn hiện.
+export async function getEventCities(query = {}) {
+  try {
+    const response = await fetch(apiUrl + '/events/cities?' + new URLSearchParams(query), { cache: 'no-store' });
+    if (!response.ok) return [];
+    return (await response.json()).cities || [];
+  } catch {
+    return [];
+  }
+}
 // Trang giải gọi getEvent hai lần trong một request (generateMetadata và trang). cache của React gộp thành một lần gọi
 // API cho mỗi request, theo hướng dẫn "Memoizing data requests" trong tài liệu metadata của Next.
 export const getEvent = cache(async function getEvent(slug) {
