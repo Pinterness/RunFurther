@@ -7,6 +7,7 @@ const RunPoints = require('../models/RunPoints');
 const PaymentRequest = require('../models/PaymentRequest');
 const { processPayment } = require('./walletService');
 const transaction = require('./transaction');
+const BibCounter = require('../models/BibCounter');
 const { assert } = require('../lib/errors');
 
 async function expireBookings({ userId, eventId, bookingId } = {}) {
@@ -21,6 +22,17 @@ async function expireBookings({ userId, eventId, bookingId } = {}) {
       assert(category, 409, 'Inconsistent held quota; reconciliation required.');
     });
   }
+}
+// Số BIB ngắn, theo thứ tự trong từng cự ly: 21K-0001, 21K-0002... Vé cấp trước P23 giữ BIB cũ.
+// Số đã bị dùng (ban tổ chức sửa tay, đổi mã cự ly) thì lấy số kế tiếp, để không vướng index unique_bib_per_event.
+async function nextBibNumber(category, session) {
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const counter = await BibCounter.findOneAndUpdate({ eventId: category.eventId, categoryId: category._id },
+      { $inc: { seq: 1 } }, { session, new: true, upsert: true });
+    const bibNumber = category.code.slice(0, 12) + '-' + String(counter.seq).padStart(4, '0');
+    if (!await Registration.exists({ eventId: category.eventId, bibNumber }).session(session)) return bibNumber;
+  }
+  assert(false, 409, 'Chưa cấp được số BIB. Vui lòng thử thanh toán lại.');
 }
 async function completeBooking(bookingId, userId, method, session, bankReference, verifiedPaidAt) {
   const booking = await Booking.findOne({ _id: bookingId, userId }).session(session);
@@ -64,7 +76,7 @@ async function completeBooking(bookingId, userId, method, session, bankReference
   }, { session, upsert: true });
   const category = await EventCategory.findOneAndUpdate({ _id: booking.categoryId, eventId: booking.eventId, quotaHold: { $gte: 1 } }, { $inc: { quotaHold: -1, quotaSold: 1 } }, { session, new: true });
   assert(category, 409, 'Inconsistent category quota.');
-  const bibNumber = category.code.slice(0, 12) + '-' + booking._id.toString().slice(-16).toUpperCase();
+  const bibNumber = await nextBibNumber(category, session);
   const [registration] = await Registration.create([{
     userId, eventId: booking.eventId, categoryId: booking.categoryId, bibNumber,
     qrToken: 'RF-' + crypto.randomBytes(24).toString('hex'), status: 'CONFIRMED',

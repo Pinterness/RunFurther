@@ -93,3 +93,46 @@ describe('Task 1 · Một tài khoản không giữ chỗ hai lần cùng giải
     assert.equal((await hold(runner, f)).status, 201);
   });
 });
+
+describe('Task 2 · BIB ngắn, cấp theo thứ tự trong từng cự ly', () => {
+  // Mỗi người chạy một tài khoản riêng, vì một tài khoản chỉ có một vé mỗi giải (task 1).
+  async function ticket(f, category = f.category) {
+    const runner = await createUser({ balance: 1000000 });
+    const held = await request('/bookings/hold', { method: 'POST', as: runner, body: { eventId: f.event._id, categoryId: category._id, runnerInfo, paymentMethod: 'WALLET' } });
+    assert.equal(held.status, 201, JSON.stringify(held.body));
+    return { runner, bookingId: held.body.booking._id };
+  }
+
+  it('vé đầu tiên của cự ly 21K có BIB 21K-0001, rồi 21K-0002', async () => {
+    const f = await openEvent();
+    const first = await ticket(f), second = await ticket(f);
+    assert.equal((await pay(first.runner, first.bookingId)).body.bibNumber, '21K-0001');
+    assert.equal((await pay(second.runner, second.bookingId)).body.bibNumber, '21K-0002');
+  });
+
+  it('mỗi cự ly đếm riêng', async () => {
+    const f = await openEvent();
+    const fiveK = await EventCategory.create({ eventId: f.event._id, code: '5K', name: 'Chạy vui', distance: 5, price: 100000, quotaTotal: 10 });
+    const half = await ticket(f), fun = await ticket(f, fiveK);
+    assert.equal((await pay(half.runner, half.bookingId)).body.bibNumber, '21K-0001');
+    assert.equal((await pay(fun.runner, fun.bookingId)).body.bibNumber, '5K-0001');
+  });
+
+  it('20 lượt thanh toán cùng lúc cho ra 20 BIB khác nhau và liên tiếp', async () => {
+    const f = await openEvent();
+    const holds = [];
+    for (let i = 0; i < 20; i++) holds.push(await ticket(f));
+    const paid = await Promise.all(holds.map(item => pay(item.runner, item.bookingId)));
+    assert.ok(paid.every(item => item.status === 200), JSON.stringify(paid.map(item => item.status)));
+    const bibs = paid.map(item => item.body.bibNumber).sort();
+    assert.deepEqual(bibs, Array.from({ length: 20 }, (_, i) => '21K-' + String(i + 1).padStart(4, '0')));
+  });
+
+  it('BIB đã bị ban tổ chức dùng tay thì bỏ qua số đó', async () => {
+    const f = await openEvent();
+    const first = await ticket(f), second = await ticket(f);
+    const issued = await pay(first.runner, first.bookingId);
+    await Registration.updateOne({ bibNumber: issued.body.bibNumber, eventId: f.event._id }, { $set: { bibNumber: '21K-0002' } });
+    assert.equal((await pay(second.runner, second.bookingId)).body.bibNumber, '21K-0003');
+  });
+});
