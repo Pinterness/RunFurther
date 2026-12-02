@@ -10,6 +10,7 @@ const errorCodes = require('../lib/errorCodes');
 const { EVENT_STATUSES, canChangeEventStatus, nextEventStatuses } = require('../../lib/eventStatus.cjs');
 const { bankSettingsPatch, listBanks } = require('../services/bankService');
 const { validateImages } = require('./imageController');
+const cancellation = require('../services/cancellationService');
 function pick(body, keys) { return Object.fromEntries(keys.filter(key => body[key] !== undefined).map(key => [key, body[key]])); }
 function validateDates(dates) {
   const { registrationStart, registrationEnd, raceDate } = dates;
@@ -117,5 +118,14 @@ async function saveResult(req, res, next) {
     res.json({ registration });
   } catch (error) { next(error); }
 }
-module.exports = { createEvent, updateEvent, saveCategory, listRunners, saveResult };
+// Giải đã hủy: hoàn tiền mọi vé đã trả (P24). Chủ giải gọi qua /api/admin/events/:eventId, Super Admin qua
+// /api/admin/platform/events/:eventId. requireEventAdmin chặn Super Admin vận hành giải, nhưng hoàn tiền chỉ trả tiền
+// về cho người chạy, nên Super Admin được làm thay khi chủ giải không xử lý.
+async function refundAll(req, res, next) {
+  try { res.json(await cancellation.refundCancelledEvent(req.params.eventId, req.userId)); } catch (error) { next(error); }
+}
+async function refundSummary(req, res, next) {
+  try { res.json(await cancellation.refundSummary(req.params.eventId)); } catch (error) { next(error); }
+}
+module.exports = { createEvent, updateEvent, saveCategory, listRunners, saveResult, refundAll, refundSummary };
 

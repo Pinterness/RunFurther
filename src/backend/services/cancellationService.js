@@ -16,8 +16,10 @@ const RunPoints = require('../models/RunPoints');
 const Refund = require('../models/Refund');
 const transaction = require('./transaction');
 const { changeBalance } = require('./walletService');
-const { assert } = require('../lib/errors');
+const { assert, httpError } = require('../lib/errors');
 const ERROR_CODES = require('../lib/errorCodes');
+const MarketplaceListing = require('../models/MarketplaceListing');
+const { isConnectionError } = require('./bookingService');
 
 const DAY_MS = 86400000;
 const CANCEL_DEADLINE_DAYS = 7;
@@ -142,4 +144,72 @@ async function cancelBooking(userId, bookingId) {
   });
 }
 
-module.exports = { cancelBooking, refundPaidBooking, lockEventForRefund, cancelDeadline, CANCEL_DEADLINE_DAYS };
+// Hoàn một đơn của giải đã hủy, trong transaction riêng: đơn lỗi không kéo các đơn khác quay lui.
+// Trả 'refunded', hoặc 'already' khi đơn đã được hoàn (tự hủy trước đó, hoặc một lượt bấm khác vừa hoàn xong).
+async function refundOneOfCancelledEvent(bookingId, actorId) {
+  return transaction(async session => {
+    const booking = await Booking.findById(bookingId).session(session);
+    const event = await lockEventForRefund(booking.eventId, session);
+    assert(event.status === 'CANCELLED', 409, 'Giải chưa bị hủy.', ERROR_CODES.EVENT_NOT_CANCELLED);
+    if (booking.status !== 'PAID') return 'already';
+    const registration = await Registration.findOne({ 'payment.bookingId': booking._id }).session(session);
+    if (!registration || ['CANCELLED', 'TRANSFERRED'].includes(registration.status)) {
+      throw httpError(409, 'Đơn đã trả nhưng vé không còn hiệu lực, cần đối soát tay.', ERROR_CODES.REFUND_NEEDS_REVIEW);
+    }
+    // Vé đang rao bán: gỡ tin rao vì vé sắp bị hủy; người bán vẫn đang giữ vé nên nhận tiền hoàn.
+    if (registration.status === 'PENDING_TRANSFER') {
+      await MarketplaceListing.updateMany({ registrationId: registration._id, status: 'ACTIVE' }, { $set: { status: 'CANCELLED' } }, { session });
+    }
+    await refundPaidBooking({ booking, registration, reason: 'EVENT_CANCELLED', actorId }, session);
+    return 'refunded';
+  });
+}
+
+/**
+ * Hoàn tiền mọi vé đã trả của một giải đã hủy (nút "Hoàn tiền cho tất cả"). Duyệt từng lô 100 đơn theo _id; chạy lại
+ * bao nhiêu lần cũng được, vì mỗi đơn chỉ hoàn một lần.
+ * @param {string} eventId Giải đã hủy.
+ * @param {string} actorId Chủ giải hoặc Super Admin bấm nút.
+ * @returns {Promise<{ refunded: number, alreadyRefunded: number, failed: Array<{ bookingId: string, code: string, message: string }> }>}
+ */
+async function refundCancelledEvent(eventId, actorId) {
+  assert(mongoose.isObjectIdOrHexString(eventId), 404, 'Không tìm thấy giải.');
+  const event = await Event.findById(eventId).select('status').lean();
+  assert(event, 404, 'Không tìm thấy giải.');
+  assert(event.status === 'CANCELLED', 409, 'Chỉ hoàn tất cả khi giải đã bị hủy.', ERROR_CODES.EVENT_NOT_CANCELLED);
+  const report = { refunded: 0, alreadyRefunded: await Refund.countDocuments({ eventId }), failed: [] };
+  let lastId = null;
+  for (;;) {
+    const batch = await Booking.find({ eventId, status: 'PAID', ...(lastId ? { _id: { $gt: lastId } } : {}) })
+      .sort({ _id: 1 }).limit(100).select('_id').lean();
+    if (!batch.length) break;
+    for (const { _id } of batch) {
+      try {
+        const outcome = await refundOneOfCancelledEvent(_id, actorId);
+        report[outcome === 'refunded' ? 'refunded' : 'alreadyRefunded'] += 1;
+      } catch (error) {
+        // Mất kết nối DB thì dừng để người bấm thử lại; lỗi của một đơn chỉ ghi lại để đối soát tay.
+        if (isConnectionError(error)) throw error;
+        report.failed.push({ bookingId: String(_id), code: error.code || 'REFUND_FAILED', message: error.message });
+      }
+    }
+    lastId = batch.at(-1)._id;
+  }
+  return report;
+}
+
+// Số vé chờ hoàn và đã hoàn của một giải, cho nút "Hoàn tiền cho tất cả (N vé)" và bảng đối soát.
+async function refundSummary(eventId) {
+  assert(mongoose.isObjectIdOrHexString(eventId), 404, 'Không tìm thấy giải.');
+  const id = new mongoose.Types.ObjectId(String(eventId));
+  const [pending] = await Booking.aggregate([{ $match: { eventId: id, status: 'PAID' } },
+    { $group: { _id: null, count: { $sum: 1 }, amount: { $sum: '$finalAmount' } } }]);
+  const [refunded] = await Refund.aggregate([{ $match: { eventId: id } }, { $group: { _id: null, count: { $sum: 1 }, amount: { $sum: '$amount' },
+    organizerOwes: { $sum: { $cond: [{ $eq: ['$settlement', 'OWED'] }, '$organizerOwes', 0] } } } }]);
+  return {
+    pending: { count: pending?.count ?? 0, amount: pending?.amount ?? 0 },
+    refunded: { count: refunded?.count ?? 0, amount: refunded?.amount ?? 0, organizerOwes: refunded?.organizerOwes ?? 0 },
+  };
+}
+
+module.exports = { cancelBooking, refundPaidBooking, refundCancelledEvent, refundSummary, lockEventForRefund, cancelDeadline, CANCEL_DEADLINE_DAYS };

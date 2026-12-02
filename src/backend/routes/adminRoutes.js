@@ -41,6 +41,10 @@ router.post('/events/:eventId/categories', verifyUserToken, requireEventAdmin, m
 router.patch('/events/:eventId/categories/:categoryId', verifyUserToken, requireEventAdmin, management.saveCategory);
 router.get('/events/:eventId/registrations', verifyUserToken, requireEventAdmin, management.listRunners);
 router.put('/events/:eventId/registrations/:registrationId/result', verifyUserToken, requireEventAdmin, management.saveResult);
+router.get('/events/:eventId/refunds/summary', verifyUserToken, requireEventAdmin, management.refundSummary);
+router.post('/events/:eventId/refund-all', verifyUserToken, requireEventAdmin, management.refundAll);
+router.get('/platform/events/:eventId/refunds/summary', verifyUserToken, requireSuperAdmin, management.refundSummary);
+router.post('/platform/events/:eventId/refund-all', verifyUserToken, requireSuperAdmin, management.refundAll);
 const { listPayments, reviewPayment } = require('../controllers/paymentController');
 router.get('/events/:eventId/payments', verifyUserToken, requireEventAdmin, listPayments);
 router.post('/events/:eventId/payments/:paymentId/review', verifyUserToken, requireEventAdmin, reviewPayment);

@@ -141,5 +141,5 @@ async function completeBooking(bookingId, userId, method, session, bankReference
   }
   return { booking, registration, bibNumber, pointsAwarded };
 }
-module.exports = { expireBookings, completeBooking, ACTIVE_TICKET_STATUSES };
+module.exports = { expireBookings, completeBooking, isConnectionError, ACTIVE_TICKET_STATUSES };
 
