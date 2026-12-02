@@ -76,7 +76,7 @@ const SUPPORT_KNOWLEDGE = [
     id: 'results', title: 'Kết quả thi đấu',
     terms: ['kết quả', 'bảng xếp hạng', 'thành tích', 'chip time', 'gun time', 'huy chương'],
     answer: 'Mở trang giải rồi vào Kết quả để xem bảng xếp hạng khi ban tổ chức đã nhập thời gian hợp lệ. Thành tích cá nhân trong Tài khoản chỉ tính các vé có kết quả chip time hợp lệ; việc mua vé không tự tạo thành tích. Thông tin huy chương/race kit thực tế phải theo công bố của từng giải, không theo mô hình minh họa trên landing.',
-    sources: [{ title: 'Chọn giải để xem kết quả', url: '/events' }, { title: 'Tài khoản', url: '/account' }],
+    sources: [{ title: 'Chọn giải để xem kết quả', url: '/events?finished=include' }, { title: 'Tài khoản', url: '/account' }],
     suggestions: ['Có giải nào sắp diễn ra?', 'Kiểm tra vé của tôi'],
   },
 ];

@@ -540,8 +540,9 @@ test('Achievements count verified results, not purchased tickets', async () => {
     makeEvent('Completed race', 1, 'COMPLETED'),
   ]);
   const path = '/events?search=' + encodeURIComponent(prefix);
-  const oldList = await api(path + '&limit=3');
-  assert.ok(oldList.events.every(event => new Date(event.dateInfo.raceDate).getTime() < now));
+  // Không lọc thì DB có đủ giải cũ; từ P31 giải đã qua xếp sau giải sắp chạy nên lấy cả danh sách để thấy chúng.
+  const oldList = await api(path + '&finished=include&limit=20');
+  assert.ok(oldList.events.some(event => new Date(event.dateInfo.raceDate).getTime() < now));
   const first = await api(path + '&upcoming=true&limit=3');
   assert.equal(first.status, 200); assert.equal(first.pagination.total, 5); assert.equal(first.pagination.totalPages, 2);
   assert.equal(first.events[0]._id, String(f.event._id)); assert.equal(first.events[0].price, 100000);
