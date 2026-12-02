@@ -28,7 +28,7 @@ const base = process.env.WEB_TEST_URL || 'http://localhost:3000';
     }, { imageUrl });
     let role = 'CHECKIN', active = true, posted = [], lookups = 0, decision = null;
     const race = { _id: 'event-1', name: 'Staff test race', slug: 'staff-fixture', status: 'REGISTRATION_OPEN', dateInfo: { raceDate: '2030-10-01' } };
-    const runner = { _id: 'reg-1', bibNumber: '21K-001', status: 'CONFIRMED', runnerProfile: { fullName: 'Runner One', phone: '0900000001' }, categoryId: { name: '21 km' }, logistics: { shirtSize: 'M', hasCheckedIn: false, raceKitIssued: false } };
+    const runner = { _id: 'reg-1', bibNumber: '21K-001', status: 'CONFIRMED', runnerProfile: { fullName: 'Runner One', phone: '09••••••01' }, categoryId: { name: '21 km' }, logistics: { shirtSize: 'M', hasCheckedIn: false, raceKitIssued: false } };
     await page.route('**/api/**', async route => {
       const request = route.request(), path = new URL(request.url()).pathname.replace(/^\/api/, '');
       const reply = (json, status = 200) => route.fulfill({ json, status });
@@ -44,7 +44,7 @@ const base = process.env.WEB_TEST_URL || 'http://localhost:3000';
         lookups++; assert.equal(request.headers()['x-login-code'], 'FIXTURE');
         const url = new URL(request.url());
         if (url.searchParams.get('mode') === 'qr') { assert.equal(url.searchParams.get('q'), qr); return reply({ runners: [runner], hasMore: false }); }
-        return reply({ runners: [runner, { ...runner, _id: 'reg-2', bibNumber: '21K-002', runnerProfile: { fullName: 'Runner Two', phone: '0900000002' } }], hasMore: false });
+        return reply({ runners: [runner, { ...runner, _id: 'reg-2', bibNumber: '21K-002', runnerProfile: { fullName: 'Runner Two', phone: '09••••••02' } }], hasMore: false });
       }
       if (path.endsWith('/checkin') || path.endsWith('/race-kit')) {
         posted.push({ path, body: request.postDataJSON() }); await new Promise(resolve => setTimeout(resolve, 150));
