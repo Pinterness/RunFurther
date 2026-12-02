@@ -94,7 +94,9 @@ async function loadPeople(userIds) {
   return new Map(users.map(user => [String(user._id), {
     displayName: user.fullName,
     avatarTheme: user.avatarTheme ?? 'forest',
-    avatarUrl: avatarUrlOf(user.avatar),
+    // Ảnh chỉ hiện cho người khác khi chủ ảnh đang bật hồ sơ cộng đồng (lời hứa ở văn bản đồng ý profile-v2 và màn tải
+    // ảnh); không có hồ sơ thì giao diện vẽ chữ viết tắt.
+    avatarUrl: handles.has(String(user._id)) ? avatarUrlOf(user.avatar) : null,
     handle: handles.get(String(user._id)) ?? null,
   }]));
 }

@@ -53,7 +53,20 @@ function request(apiPath, { method = 'GET', body, as } = {}) {
 }
 const askSignature = (user, body = {}) => request('/auth/me/avatar/signature', { method: 'POST', body, as: user });
 
-before(() => harness.start());
+// Chặn mặc định mọi request tới api.cloudinary.com (kể cả lần dọn ảnh mồ côi chạy ngầm khi chọn hình có sẵn hay xóa
+// ảnh): trả "not found" giả, không bao giờ ra mạng. Từng test muốn phản hồi khác thì dùng withFakeCloudinary.
+const strayCloudinaryCalls = [];
+before(async () => {
+  await harness.start();
+  const harnessFetch = global.fetch;
+  global.fetch = async (input, options = {}) => {
+    if (String(input).startsWith('https://api.cloudinary.com/')) {
+      strayCloudinaryCalls.push(String(input));
+      return Response.json({ result: 'not found' });
+    }
+    return harnessFetch(input, options);
+  };
+});
 after(() => harness.stop());
 
 test('tài khoản mới chưa có ảnh: avatar là null, /auth/me trả avatarUrl null', async () => {
@@ -398,17 +411,47 @@ test('Cloudinary lỗi thì trả 502 rõ ràng, không âm thầm xóa trườn
   }
 });
 
-test('xóa hình có sẵn hay khi chưa có ảnh thì không gọi Cloudinary', async () => {
+// Sửa sau code-review: trình duyệt ghi lên mã ảnh cố định trước bước xác nhận, nên nếu xác nhận hỏng (mạng đứt, đóng
+// tab) thì ảnh nằm trên Cloudinary mà DB vẫn null. Vì vậy khi DB không có ảnh tự tải, server vẫn thử xóa mã ảnh cố
+// định; lần dọn này không bắt buộc thành công, để xóa hay chọn hình có sẵn vẫn chạy khi Cloudinary lỗi hay chưa cấu hình.
+test('DB không có ảnh tự tải: xóa hay chọn hình có sẵn vẫn dọn ảnh mồ côi ở mã ảnh cố định, lỗi Cloudinary không chặn', async () => {
+  const orphan = await createUser({ dob: ADULT_DOB }); // đã tải lên Cloudinary nhưng bước xác nhận chưa từng chạy
+  let res;
+  const calls = await withFakeCloudinary({ result: 'ok' }, async () => { res = await removeAvatar(orphan); });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.user.avatarUrl, null);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].form.public_id, `dev/avatars/${orphan.id}`);
+  assert.equal(calls[0].form.invalidate, 'true');
+
   const withPreset = await createUser({ dob: ADULT_DOB });
   await request('/auth/me/avatar/preset', { method: 'PUT', body: { presetId: AVATAR_PRESETS[0].id }, as: withPreset });
-  const empty = await createUser({ dob: ADULT_DOB });
-  const results = [];
-  const calls = await withFakeCloudinary({ result: 'ok' }, async () => {
-    results.push(await removeAvatar(withPreset), await removeAvatar(empty));
-  });
-  assert.equal(calls.length, 0);
-  for (const res of results) { assert.equal(res.status, 200); assert.equal(res.body.user.avatarUrl, null); }
+  const presetCalls = await withFakeCloudinary(() => new Response('loi', { status: 500 }), async () => { res = await removeAvatar(withPreset); });
+  assert.equal(presetCalls.length, 1);
+  assert.equal(res.status, 200, 'lần dọn mồ côi lỗi không được chặn việc xóa hình có sẵn');
   assert.equal((await User.findById(withPreset.id).lean()).avatar, null);
+
+  // Chưa cấu hình Cloudinary: vẫn chọn được hình có sẵn khi không có ảnh tự tải.
+  const saved = process.env.CLOUDINARY_API_SECRET;
+  delete process.env.CLOUDINARY_API_SECRET;
+  try {
+    const chosen = await request('/auth/me/avatar/preset', { method: 'PUT', body: { presetId: AVATAR_PRESETS[3].id }, as: orphan });
+    assert.equal(chosen.status, 200);
+  } finally { process.env.CLOUDINARY_API_SECRET = saved; }
+});
+
+test('chưa cấu hình Cloudinary mà đang có ảnh tự tải: báo chưa xóa được ảnh, không bảo "vẫn chọn được hình có sẵn"', async () => {
+  const user = await userWithUpload();
+  const saved = process.env.CLOUDINARY_API_SECRET;
+  delete process.env.CLOUDINARY_API_SECRET;
+  try {
+    const res = await request('/auth/me/avatar/preset', { method: 'PUT', body: { presetId: AVATAR_PRESETS[0].id }, as: user });
+    assert.equal(res.status, 503);
+    assert.equal(res.body.code, 'AVATAR_DELETE_FAILED');
+    assert.doesNotMatch(res.body.message, /vẫn chọn được hình có sẵn/);
+    assert.match(res.body.message, /chưa xóa được ảnh/i);
+  } finally { process.env.CLOUDINARY_API_SECRET = saved; }
+  assert.equal((await User.findById(user.id).lean()).avatar.kind, 'upload');
 });
 
 test('đang có ảnh tự tải mà chọn hình có sẵn thì ảnh cũ trên Cloudinary bị xóa trước', async () => {
@@ -510,6 +553,7 @@ test('Cloudinary lỗi khi Super Admin gỡ thì 502, ảnh và nhật ký gỡ 
 // ---------- Task 6: mọi nơi hiện người dùng đều trả avatarUrl ----------
 
 const { createChatFixtures } = require('../helpers/chatFixtures');
+const { createProfileWithHandle } = require('../../src/backend/services/communityHandle');
 const { avatarDeliveryUrl } = require('../../src/backend/services/cloudinary');
 const { PROFILE_CONSENT, CONSENT_HISTORY } = require('../../src/lib/communityConsent.cjs');
 const { member } = createChatFixtures(harness);
@@ -577,4 +621,19 @@ test('văn bản đồng ý hồ sơ mới (profile-v2) nêu ảnh đại diện
   assert.ok(v1, 'profile-v1 vẫn còn trong lịch sử');
   assert.match(v1.text, /màu avatar/);
   assert.deepEqual(CONSENT_HISTORY.map(c => c.version), ['profile-v1', 'chat-v1', 'profile-v2']);
+});
+
+test('người không có hồ sơ cộng đồng: người khác trong chat không thấy ảnh đại diện của họ (đúng lời hứa ở profile-v2)', async () => {
+  const noProfile = await member({ profile: false, fullName: 'Chưa Bật Hồ Sơ' });
+  const friend = await member({ fullName: 'Bạn Có Hồ Sơ' });
+  await User.updateOne({ _id: noProfile.id }, { $set: { avatar: { kind: 'upload', publicId: `dev/avatars/${noProfile.id}`, version: 1733500000, updatedAt: new Date() } } });
+  const invited = await request('/chat/invites', { method: 'POST', as: noProfile, body: { handle: friend.handle, text: 'chào', clientMessageId: crypto.randomUUID() } });
+  assert.equal(invited.status, 201);
+  const seen = peopleNamed((await request('/chat/conversations?box=invites', { as: friend })).body, 'Chưa Bật Hồ Sơ');
+  assert.ok(seen.length > 0);
+  for (const item of seen) assert.equal(item.avatarUrl, null);
+  // Bật hồ sơ rồi thì ảnh mới hiện.
+  await createProfileWithHandle({ userId: noProfile.id, consentAt: new Date(), consentVersion: 'profile-v2' }, 'Chưa Bật Hồ Sơ');
+  const after = peopleNamed((await request('/chat/conversations?box=invites', { as: friend })).body, 'Chưa Bật Hồ Sơ');
+  for (const item of after) assert.equal(item.avatarUrl, avatarDeliveryUrl(`dev/avatars/${noProfile.id}`, 1733500000));
 });

@@ -66,8 +66,8 @@ function sendToCloudinary({ uploadUrl, fields }, blob, onProgress) {
 
 /**
  * @param {{ user: object, birthday?: string, theme: string, onThemeChange: Function, onUserChange: Function }} props
- *   `user`: tài khoản từ /auth/me (có avatarUrl, avatar, avatarGuardianAckAt); `birthday`: ngày sinh 'YYYY-MM-DD' trong
- *   hồ sơ; `theme`/`onThemeChange`: màu nền đang chọn trong form (lưu cùng nút "Lưu hồ sơ"); `onUserChange`: nhận user mới
+ *   `user`: tài khoản từ /auth/me (có avatarUrl, avatar, avatarGuardianAckAt); `birthday`: ngày sinh 'YYYY-MM-DD' ĐÃ LƯU
+ *   trong hồ sơ (không phải ô đang gõ dở), vì server xét ngày sinh đã lưu; `theme`/`onThemeChange`: màu nền đang chọn trong form (lưu cùng nút "Lưu hồ sơ"); `onUserChange`: nhận user mới
  *   sau mỗi lần đổi ảnh.
  */
 export default function AvatarEditor({ user, birthday, theme, onThemeChange, onUserChange }) {
@@ -75,11 +75,14 @@ export default function AvatarEditor({ user, birthday, theme, onThemeChange, onU
   // pending: ảnh đã chọn và thu nhỏ, đang chờ bấm "Tải ảnh lên".
   const [pending, setPending] = useState(null), [progress, setProgress] = useState(null), [busy, setBusy] = useState('');
   const [status, setStatus] = useState(''), [error, setError] = useState(''), [confirmingDelete, setConfirmingDelete] = useState(false);
-  const [guardianAck, setGuardianAck] = useState(false);
+  const [guardianAck, setGuardianAck] = useState(false), [forceGuardian, setForceGuardian] = useState(false);
+  // Ảnh đã lên Cloudinary nhưng bước xác nhận với server hỏng: bỏ ảnh thì phải xóa luôn bản tải dở đó.
+  const [unconfirmed, setUnconfirmed] = useState(false);
 
   const age = ageOn(birthday || '');
-  // Giống server: chưa khai ngày sinh cũng coi là dưới 16 tuổi.
-  const needsGuardian = !user.avatarGuardianAckAt && !(age >= GUARDIAN_AGE);
+  // Giống server: chưa khai ngày sinh cũng coi là dưới 16 tuổi. Server đòi xác nhận (400) thì luôn hiện ô tick.
+  const missingBirthday = !Number.isFinite(age);
+  const needsGuardian = !user.avatarGuardianAckAt && (forceGuardian || !(age >= GUARDIAN_AGE));
   const kind = user.avatar?.kind ?? null;
   const uploading = progress !== null;
 
@@ -110,17 +113,33 @@ export default function AvatarEditor({ user, birthday, theme, onThemeChange, onU
 
   async function upload() {
     if (!pending) return;
+    if (needsGuardian && !guardianAck) return;
     setBusy('upload'); setProgress(0); report('Đang tải ảnh lên...');
     try {
-      const ticket = await api('/auth/me/avatar/signature', { method: 'POST', body: JSON.stringify(needsGuardian ? { guardianAck: true } : {}) });
+      // Chỉ gửi đúng trạng thái ô tick lúc bấm, không tự gửi true.
+      const ticket = await api('/auth/me/avatar/signature', { method: 'POST', body: JSON.stringify(needsGuardian ? { guardianAck } : {}) });
       const result = await sendToCloudinary(ticket, pending.blob, setProgress);
+      setUnconfirmed(true);
       const data = await api('/auth/me/avatar', { method: 'PUT', body: JSON.stringify({ public_id: result.public_id, version: result.version, signature: result.signature }) });
       onUserChange(data.user);
-      setPending(null);
+      setPending(null); setUnconfirmed(false);
       report('Đã cập nhật ảnh đại diện.');
     } catch (failure) {
+      if (failure.code === 'AVATAR_GUARDIAN_REQUIRED') setForceGuardian(true);
       report(failure.message || MESSAGES.network, true);
     } finally { setBusy(''); setProgress(null); }
+  }
+
+  /** Bỏ ảnh đang xem trước. Nếu ảnh đã lên Cloudinary mà chưa xác nhận được, xóa luôn bản tải dở (server dọn mã ảnh cố định). */
+  async function discard() {
+    if (!unconfirmed) { setPending(null); report('Đã bỏ ảnh vừa chọn.'); return; }
+    setBusy('delete'); report('');
+    try {
+      const data = await api('/auth/me/avatar', { method: 'DELETE' });
+      onUserChange(data.user);
+      setPending(null); setUnconfirmed(false);
+      report('Đã bỏ ảnh và xóa bản đã tải dở trên máy chủ ảnh.');
+    } catch (failure) { report(failure.message, true); } finally { setBusy(''); }
   }
 
   async function removePhoto() {
@@ -159,7 +178,9 @@ export default function AvatarEditor({ user, birthday, theme, onThemeChange, onU
     <h3 id="avatar-editor-heading">Ảnh đại diện</h3>
 
     {needsGuardian && <div className="avatar-guardian">
-      <p>Bạn chưa đủ 16 tuổi. Bạn có thể dùng hình minh họa bên dưới thay cho ảnh mặt thật.</p>
+      <p>{missingBirthday
+        ? 'Hồ sơ chưa có ngày sinh đã lưu, nên RunFurther tạm coi bạn như người dưới 16 tuổi. Hãy thêm ngày sinh rồi bấm "Lưu hồ sơ"; nếu bạn dưới 16 tuổi, bạn có thể dùng hình minh họa bên dưới thay cho ảnh mặt thật.'
+        : 'Bạn chưa đủ 16 tuổi. Bạn có thể dùng hình minh họa bên dưới thay cho ảnh mặt thật.'}</p>
       <label><input type="checkbox" checked={guardianAck} onChange={event => setGuardianAck(event.target.checked)} /> Bố mẹ đã biết mình đổi ảnh đại diện</label>
     </div>}
 
@@ -167,8 +188,8 @@ export default function AvatarEditor({ user, birthday, theme, onThemeChange, onU
     <div className="avatar-actions">
       {pending
         ? <>
-          <button type="button" className="button-primary" disabled={Boolean(busy)} onClick={upload}>{busy === 'upload' ? 'Đang tải lên...' : 'Tải ảnh lên'}</button>
-          <button type="button" className="quiet-button" disabled={Boolean(busy)} onClick={() => { setPending(null); report('Đã bỏ ảnh vừa chọn.'); }}>Bỏ ảnh này</button>
+          <button type="button" className="button-primary" disabled={Boolean(busy) || (needsGuardian && !guardianAck)} onClick={upload}>{busy === 'upload' ? 'Đang tải lên...' : 'Tải ảnh lên'}</button>
+          <button type="button" className="quiet-button" disabled={Boolean(busy)} onClick={discard}>{busy === 'delete' ? 'Đang xóa bản tải dở...' : 'Bỏ ảnh này'}</button>
         </>
         : <>
           <button type="button" className="button-primary" disabled={Boolean(busy) || (needsGuardian && !guardianAck)} onClick={() => inputRef.current?.click()}>

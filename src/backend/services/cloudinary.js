@@ -110,15 +110,21 @@ const DESTROY_TIMEOUT_MS = 10_000;
  * bản đã phát qua CDN vẫn mở được dù ảnh gốc đã xóa. "not found" coi như đã xóa. Lỗi nào khác cũng ném 502, để nơi
  * gọi không đổi DB khi ảnh vẫn còn trên Cloudinary.
  * @param {string} publicId Mã ảnh.
+ * @param {{ timeoutMs?: number }} [options] Thời gian chờ tối đa.
  */
-async function destroyImage(publicId) {
-  const { cloudName, apiKey, apiSecret } = cloudinaryConfig();
+async function destroyImage(publicId, { timeoutMs = DESTROY_TIMEOUT_MS } = {}) {
+  let config;
+  try { config = cloudinaryConfig(); } catch {
+    // Câu báo của cloudinaryConfig ("vẫn chọn được hình có sẵn") sai ở đây: chính việc đổi hay xóa ảnh đang bị chặn.
+    throw httpError(503, 'Máy chủ ảnh đang tạm tắt nên chưa xóa được ảnh. Ảnh đại diện vẫn giữ nguyên, vui lòng thử lại sau.', errorCodes.AVATAR_DELETE_FAILED);
+  }
+  const { cloudName, apiKey, apiSecret } = config;
   const params = { public_id: publicId, invalidate: 'true', timestamp: Math.floor(Date.now() / 1000) };
   const body = new URLSearchParams({ ...params, api_key: apiKey, signature: signParams(params, apiSecret) });
   let result;
   try {
     const response = await fetch(`https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudName)}/image/destroy`, {
-      method: 'POST', body, signal: AbortSignal.timeout(DESTROY_TIMEOUT_MS),
+      method: 'POST', body, signal: AbortSignal.timeout(timeoutMs),
     });
     result = response.ok ? (await response.json())?.result : null;
   } catch {

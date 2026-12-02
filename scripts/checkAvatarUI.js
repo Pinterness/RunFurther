@@ -80,7 +80,7 @@ async function createAccount({ fullName, role = 'RUNNER', dob = yearsAgo(30), co
   const user = await User.create({ email: `p29-${created.length}-${stamp}@test.local`, fullName, phone: '0900000029', passwordHash: 'khong-dung', systemRole: role });
   created.push(user._id);
   await Wallet.create({ userId: user._id, balance: 0, currency: 'VND' });
-  await RunnerProfile.create({ userId: user._id, dob: new Date(dob) });
+  await RunnerProfile.create({ userId: user._id, dob: dob ? new Date(dob) : null });
   let handle = null;
   if (community) {
     await ChatMember.create({ userId: user._id, consentAt: new Date(), consentVersion: 'chat-v1' });
@@ -200,6 +200,7 @@ async function cleanup() {
     const ana = await createAccount({ fullName: 'Lê Ánh Dương' });
     const bao = await createAccount({ fullName: 'Trần Bảo Ngọc' });
     const kid = await createAccount({ fullName: 'Nguyễn Khôi Nguyên', dob: yearsAgo(12), community: false });
+    const noBirthday = await createAccount({ fullName: 'Phạm Chưa Khai', dob: null, community: false });
     const admin = await createAccount({ fullName: 'Quản Trị Viên', role: 'SUPER_ADMIN', community: false });
     assert.equal((await callApi('/posts', { method: 'POST', as: ana, body: { text: 'Sáng nay chạy 10K quanh hồ' } })).status, 201);
     assert.equal((await callApi('/chat/invites', { method: 'POST', as: bao, body: { handle: ana.handle, text: 'Chào bạn', clientMessageId: crypto.randomUUID() } })).status, 201);
@@ -324,13 +325,17 @@ async function cleanup() {
     await adminPage.getByRole('button', { name: 'Tìm', exact: true }).click();
     const row = adminPage.locator('tr', { hasText: ana.email });
     await expectPhoto(row.locator('.runner-avatar img'), photoUrl);
+    const destroysBeforeAdmin = destroyCalls.length;
     await row.getByRole('button', { name: 'Gỡ ảnh đại diện' }).click();
     await expect(adminPage.getByRole('img', { name: 'Ảnh đại diện hiện tại của Lê Ánh Dương' })).toBeVisible();
     await shot(adminPage, '8-admin-go-anh');
     await adminPage.getByRole('dialog').getByRole('button', { name: 'Gỡ ảnh đại diện' }).click();
     await expect(row).toContainText('Đã gỡ ảnh đại diện');
     await expect(row.getByRole('button', { name: 'Gỡ ảnh đại diện' })).toHaveCount(0);
-    assert.equal(destroyCalls.length, 2);
+    const adminDestroys = destroyCalls.slice(destroysBeforeAdmin);
+    assert.equal(adminDestroys.length, 1);
+    assert.equal(adminDestroys[0].form.public_id, `dev/avatars/${ana.id}`);
+    assert.equal(adminDestroys[0].form.invalidate, 'true');
     const removed = await User.findById(ana.id).lean();
     assert.equal(removed.avatar, null);
     assert.equal(String(removed.avatarRemovedBy), admin.id);
@@ -347,10 +352,40 @@ async function cleanup() {
     await expect(pick).toBeEnabled();
     await shot(kidPage, '9-duoi-16');
     await fileInput(kidPage).setInputFiles(SAMPLE);
+    // Bỏ tick sau khi đã chọn ảnh thì không tải lên được (không gửi xác nhận khi người dùng đã rút lại).
+    await kidPage.getByLabel('Bố mẹ đã biết mình đổi ảnh đại diện').uncheck();
+    await expect(kidPage.getByRole('button', { name: 'Tải ảnh lên' })).toBeDisabled();
+    await kidPage.getByLabel('Bố mẹ đã biết mình đổi ảnh đại diện').check();
     await kidPage.getByRole('button', { name: 'Tải ảnh lên' }).click();
     await expect(kidPage.locator(STATUS)).toHaveText('Đã cập nhật ảnh đại diện.');
     assert.ok((await User.findById(kid.id).lean()).avatarGuardianAckAt instanceof Date);
     await expect(kidPage.locator('.avatar-guardian')).toHaveCount(0);
+
+    // 12. Chưa khai ngày sinh: không bị gọi là "chưa đủ 16 tuổi"; gõ ngày sinh mà chưa lưu thì vẫn phải tick, vì server
+    //     xét ngày sinh đã lưu.
+    const unknownPage = await openAs(browser, noBirthday);
+    await fakeCloudinary(unknownPage, []);
+    await openAvatarEditor(unknownPage);
+    await expect(unknownPage.locator('.avatar-guardian')).toContainText('chưa có ngày sinh');
+    await expect(unknownPage.locator('.avatar-guardian')).not.toContainText('chưa đủ 16 tuổi');
+    await unknownPage.locator('#profile-runner-birthday').fill('1990-01-01');
+    await expect(unknownPage.locator('.avatar-guardian')).toBeVisible();
+    await expect(unknownPage.getByRole('button', { name: 'Chọn ảnh từ máy' })).toBeDisabled();
+    await unknownPage.context().close();
+
+    // 13. Ảnh đã lên Cloudinary mà bước xác nhận hỏng: bấm "Bỏ ảnh này" thì bản tải dở bị xóa trên Cloudinary.
+    const halfPage = await openAs(browser, bao);
+    await fakeCloudinary(halfPage, []);
+    await halfPage.route(apiBase + '/auth/me/avatar', route => (route.request().method() === 'PUT' ? route.abort('internetdisconnected') : route.continue()));
+    await openAvatarEditor(halfPage);
+    await fileInput(halfPage).setInputFiles(SAMPLE);
+    await halfPage.getByRole('button', { name: 'Tải ảnh lên' }).click();
+    await expect(halfPage.locator(ALERT)).not.toBeEmpty();
+    const destroysBefore = destroyCalls.length;
+    await halfPage.getByRole('button', { name: 'Bỏ ảnh này' }).click();
+    await expect(halfPage.locator(STATUS)).toContainText('Đã bỏ ảnh');
+    assert.ok(destroyCalls.slice(destroysBefore).some(call => call.form.public_id === `dev/avatars/${bao.id}`), 'bản tải dở phải bị xóa trên Cloudinary');
+    await halfPage.context().close();
 
     // 11. Điện thoại 390px: khung không tràn ngang, lưới hình có sẵn vẫn 4 cột.
     const phone = await openAs(browser, bao, { viewport: { width: 390, height: 844 }, isMobile: true });
@@ -364,7 +399,7 @@ async function cleanup() {
     await phone.context().close();
 
     assert.deepEqual(pageErrors, [], 'trang có lỗi JavaScript');
-    console.log('checkAvatarUI: đạt cả 11 bước.');
+    console.log('checkAvatarUI: đạt cả 13 bước.');
   } catch (error) {
     console.error(error);
     process.exitCode = 1;
