@@ -35,6 +35,10 @@ function errorHandler(error, _req, res, _next) {
   if (error.statusCode && typeof error.code === 'string') {
     body.code = error.code;
   }
+  // Lỗi nghiệp vụ có thể kèm dữ liệu để giao diện xử lý tiếp, ví dụ id đơn đang giữ chỗ để mở lại màn thanh toán.
+  if (error.statusCode && error.details && typeof error.details === 'object') {
+    body.details = error.details;
+  }
   res.status(status).json(body);
 }
 

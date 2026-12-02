@@ -67,6 +67,8 @@ const BOOKED_AT = '2026-11-30T03:15:00.000Z', CLICKED_AT = '2026-11-30T03:17:00.
       if (path === '/wallet') return reply({ wallet: { balance: 0 }, runPoints: { balance: 0 } });
       if (path === '/events/dalat-forest') return reply({ event: { ...race, dateInfo: { ...race.dateInfo, registrationStart: '2020-01-01T00:00:00Z', registrationEnd: '2030-10-01T00:00:00Z' } } });
       if (path === '/events/dalat-forest/categories') return reply({ event: race, categories: [half, fun] });
+      // Tài khoản đang giữ chỗ ở giải này (P23): API từ chối giữ chỗ thêm và trả id đơn cũ.
+      if (path === '/bookings/hold' && method === 'POST') return reply({ message: 'Bạn đang giữ chỗ ở giải này. Hãy thanh toán đơn đang giữ.', code: 'BOOKING_HOLD_EXISTS', details: { bookingId: HOLD_ID } }, 409);
       const match = path.match(/^\/bookings\/([a-f0-9]{24})$/);
       if (match) {
         bookingReads.push(match[1]);
@@ -179,6 +181,11 @@ const BOOKED_AT = '2026-11-30T03:15:00.000Z', CLICKED_AT = '2026-11-30T03:17:00.
     await expect(page.getByText('Đơn RF-HET-HAN đã hết thời gian giữ chỗ hoặc đã hủy. Bạn có thể đặt lại bằng form bên dưới.')).toBeVisible();
     await expect(page.getByText('Đang giữ chỗ cự ly cho bạn')).toHaveCount(0);
 
+    // Bấm đặt lại khi tài khoản còn một đơn đang giữ ở giải này (tab khác): trang mở lại đúng đơn đó ở bước thanh toán.
+    await page.getByRole('button', { name: 'Giữ chỗ & thanh toán', exact: true }).click();
+    await page.waitForURL(url => url.search === `?booking=${HOLD_ID}`);
+    await expect(page.getByText('Đang giữ chỗ cự ly cho bạn')).toBeVisible();
+
     // Mã đơn không thuộc tài khoản: 404 thành câu tiếng Việt. Mã sai định dạng thì không gọi API.
     await page.goto(base + '/events/dalat-forest/register?booking=64b0000000000000000000ff', { waitUntil: 'networkidle' });
     await expect(page.getByText('Không tìm thấy đơn này trong tài khoản của bạn.')).toBeVisible();
@@ -200,6 +207,6 @@ const BOOKED_AT = '2026-11-30T03:15:00.000Z', CLICKED_AT = '2026-11-30T03:17:00.
     if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT + '-mobile.png', fullPage: true });
 
     if (errors.length) throw new Error('Lỗi trang: ' + errors.join(' | '));
-    console.log('PASS: ba nhóm đúng thứ tự, số phút giữ chỗ, đơn HOLD quá giờ vào nhóm hết hạn, đơn đã trả không lặp, "Tiếp tục thanh toán" vào thẳng bước 2 đúng đơn, đơn đã bấm chuyển khoản khóa nút trả tiền, đơn SePay vừa giữ chỗ vẫn trả được, đơn bị từ chối còn hạn ở nhóm giữ chỗ kèm lý do, hết giờ khi chờ đối soát không có "Đặt lại", API đối soát gọi theo trạng thái và lỗi thì không mở thanh toán, hồ sơ lỗi vẫn mở đơn, khách giữ ?booking= khi đăng nhập, "Đặt lại", link đơn hết hạn và đơn lạ báo tiếng Việt, mã sai định dạng không gọi API, 400px không cuộn ngang (API giả).');
+    console.log('PASS: ba nhóm đúng thứ tự, số phút giữ chỗ, đơn HOLD quá giờ vào nhóm hết hạn, đơn đã trả không lặp, "Tiếp tục thanh toán" vào thẳng bước 2 đúng đơn, đơn đã bấm chuyển khoản khóa nút trả tiền, đơn SePay vừa giữ chỗ vẫn trả được, đơn bị từ chối còn hạn ở nhóm giữ chỗ kèm lý do, hết giờ khi chờ đối soát không có "Đặt lại", API đối soát gọi theo trạng thái và lỗi thì không mở thanh toán, hồ sơ lỗi vẫn mở đơn, khách giữ ?booking= khi đăng nhập, "Đặt lại", link đơn hết hạn và đơn lạ báo tiếng Việt, đặt lại khi còn đơn đang giữ thì mở lại đơn đó, mã sai định dạng không gọi API, 400px không cuộn ngang (API giả).');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exit(1); });

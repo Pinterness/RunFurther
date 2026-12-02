@@ -3,6 +3,7 @@ import { API_BASE_URL, readApiJson } from '../../../../../lib/apiUrl';
 
 import { useState, useEffect, useRef, use } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { Clock3, CircleCheck } from 'lucide-react';
 import '../../../../../components/site/checkout.css';
 import { api } from '../../../../../lib/clientApi';
@@ -16,6 +17,7 @@ import { registrationPhase } from '../../../../../lib/eventPhase';
 import { formatPrice } from '../../../../../lib/format';
 
 export default function RegistrationPage({ params, searchParams }) {
+  const router = useRouter();
   const unwrappedParams = use(params);
   const eventSlug = unwrappedParams.eventSlug;
   // "Tiếp tục thanh toán" ở Vé của tôi (/account) mở trang này kèm ?booking=<mã đơn> để vào thẳng bước thanh toán.
@@ -261,6 +263,13 @@ export default function RegistrationPage({ params, searchParams }) {
 
       const data = await readApiJson(res);
       if (!res.ok) {
+        // Đang có đơn giữ chỗ ở giải này (mở form ở tab khác, bấm lại sau khi tải lại trang): mở lại đúng đơn đó
+        // để thanh toán, thay vì giữ thêm một suất.
+        const heldId = data.code === 'BOOKING_HOLD_EXISTS' ? data.details?.bookingId : null;
+        if (typeof heldId === 'string' && /^[a-f0-9]{24}$/i.test(heldId)) {
+          router.replace(`/events/${eventSlug}/register?booking=${heldId}`);
+          return;
+        }
         throw new Error(data.message || 'Không thể tạo đơn giữ chỗ.');
       }
 

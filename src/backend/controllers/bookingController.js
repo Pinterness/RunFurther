@@ -8,7 +8,8 @@ const RunPoints = require('../models/RunPoints');
 const PaymentRequest = require('../models/PaymentRequest');
 const transaction = require('../services/transaction');
 const { expireBookings, completeBooking } = require('../services/bookingService');
-const { assert } = require('../lib/errors');
+const { assert, httpError } = require('../lib/errors');
+const errorCodes = require('../lib/errorCodes');
 const { paymentInstructions, activeBankAccount, sameBankAccount } = require('../services/bankService');
 const { runnerDetails } = require('../services/runnerProfileService');
 const { automaticTransfer } = require('../config/sepay');
@@ -38,6 +39,15 @@ async function createBookingHold(req, res, next) {
       const now = new Date();
       const event = await lockOperationalEvent(eventId, session);
       assert(event.status === 'REGISTRATION_OPEN' && event.dateInfo.registrationStart <= now && event.dateInfo.registrationEnd > now, 409, 'Registration is not open for this event.');
+      // Một tài khoản một vé mỗi giải. Kiểm trong transaction đã khóa giải (lockOperationalEvent tăng activityRevision),
+      // nên hai request giữ chỗ cùng lúc bị xếp hàng và request sau thấy đơn của request trước.
+      const openHold = await Booking.findOne({ userId: req.userId, eventId, status: 'HOLD', expiresAt: { $gt: now } }).select('_id').session(session).lean();
+      if (openHold) {
+        throw Object.assign(httpError(409, 'Bạn đang giữ chỗ ở giải này. Hãy thanh toán đơn đang giữ.', errorCodes.BOOKING_HOLD_EXISTS),
+          { details: { bookingId: String(openHold._id) } });
+      }
+      const ticket = await Registration.exists({ userId: req.userId, eventId, status: { $in: ['CONFIRMED', 'CHECKED_IN', 'KIT_COLLECTED', 'PENDING_TRANSFER'] } }).session(session);
+      assert(!ticket, 409, 'Bạn đã có vé giải này. Xem vé trong mục Vé của tôi.', errorCodes.ALREADY_REGISTERED);
       const category = await EventCategory.findOneAndUpdate({
         _id: categoryId, eventId,
         $expr: { $lt: [{ $add: ['$quotaSold', '$quotaHold'] }, '$quotaTotal'] },
