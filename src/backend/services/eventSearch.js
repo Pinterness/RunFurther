@@ -124,6 +124,13 @@ function phaseFilter(query, now) {
   return phaseCondition(phase, now);
 }
 
+// Kiểm một cự ly (đã đọc ra) có khớp điều kiện của categoryConditions không, để thẻ giải biết cự ly nào khớp bộ lọc.
+const COMPARE = { $eq: (a, b) => a === b, $gt: (a, b) => a > b, $gte: (a, b) => a >= b, $lt: (a, b) => a < b, $lte: (a, b) => a <= b };
+function categoryMatches(category, condition) {
+  return Object.entries(condition).every(([field, range]) =>
+    Object.entries(range).every(([operator, bound]) => COMPARE[operator](category[field], bound)));
+}
+
 const VIETNAM_OFFSET_MS = 7 * 3600000;
 /**
  * Khoảng thời gian của một tháng theo giờ Việt Nam (+07:00). CI và server chạy UTC, nên 05:00 sáng 01-03 giờ Việt Nam
@@ -140,4 +147,4 @@ function monthRange(query) {
   return { $gte: new Date(Date.UTC(year, index, 1) - VIETNAM_OFFSET_MS), $lt: new Date(Date.UTC(year, index + 1, 1) - VIETNAM_OFFSET_MS) };
 }
 
-module.exports = { words, pattern, searchConditions, relevance, singleParam, categoryConditions, monthRange, cityKey, matchingCityNames, phaseFilter, PHASES };
+module.exports = { words, pattern, searchConditions, relevance, singleParam, categoryConditions, monthRange, cityKey, matchingCityNames, phaseFilter, PHASES, categoryMatches };

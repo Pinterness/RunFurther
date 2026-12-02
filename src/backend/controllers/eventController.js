@@ -1,5 +1,6 @@
 const mongoose = require('mongoose');
-const { words, searchConditions, relevance, singleParam, categoryConditions, monthRange, cityKey, matchingCityNames, phaseFilter } = require('../services/eventSearch');
+const { words, searchConditions, relevance, singleParam, categoryConditions, monthRange, cityKey, matchingCityNames, phaseFilter, categoryMatches } = require('../services/eventSearch');
+const { distanceLabel } = require('../../lib/eventFilterOptions.cjs');
 const { availableEvent } = require('../services/eventPolicy');
 const Event = require("../models/Event");
 const EventCategory = require("../models/EventCategory");
@@ -106,7 +107,7 @@ async function listEvents(req, res, next) {
     const events=result.events, total=result.count[0]?.total || 0;
 
     const categories = events.length ? await EventCategory.find({ eventId: { $in: events.map(event => event._id) } })
-      .select('eventId code price quotaSold quotaTotal').lean() : [];
+      .select('eventId distance price quotaSold quotaTotal').sort({ distance: 1 }).lean() : [];
     const byEvent = new Map();
     for (const category of categories) {
       const key = String(category.eventId);
@@ -115,8 +116,13 @@ async function listEvents(req, res, next) {
     }
     for (const event of events) {
       const items = byEvent.get(String(event._id)) || [];
-      event.categories = items.map(category => category.code);
-      event.price = items.length ? Math.min(...items.map(category => category.price)) : null;
+      const labels = list => [...new Set(list.map(category => distanceLabel(category.distance)))];
+      event.categories = labels(items);
+      // Đang lọc cự ly hoặc giá: thẻ tô đậm cự ly khớp và "Giá từ" chỉ tính trên các cự ly đó (P31, L5).
+      const matched = categoryFilter ? items.filter(category => categoryMatches(category, categoryFilter)) : null;
+      if (matched) event.matchedCategories = labels(matched);
+      const priced = matched?.length ? matched : items;
+      event.price = priced.length ? Math.min(...priced.map(category => category.price)) : null;
       event.quota = items.reduce((sum, category) => sum + category.quotaSold, 0);
       event.quotaTotal = items.reduce((sum, category) => sum + category.quotaTotal, 0);
     }

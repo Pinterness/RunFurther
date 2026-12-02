@@ -31,4 +31,16 @@ function distanceGroupOf(km) {
   }) || null;
 }
 
-module.exports = { DISTANCE_GROUPS, PRICE_BUCKETS, distanceGroupOf };
+/**
+ * Nhãn cự ly hiển thị, sinh từ quãng đường thay cho mã ban tổ chức tự gõ ("10KM" cạnh "10K" là cùng một cự ly).
+ * Quãng đường gần số nguyên thì làm tròn (21,0975 km thành 21K, 42,195 km thành 42K); còn lại giữ một chữ số lẻ.
+ * @param {number} km
+ * @returns {string}
+ */
+function distanceLabel(km) {
+  const whole = Math.round(km);
+  if (Math.abs(km - whole) < 0.25) return whole + 'K';
+  return (Math.round(km * 10) / 10).toLocaleString('vi-VN') + 'K';
+}
+
+module.exports = { DISTANCE_GROUPS, PRICE_BUCKETS, distanceGroupOf, distanceLabel };

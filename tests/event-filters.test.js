@@ -230,3 +230,34 @@ describe('Task 4 · Lọc theo trạng thái đăng ký, khớp đúng nhãn tr�
     assert.deepEqual(await names('phase=closed&search=mo'), ['Mo nhung qua han']);
   });
 });
+
+describe('Task 5 · Thẻ giải theo bộ lọc: giá và cự ly khớp, nhãn cự ly đồng nhất', () => {
+  const card = async (query, name) => {
+    const response = await request('/events?' + query);
+    assert.equal(response.status, 200, JSON.stringify(response.body));
+    return response.body.events.find(event => event.name === name);
+  };
+
+  it('L5 · lọc Half thì "Giá từ" chỉ tính trên cự ly Half, thẻ biết cự ly nào khớp', async () => {
+    await race('Can Tho', [[5, 250000], [10, 350000], [21, 500000]]);
+    const half = await card('distance=half', 'Can Tho');
+    assert.equal(half.price, 500000);
+    assert.deepEqual(half.matchedCategories, ['21K']);
+    const plain = await card('', 'Can Tho');
+    assert.equal(plain.price, 250000);
+    assert.equal(plain.matchedCategories, undefined);
+  });
+
+  it('lọc giá thì cự ly khớp là cự ly có mức giá đó', async () => {
+    await race('Hai muc gia', [[5, 0], [21, 400000]]);
+    const free = await card('price=free', 'Hai muc gia');
+    assert.deepEqual(free.matchedCategories, ['5K']);
+    assert.equal(free.price, 0);
+  });
+
+  it('L7 · nhãn cự ly sinh từ quãng đường, không theo mã ban tổ chức gõ', async () => {
+    const event = await race('Ma lon xon', [[10, 0], [21.0975, 0], [5, 0], [42.195, 0], [3.5, 0]]);
+    await EventCategory.updateMany({ eventId: event._id }, [{ $set: { code: { $concat: [{ $toString: '$distance' }, 'KM'] } } }]);
+    assert.deepEqual((await card('', 'Ma lon xon')).categories, ['3,5K', '5K', '10K', '21K', '42K']);
+  });
+});
