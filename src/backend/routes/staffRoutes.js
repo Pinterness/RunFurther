@@ -7,6 +7,7 @@ const {
 } = require("../middlewares/authMiddleware");
 const {
   staffLogin,
+  staffSession,
   searchRunner,
   checkinRunner,
   issueRaceKit,
@@ -21,9 +22,10 @@ router.get('/volunteers/me', verifyUserToken, listMyVolunteerApplications);
 
 // Staff Login with PIN
 router.post("/events/:eventId/login", require('../middlewares/rateLimit')(15), staffLogin);
+router.get('/events/:eventId/session', requireEventRoles(require('../services/staffPolicy').staffRoles), staffSession);
 
 // Volunteer Application (Public)
-router.post("/events/:eventId/volunteers/apply", (req, res, next) => req.headers.authorization ? verifyUserToken(req, res, next) : next(), applyVolunteer);
+router.post("/events/:eventId/volunteers/apply", require('../middlewares/rateLimit')(30), (req, res, next) => req.headers.authorization ? verifyUserToken(req, res, next) : next(), applyVolunteer);
 
 // Volunteer Management for Staff Manager / Event Admin
 router.get(

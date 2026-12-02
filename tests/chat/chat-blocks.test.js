@@ -98,14 +98,15 @@ test('hồ sơ của người đã chặn mình (và người mình chặn) tr�
   assert.ok((await listedFor(viewer)).includes(b.handle));
 });
 
-test('danh sách chặn chỉ có id của bản ghi chặn, tên và màu avatar; không lộ id người dùng', async () => {
+test('danh sách chặn chỉ có id của bản ghi chặn, tên, màu avatar và ảnh đại diện; không lộ id người dùng', async () => {
   const { a, b, id } = await activePair();
   await block(a, id);
   const r = await blocks(a);
   assert.equal(r.status, 200);
   assert.equal(r.body.blocks.length, 1);
   const [item] = r.body.blocks;
-  assert.deepEqual(Object.keys(item).sort(), ['avatarTheme', 'displayName', 'id']);
+  assert.deepEqual(Object.keys(item).sort(), ['avatarTheme', 'avatarUrl', 'displayName', 'id']);
+  assert.equal(item.avatarUrl, null);
   assert.equal(item.displayName, 'Người B');
   assert.equal(item.id, String((await Block.findOne({ blockerId: a.id }).lean())._id));
   assert.ok(!JSON.stringify(r.body).includes(b.id));

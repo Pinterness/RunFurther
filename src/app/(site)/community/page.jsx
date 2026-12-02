@@ -65,7 +65,7 @@ function PeopleDirectory() {
   else content = <ul className="community-grid">
     {profiles.map(profile => <li key={profile.handle}>
       <Link className="community-card" href={'/community/' + profile.handle}>
-        <RunnerAvatar name={profile.displayName} theme={profile.avatarTheme} />
+        <RunnerAvatar name={profile.displayName} theme={profile.avatarTheme} src={profile.avatarUrl} />
         <span className="community-card-name">{profile.displayName}</span>
         <span className="community-card-handle">@{profile.handle}</span>
         {profile.bio && <span className="community-card-bio">{profile.bio}</span>}

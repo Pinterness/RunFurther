@@ -1,4 +1,4 @@
-// Super Admin quản lý tài khoản người dùng: tìm, khóa và mở khóa (P19). Route nằm ở adminRoutes.js, đã qua
+// Super Admin quản lý tài khoản người dùng: tìm, khóa và mở khóa (P19), gỡ ảnh đại diện không phù hợp (P29). Route nằm ở adminRoutes.js, đã qua
 // verifyUserToken và requireSuperAdmin.
 const User = require('../models/User');
 const PasswordResetRequest = require('../models/PasswordResetRequest');
@@ -7,10 +7,11 @@ const chatNotifier = require('../services/chatNotifier');
 const { hashPassword, generateTemporaryPassword } = require('../services/password');
 const { assert, escapeRegex } = require('../lib/errors');
 const errorCodes = require('../lib/errorCodes');
+const { avatarUrlOf, replaceAvatar } = require('../services/avatar');
 
 const PAGE_SIZE = 20;
 const STATUSES = ['ACTIVE', 'BANNED'];
-const LIST_FIELDS = 'email fullName systemRole status statusReason statusChangedAt mustChangePassword createdAt';
+const LIST_FIELDS = 'email fullName systemRole status statusReason statusChangedAt mustChangePassword createdAt avatar avatarTheme avatarRemovedAt';
 
 // Chỉ trả những trường trang quản trị cần; không bao giờ có passwordHash.
 function serializeUser(user) {
@@ -24,6 +25,11 @@ function serializeUser(user) {
     statusChangedAt: user.statusChangedAt ?? null,
     mustChangePassword: Boolean(user.mustChangePassword),
     createdAt: user.createdAt,
+    // Ảnh đại diện để Super Admin xem và gỡ nếu không phù hợp; chỉ có đường dẫn hiển thị, không có mã ảnh Cloudinary.
+    avatarUrl: avatarUrlOf(user.avatar),
+    avatarKind: user.avatar?.kind ?? null,
+    avatarTheme: user.avatarTheme ?? 'forest',
+    avatarRemovedAt: user.avatarRemovedAt ?? null,
   };
 }
 
@@ -135,4 +141,21 @@ async function dismissPasswordRequest(req, res, next) {
   } catch (error) { next(error); }
 }
 
-module.exports = { listUsers, setUserStatus, resetUserPassword, listPasswordRequests, dismissPasswordRequest };
+/**
+ * DELETE /api/admin/platform/users/:id/avatar: gỡ ảnh đại diện không phù hợp. Chỉ gỡ ảnh tự tải (hình có sẵn nằm trong
+ * danh sách trắng). Dùng chung hàm xóa với người dùng tự xóa: xóa hẳn trên Cloudinary kèm hủy bản trên CDN; Cloudinary
+ * lỗi thì 502 và không đổi gì. Ghi ai gỡ và lúc nào. Mã đang chờ của người dùng cũng bị hủy, nên một phản hồi tải lên
+ * cũ hay đang dở không dựng lại được ảnh vừa bị gỡ.
+ */
+async function removeUserAvatar(req, res, next) {
+  try {
+    await assertManageable(req, req.params.id);
+    const target = await User.findById(req.params.id).select('avatar').lean();
+    assert(target?.avatar?.kind === 'upload', 409, 'Tài khoản này không có ảnh tự tải để gỡ.', errorCodes.AVATAR_NOTHING_TO_REMOVE);
+    const user = await replaceAvatar(req.params.id, null, { avatarRemovedBy: req.userId, avatarRemovedAt: new Date() });
+    assert(user, 404, 'Không tìm thấy tài khoản.', errorCodes.USER_ADMIN_NOT_FOUND);
+    res.json({ user: serializeUser(user) });
+  } catch (error) { next(error); }
+}
+
+module.exports = { listUsers, setUserStatus, resetUserPassword, listPasswordRequests, dismissPasswordRequest, removeUserAvatar };

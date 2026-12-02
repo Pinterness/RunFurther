@@ -64,7 +64,7 @@ export default function ChatSettings() {
     <h3 className="chat-blocks-title">Người bạn đã chặn</h3>
     {blocks.length
       ? <ul className="chat-blocks">{blocks.map(block => <li key={block.id}>
-        <span aria-hidden="true"><RunnerAvatar name={block.displayName} theme={block.avatarTheme} /></span>
+        <span aria-hidden="true"><RunnerAvatar name={block.displayName} theme={block.avatarTheme} src={block.avatarUrl} /></span>
         <span className="chat-blocks-name">{block.displayName}</span>
         <button type="button" className="chat-button-ghost" disabled={busy} onClick={() => release(block)}>Bỏ chặn</button>
       </li>)}</ul>

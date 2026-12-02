@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import RunnerAvatar from '../../../components/site/RunnerAvatar';
+import AvatarEditor from '../../../components/site/AvatarEditor';
 import RunnerFields from '../../../components/site/RunnerFields';
 import VolunteerApplications from '../../../components/site/VolunteerApplications';
 import TicketCard from '../../../components/site/TicketCard';
@@ -13,6 +14,8 @@ import { api, blankProfile, rememberUser } from '../../../lib/clientApi';
 
 export default function AccountPage() {
   const [user, setUser] = useState(null), [draft, setDraft] = useState({}), [profile, setProfile] = useState({ ...blankProfile });
+  // Ngày sinh đã lưu trên server (khác ô đang gõ dở trong form): khung ảnh đại diện dùng nó để biết có cần xác nhận phụ huynh.
+  const [savedBirthday, setSavedBirthday] = useState('');
   const [tickets, setTickets] = useState([]), [bookings, setBookings] = useState([]), [wallet, setWallet] = useState(null), [achievements, setAchievements] = useState(null), [payments, setPayments] = useState([]);
   const [loading, setLoading] = useState(true), [guest, setGuest] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState(''), [saving, setSaving] = useState(false), [tab, setTab] = useState('tickets');
   async function load() {
@@ -20,7 +23,7 @@ export default function AccountPage() {
     if (!localStorage.getItem('rf_token')) { setGuest(true); setLoading(false); return; }
     try {
       const account = await api('/auth/me');
-      setGuest(false); setUser(account.user); setDraft(account.user); setProfile(account.profile); rememberUser(account.user);
+      setGuest(false); setUser(account.user); setDraft(account.user); setProfile(account.profile); setSavedBirthday(account.profile?.birthday || ''); rememberUser(account.user);
       const responses = await Promise.allSettled([api('/registrations/me'), api('/bookings/me'), api('/wallet'), api('/registrations/achievements/me'), loadPaymentReviews(api)]);
       if (responses[0].status === 'fulfilled') setTickets(responses[0].value.registrations);
       if (responses[1].status === 'fulfilled') setBookings(responses[1].value.bookings);
@@ -48,11 +51,17 @@ export default function AccountPage() {
     syncTab(); window.addEventListener('hashchange', syncTab);
     return () => window.removeEventListener('hashchange', syncTab);
   }, []);
+  // Đổi ảnh đại diện xong (P29): cập nhật tài khoản và header ngay, giữ nguyên những ô đang sửa dở trong form.
+  function changeAvatar(next) {
+    setUser(next);
+    setDraft(current => ({ ...current, avatarUrl: next.avatarUrl, avatar: next.avatar, avatarGuardianAckAt: next.avatarGuardianAckAt }));
+    rememberUser(next);
+  }
   async function save(event) {
     event.preventDefault(); setSaving(true); setNotice(''); setError('');
     try {
       const data = await api('/auth/me', { method: 'PATCH', body: JSON.stringify({ fullName: draft.fullName, phone: draft.phone, avatarTheme: draft.avatarTheme, profile }) });
-      setUser(data.user); setDraft(data.user); setProfile(data.profile); rememberUser(data.user);
+      setUser(data.user); setDraft(data.user); setProfile(data.profile); setSavedBirthday(data.profile?.birthday || ''); rememberUser(data.user);
       setNotice('Đã lưu hồ sơ. Thông tin sẽ được tự điền khi bạn mua vé.');
     } catch (error) { setError(error.message); } finally { setSaving(false); }
   }
@@ -65,12 +74,12 @@ export default function AccountPage() {
   // Mật khẩu tạm do Super Admin đặt lại: chỉ hiện khối đổi mật khẩu, các phần khác chờ tới khi đổi xong.
   if (user.mustChangePassword) return <div className="runner-shell"><div className="runner-page-heading"><div><p className="section-index">Tài khoản RunFurther</p><h1>Đổi mật khẩu để tiếp tục</h1></div></div><p className="notice">Quản trị viên vừa đặt lại mật khẩu cho tài khoản của bạn. Hãy đặt một mật khẩu mới của riêng bạn trước khi tiếp tục dùng RunFurther.</p><PasswordSettings onChanged={passwordChanged} currentLabel="Mật khẩu tạm quản trị viên đã báo cho bạn" /></div>;
   return <div className="runner-shell"><div className="runner-page-heading"><div><p className="section-index">Tài khoản RunFurther</p><h1>Tài khoản & vé</h1></div><Link className="text-action" href="/events">Tìm giải chạy</Link></div>
-    <section className="runner-cover"><RunnerAvatar large name={draft.fullName} theme={draft.avatarTheme} /><div className="runner-identity"><p className="section-index">Người chạy RunFurther</p><h2>{user.fullName}</h2><p>{profile.club || 'Chạy theo nhịp của riêng mình.'}</p><small>Thành viên từ {new Date(user.createdAt).toLocaleDateString('vi-VN')}</small></div><button className="cover-edit" onClick={() => setTab('profile')}>Chỉnh sửa hồ sơ</button></section>
+    <section className="runner-cover"><RunnerAvatar large name={draft.fullName} theme={draft.avatarTheme} src={user.avatarUrl} /><div className="runner-identity"><p className="section-index">Người chạy RunFurther</p><h2>{user.fullName}</h2><p>{profile.club || 'Chạy theo nhịp của riêng mình.'}</p><small>Thành viên từ {new Date(user.createdAt).toLocaleDateString('vi-VN')}</small></div><button className="cover-edit" onClick={() => setTab('profile')}>Chỉnh sửa hồ sơ</button></section>
     <div className="runner-metrics"><div><span>{achievements?.completedRaces ?? '—'}</span><small>Giải đã hoàn thành</small></div><div><span>{achievements?.totalKm ?? '—'}<em> km</em></span><small>Quãng đường hoàn thành</small></div><div><span>{wallet ? Number(wallet.wallet.balance).toLocaleString('vi-VN') : '—'}<em> đ</em></span><Link href="/account/wallet">Ví của tôi</Link></div><div><span>{wallet?.runPoints.balance ?? '—'}</span><small>RunPoints tích lũy</small></div></div>
     <div className="runner-toolbar"><div className="runner-tabs account-tabs" aria-label="Nội dung tài khoản"><button aria-pressed={tab === 'tickets'} onClick={() => setTab('tickets')}>Vé của tôi <span>{tickets.length}</span></button><button aria-pressed={tab === 'profile'} onClick={() => setTab('profile')}>Hồ sơ người chạy</button><button aria-pressed={tab === 'volunteers'} onClick={() => setTab('volunteers')}>Tình nguyện viên</button><button aria-pressed={tab === 'community'} onClick={() => setTab('community')}>Cộng đồng</button><button aria-pressed={tab === 'security'} onClick={() => setTab('security')}>Bảo mật</button></div><button className="quiet-button" onClick={load} disabled={loading || saving}>{loading ? 'Đang tải...' : 'Cập nhật'}</button></div>
     {error && <p role="alert" className="notice notice-error">{error}</p>}{notice && <p role="status" className="notice" ref={noticeRef} tabIndex={-1}>{notice}</p>}
     {tab === 'security' ? <PasswordSettings onChanged={passwordChanged} /> : tab === 'community' ? <CommunitySettings onOpenRunnerProfile={() => setTab('profile')} /> : tab === 'volunteers' ? <VolunteerApplications /> : tab === 'tickets' ? <div className="runner-content-grid"><section><div className="section-heading"><h2>Vé tham gia giải</h2><p>Đơn đang giữ chỗ, vé đã cấp kèm BIB và mã QR, và các đơn đã hết hạn hoặc bị từ chối.</p></div><HoldingBookings bookings={bookings} payments={payments} /><h3 className="booking-group-title">Đã cấp vé</h3>{tickets.length ?<div className="runner-ticket-list">{tickets.map(ticket => <TicketCard ticket={ticket} key={ticket._id} />)}</div> : <div className="runner-empty"><span className="empty-track" aria-hidden="true">START</span><h4>Bạn chưa có vé</h4><p>Chọn một giải chạy. Sau khi thanh toán được xác nhận, vé sẽ xuất hiện tại đây.</p><Link className="button-dark" href="/events">Khám phá giải chạy</Link></div>}
       <ClosedBookings bookings={bookings} payments={payments} />
-    </section><aside className="runner-side"><h3>Thông tin người chạy</h3><p>Lưu ngày sinh, size áo và liên hệ khẩn cấp để không phải nhập lại mỗi lần đăng ký.</p><button className="text-action" onClick={() => setTab('profile')}>Hoàn thiện hồ sơ</button><hr /><Link href="/marketplace" className="side-link">Chuyển nhượng BIB</Link><Link href="/lookup" className="side-link">Tra cứu đăng ký</Link></aside></div> : <form className="profile-editor" onSubmit={save}><section><div className="section-heading"><h2>Thông tin cá nhân</h2><p>Thông tin được dùng cho các lượt mua vé mới. Vé đã cấp giữ nguyên thông tin lúc đăng ký.</p></div><div className="runner-fields"><label htmlFor="profile-name">Họ và tên<input id="profile-name" required maxLength={120} value={draft.fullName || ''} onChange={e => setDraft({ ...draft, fullName: e.target.value })} /></label><label htmlFor="profile-phone">Số điện thoại<input id="profile-phone" type="tel" required maxLength={30} value={draft.phone || ''} onChange={e => setDraft({ ...draft, phone: e.target.value })} /></label><label className="field-wide" htmlFor="profile-email">Email tài khoản<input id="profile-email" type="email" readOnly value={user.email} /></label></div><h3 className="form-subheading">Thông tin người chạy</h3><RunnerFields value={profile} onChange={setProfile} prefix="profile-runner" /><div className="form-bottom"><button className="button-primary" disabled={saving}>{saving ? 'Đang lưu...' : 'Lưu hồ sơ'}</button></div></section><aside className="avatar-editor"><RunnerAvatar large name={draft.fullName} theme={draft.avatarTheme} /><h3>Ảnh đại diện</h3><p>Avatar được tạo từ tên của bạn. Chọn một màu phù hợp với cá tính.</p><div className="avatar-swatches">{[['forest','Rừng xanh'],['clay','Cam đất'],['ocean','Đại dương'],['plum','Tím mận']].map(([theme,label]) => <button key={theme} type="button" className={'swatch swatch-' + theme} aria-label={label} aria-pressed={draft.avatarTheme === theme} onClick={() => setDraft({ ...draft, avatarTheme: theme })}><span aria-hidden="true">{draft.avatarTheme === theme ? '✓' : ''}</span></button>)}</div></aside></form>}
+    </section><aside className="runner-side"><h3>Thông tin người chạy</h3><p>Lưu ngày sinh, size áo và liên hệ khẩn cấp để không phải nhập lại mỗi lần đăng ký.</p><button className="text-action" onClick={() => setTab('profile')}>Hoàn thiện hồ sơ</button><hr /><Link href="/marketplace" className="side-link">Chuyển nhượng BIB</Link><Link href="/lookup" className="side-link">Tra cứu đăng ký</Link></aside></div> : <form className="profile-editor" onSubmit={save}><section><div className="section-heading"><h2>Thông tin cá nhân</h2><p>Thông tin được dùng cho các lượt mua vé mới. Vé đã cấp giữ nguyên thông tin lúc đăng ký.</p></div><div className="runner-fields"><label htmlFor="profile-name">Họ và tên<input id="profile-name" required maxLength={120} value={draft.fullName || ''} onChange={e => setDraft({ ...draft, fullName: e.target.value })} /></label><label htmlFor="profile-phone">Số điện thoại<input id="profile-phone" type="tel" required maxLength={30} value={draft.phone || ''} onChange={e => setDraft({ ...draft, phone: e.target.value })} /></label><label className="field-wide" htmlFor="profile-email">Email tài khoản<input id="profile-email" type="email" readOnly value={user.email} /></label></div><h3 className="form-subheading">Thông tin người chạy</h3><RunnerFields value={profile} onChange={setProfile} prefix="profile-runner" /><div className="form-bottom"><button className="button-primary" disabled={saving}>{saving ? 'Đang lưu...' : 'Lưu hồ sơ'}</button></div></section><AvatarEditor user={user} birthday={savedBirthday} theme={draft.avatarTheme} onThemeChange={avatarTheme => setDraft({ ...draft, avatarTheme })} onUserChange={changeAvatar} /></form>}
   </div>;
 }

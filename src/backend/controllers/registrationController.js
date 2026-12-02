@@ -1,9 +1,27 @@
 const mongoose = require("mongoose");
 const Registration = require("../models/Registration");
+const Booking = require("../models/Booking");
 const Event = require("../models/Event");
 const EventCategory = require("../models/EventCategory");
 const { availableEvent } = require("../services/eventPolicy");
 function timeSeconds(value) { return value.split(':').reduce((total, part) => total * 60 + Number(part), 0); }
+
+/**
+ * Gắn receiptAvailable cho từng vé (P26) và che dữ liệu thanh toán không thuộc người xem. Vé mua lại trên marketplace
+ * đổi chủ sang người mua, nhưng đơn gốc vẫn của người bán: biên lai chỉ có khi đơn gốc đã trả là của chính người xem,
+ * và mã giao dịch ngân hàng của người bán bị bỏ. Giữ paidAmount vì trang marketplace dùng nó tính giá bán lại tối đa.
+ * @param {object[]} registrations Vé dạng lean, sửa tại chỗ.
+ * @param {string} userId Người đang xem.
+ * @returns {Promise<void>}
+ */
+async function markReceipts(registrations, userId) {
+  const bookingIds = registrations.map((item) => item.payment?.bookingId).filter(Boolean);
+  const ownPaid = new Set((await Booking.distinct("_id", { _id: { $in: bookingIds }, userId, status: "PAID" })).map(String));
+  for (const item of registrations) {
+    item.receiptAvailable = ownPaid.has(String(item.payment?.bookingId));
+    if (!item.receiptAvailable && item.payment) delete item.payment.transactionId;
+  }
+}
 
 async function listMyRegistrations(req, res, next) {
   try {
@@ -15,6 +33,7 @@ async function listMyRegistrations(req, res, next) {
       .populate("categoryId", "name code distance")
       .sort({ createdAt: -1 })
       .lean();
+    await markReceipts(registrations, req.userId);
 
     return res.status(200).json({ registrations });
   } catch (error) {
@@ -34,6 +53,7 @@ async function getRegistrationById(req, res, next) {
     if (!registration) {
       return res.status(404).json({ message: "Không tìm thấy vé này trong tài khoản của bạn." });
     }
+    await markReceipts([registration], req.userId);
 
     return res.status(200).json({ registration });
   } catch (error) {
@@ -51,6 +71,8 @@ async function getMyAchievements(req, res, next) {
       .populate("categoryId", "name code distance")
       .sort({ "eventId.dateInfo.raceDate": -1 })
       .lean();
+    // history trả nguyên vé, nên cũng che mã giao dịch của người bán ở vé mua lại như /me và /:id.
+    await markReceipts(registrations, req.userId);
 
     let totalKm = 0;
     let completedRaces = 0;

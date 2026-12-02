@@ -20,6 +20,20 @@ const CHAT_V1 = Object.freeze({
     + 'Rút đồng ý thì bạn không gửi hay nhận tin mới nữa; tin cũ vẫn xem được và tự xóa theo thời hạn trên.',
 });
 
-const CONSENT_HISTORY = Object.freeze([PROFILE_V1, CHAT_V1]);
+// P29 (12-02): người dùng có ảnh đại diện tự tải, nên hồ sơ hiện ảnh đó thay vì chỉ màu avatar. Ai đã đồng ý với
+// profile-v1 vẫn giữ nguyên bản ghi v1; ảnh của họ chỉ hiện ra sau khi chính họ tải ảnh lên, và màn tải ảnh báo trước
+// ảnh sẽ hiện ở đâu.
+const PROFILE_V2 = Object.freeze({
+  version: 'profile-v2',
+  text: 'Khi bật hồ sơ cộng đồng, các thành viên đã đăng nhập RunFurther sẽ thấy họ tên, ảnh đại diện (ảnh bạn tự tải, hình có sẵn bạn chọn, '
+    + 'hoặc màu avatar nếu bạn chưa có ảnh), tên hồ sơ (handle), lời giới thiệu và tháng bạn tham gia. Ảnh đại diện cũng hiện cạnh bài đăng '
+    + 'của bạn và trong danh sách tin nhắn. Câu lạc bộ và số liệu thành tích tổng hợp chỉ hiện khi bạn bật từng mục. '
+    + 'Hồ sơ không bao giờ hiện email, số điện thoại, ngày sinh, giấy tờ tùy thân, thông tin sức khỏe, số BIB hay giải bạn sắp chạy. '
+    + 'Khách chưa đăng nhập không xem được hồ sơ. Bạn tắt hồ sơ lúc nào cũng được, và tắt là xóa hẳn hồ sơ cộng đồng; '
+    + 'ảnh đại diện thì bạn xóa riêng ở trang tài khoản, và xóa là xóa hẳn khỏi máy chủ ảnh. '
+    + 'Bên giữ và chịu trách nhiệm về dữ liệu này là nhóm RunFurther. Bạn có quyền xem, sửa và xóa hồ sơ của mình trong tab "Cộng đồng" của trang tài khoản.',
+});
 
-module.exports = { PROFILE_CONSENT: PROFILE_V1, CHAT_CONSENT: CHAT_V1, CONSENT_HISTORY };
+const CONSENT_HISTORY = Object.freeze([PROFILE_V1, CHAT_V1, PROFILE_V2]);
+
+module.exports = { PROFILE_CONSENT: PROFILE_V2, CHAT_CONSENT: CHAT_V1, CONSENT_HISTORY };

@@ -114,8 +114,10 @@ export default function SiteHeader() {
       <div className="app-user">
         {user && <NotificationBell userId={user.id || user._id} />}
         {user ? <div className="account-control" ref={accountRef}>
-          <button ref={accountButtonRef} className="account-trigger" onClick={() => setAccountOpen(!accountOpen)} aria-expanded={accountOpen} aria-controls="account-dropdown">
-            <RunnerAvatar name={user.fullName} theme={user.avatarTheme} />
+          {/* Tên đọc được của nút nằm ở aria-label: avatar bị ẩn khỏi trình đọc màn hình (P29), còn chữ họ tên bị CSS giấu ở
+              bề rộng 801–900px và trên điện thoại. */}
+          <button ref={accountButtonRef} className="account-trigger" onClick={() => setAccountOpen(!accountOpen)} aria-expanded={accountOpen} aria-controls="account-dropdown" aria-label={user.fullName}>
+            <RunnerAvatar name={user.fullName} theme={user.avatarTheme} src={user.avatarUrl} />
             <span className="account-name">{user.fullName}</span><svg className={`account-chevron ${accountOpen ? 'is-open' : ''}`} aria-hidden="true" viewBox="0 0 20 20" width="20" height="20" fill="none"><path d="m5 7.5 5 5 5-5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
           </button>
           {accountOpen && <div className="account-dropdown" id="account-dropdown">

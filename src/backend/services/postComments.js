@@ -36,6 +36,7 @@ function presentComment({ comment, user, profile, viewerId }) {
     text: comment.text,
     createdAt: comment.createdAt,
     mine: String(comment.authorId) === String(viewerId),
+    // Không trả ảnh đại diện: văn bản đồng ý profile-v2 chỉ hứa ảnh hiện ở hồ sơ, cạnh bài đăng và trong danh sách tin nhắn.
     author: { handle: profile.handle, displayName: user.fullName, avatarTheme: user.avatarTheme ?? 'forest' },
   };
 }

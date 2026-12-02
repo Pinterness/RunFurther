@@ -19,7 +19,7 @@ const { yearsAgo } = require('../helpers/dates');
 
 const harness = createBackendHarness({ app, dbName: 'runfurther_community_results' });
 const { request, createUser } = harness;
-const ALLOWED = new Set(['handle', 'displayName', 'avatarTheme', 'bio', 'memberSince', 'club', 'results', 'canMessage', 'completedRaces', 'totalKm', 'bestTimes', '5K', '10K', '21K', '42K']);
+const ALLOWED = new Set(['handle', 'displayName', 'avatarTheme', 'avatarUrl', 'bio', 'memberSince', 'club', 'results', 'canMessage', 'completedRaces', 'totalKm', 'bestTimes', '5K', '10K', '21K', '42K']);
 function keysDeep(v, out = new Set()) { if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) { if (!Array.isArray(v)) out.add(k); keysDeep(x, out); } return out; }
 
 async function withProfile(settings = {}, userOptions = {}) {

@@ -52,7 +52,7 @@ export default function ChatAdmin({ onExpired, onForbidden }) {
   else body = <ul className="chat-admin-list">
     {reports.map(report => <li key={report.id} className="chat-admin-item">
       <div className="chat-admin-people">
-        <span aria-hidden="true"><RunnerAvatar name={report.reporter.displayName} theme={report.reporter.avatarTheme} /></span>
+        <span aria-hidden="true"><RunnerAvatar name={report.reporter.displayName} theme={report.reporter.avatarTheme} src={report.reporter.avatarUrl} /></span>
         <span><strong>{report.reporter.displayName}</strong> báo cáo <strong>{report.reported.displayName}</strong></span>
         <span className="chat-meta">{when(report.createdAt)}</span>
       </div>

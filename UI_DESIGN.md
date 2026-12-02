@@ -241,3 +241,9 @@ Nhãn rõ cho từ khóa/thành phố/sắp xếp. Chọn khoảng cự ly bằn
 Thay biểu tượng ba vạch bằng dáng người chạy thon gọn theo mẫu đã chọn: đầu nghiêng, bàn tay có nét ngón cái, giày và khớp tay/chân rõ. Giữ silhouette trắng, không thêm đường nét nhỏ bên trong. Theme sáng có sticker đen bo góc; theme tối bỏ nền, chỉ còn người trắng. Hai theme dùng cùng hình SVG, đổi theo `prefers-color-scheme` của trình duyệt/hệ thống.
 
 Đã xem kích thước 16/32/48/64px. ICO dự phòng và biểu tượng lưu màn hình chính dùng nền tối cố định để luôn giữ tương phản; chúng không tự đổi theme.
+
+## Quầy nhân sự trên điện thoại
+
+Trang phân công là điểm vào chung; chỉ hiển thị tab nghiệp vụ đúng vai trò. Tên giải, người thao tác và điểm tập trung/ca trực rõ ràng. Điểm danh và phát kit dùng chung bố cục: quét/tra cứu → chọn đúng người → xác nhận → quét tiếp. Không ghi dữ liệu ngay khi camera nhận mã. Trùng tên phải chọn, vé đã xử lý khóa nút và giữ trạng thái phản hồi.
+
+Nút quét camera nổi bật, luôn có đường nhập BIB và chọn ảnh QR. Modal có nhãn, focus và nút đóng; báo cụ thể khi thiếu HTTPS/quyền camera. Tắt camera khi đóng hoặc ẩn tab. Form mobile xếp dọc, nút có khoảng cách, kết quả có BIB/tên/cự ly/số điện thoại để đối chiếu. Mã nhân sự ẩn khi nhập và chỉ mở xem có chủ đích trong mục đơn/phân công.

@@ -60,7 +60,7 @@ export default function CommunityProfilePage({ params }) {
   else if (state === 'error') content = <div role="alert" className="notice notice-error">{error} <button type="button" className="text-action" onClick={load}>Thử lại</button></div>;
   else content = <>
     <section className="runner-cover community-cover">
-      <RunnerAvatar large name={profile.displayName} theme={profile.avatarTheme} />
+      <RunnerAvatar large name={profile.displayName} theme={profile.avatarTheme} src={profile.avatarUrl} />
       <div className="runner-identity">
         <p className="section-index">Người chạy RunFurther</p>
         <h1 className="community-name">{profile.displayName}</h1>

@@ -30,6 +30,13 @@ services:
         sync: false
       - key: AI_DAILY_LIMIT
         value: "0"
+      # Ảnh đại diện (P29): đặt giá trị trong dashboard Render (đã đặt 12-02), không ghi vào file này.
+      - key: CLOUDINARY_CLOUD_NAME
+        sync: false
+      - key: CLOUDINARY_API_KEY
+        sync: false
+      - key: CLOUDINARY_API_SECRET
+        sync: false
       - key: WALLET_TOPUP_RATE_LIMIT
         value: "10"
       # Optional. Set the JSON allowlist in the dashboard after deployment; see SEPAY_SETUP.md.
