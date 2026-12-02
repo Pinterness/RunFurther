@@ -2,6 +2,7 @@
 // Chạy trên app Express thật và MongoDB replica set trong bộ nhớ (tests/helpers), không đụng database thật.
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
+const mongoose = require('mongoose');
 
 process.env.JWT_SECRET = 'isolated-booking-integrity-secret';
 
@@ -172,5 +173,65 @@ describe('Task 3 · Tham số query phải là đúng một chuỗi hợp lệ',
     await invalid('/admin/platform/applications?status[$ne]=APPROVED', admin);
     await invalid('/admin/platform/applications?status=ALL', admin);
     assert.equal((await request('/admin/platform/applications?status=PENDING', { as: admin })).status, 200);
+  });
+});
+
+describe('Task 4 · Bảng kết quả xếp hạng trong từng cự ly', () => {
+  // Người về đích: tạo thẳng bản ghi vé có kết quả, như sau khi ban tổ chức nhập thành tích.
+  async function finisher(f, category, fullName, chipTime, gender = 'Nam') {
+    const runner = await createUser();
+    seq += 1;
+    return Registration.create({
+      userId: runner.id, eventId: f.event._id, categoryId: category._id, bibNumber: category.code + '-T' + seq,
+      qrToken: 'RF-ket-qua-' + seq, status: 'CONFIRMED',
+      runnerProfile: { fullName, email: 'ketqua' + seq + '@test.local', phone: '0900000000', gender },
+      payment: { bookingId: new mongoose.Types.ObjectId(), paidAmount: 0 },
+      ...(chipTime ? { finishResult: { chipTime, gunTime: chipTime } } : {}),
+    });
+  }
+  async function race() {
+    const f = await openEvent();
+    const fiveK = await EventCategory.create({ eventId: f.event._id, code: '5K', name: 'Chạy vui', distance: 5, price: 100000, quotaTotal: 10 });
+    await finisher(f, f.category, 'Trần An', '1:30:00');
+    await finisher(f, f.category, 'Lê Bình', '1:45:00', 'Nữ');
+    await finisher(f, f.category, 'Phạm Chi', '1:40:00', 'Nữ');
+    await finisher(f, fiveK, 'Võ Dũng', '0:25:00');
+    await finisher(f, fiveK, 'Đỗ Em', '0:20:00', 'Nữ');
+    await finisher(f, fiveK, 'Ngô Phúc', 'DNF');
+    await finisher(f, fiveK, 'Hồ Giang', null);
+    return { ...f, fiveK };
+  }
+  const results = async (f, query = '') => {
+    const response = await request('/events/' + f.event.slug + '/results' + query);
+    assert.equal(response.status, 200, JSON.stringify(response.body));
+    return response.body;
+  };
+  const ranks = body => Object.fromEntries(body.results.map(row => [row.fullName, row.rank]));
+
+  it('xem tất cả cự ly: người nhanh nhất của mỗi cự ly đều hạng 1', async () => {
+    const f = await race();
+    const body = await results(f);
+    assert.deepEqual(ranks(body), { 'Trần An': 1, 'Phạm Chi': 2, 'Lê Bình': 3, 'Đỗ Em': 1, 'Võ Dũng': 2 });
+    assert.equal(body.pagination.total, 5);
+    assert.ok(body.results.every(row => row.category?.code), 'mỗi dòng có cự ly để hiện cột Cự ly');
+    // Cự ly dài đứng trước, trong cự ly theo hạng.
+    assert.deepEqual(body.results.map(row => row.fullName), ['Trần An', 'Phạm Chi', 'Lê Bình', 'Đỗ Em', 'Võ Dũng']);
+  });
+
+  it('lọc cự ly và giới tính thì hạng tính lại trong nhóm đó', async () => {
+    const f = await race();
+    assert.deepEqual(ranks(await results(f, '?categoryId=' + f.fiveK._id)), { 'Đỗ Em': 1, 'Võ Dũng': 2 });
+    assert.deepEqual(ranks(await results(f, '?categoryId=' + f.category._id + '&gender=' + encodeURIComponent('Nữ'))), { 'Phạm Chi': 1, 'Lê Bình': 2 });
+  });
+
+  it('tìm theo tên hay BIB vẫn giữ hạng thật, và phân trang đếm đúng tổng', async () => {
+    const f = await race();
+    const found = await results(f, '?search=' + encodeURIComponent('bình'));
+    assert.deepEqual(ranks(found), { 'Lê Bình': 3 });
+    assert.equal(found.pagination.total, 1);
+    const page = await results(f, '?limit=2&page=2');
+    assert.deepEqual(page.results.map(row => row.fullName), ['Lê Bình', 'Đỗ Em']);
+    assert.equal(page.pagination.total, 5);
+    assert.equal(page.pagination.totalPages, 3);
   });
 });

@@ -1,3 +1,4 @@
+const mongoose = require('mongoose');
 const { words, searchConditions, relevance } = require('../services/eventSearch');
 const { availableEvent } = require('../services/eventPolicy');
 const Event = require("../models/Event");
@@ -147,19 +148,37 @@ async function listResults(req, res, next) {
     const filter = { eventId: event._id, status: { $in: ['CONFIRMED', 'CHECKED_IN', 'KIT_COLLECTED'] }, 'finishResult.chipTime': { $regex: '^\\d{1,3}:[0-5]\\d:[0-5]\\d$' } };
     const categoryId = optionalObjectId(req.query.categoryId, 'Cự ly');
     const gender = optionalEnum(req.query.gender, ['Nam', 'Nữ', 'Khác'], 'Giới tính');
-    if (categoryId) filter.categoryId = categoryId;
+    // aggregate không tự ép kiểu như find, nên đổi chuỗi id sang ObjectId.
+    if (categoryId) filter.categoryId = new mongoose.Types.ObjectId(categoryId);
     if (gender) filter['runnerProfile.gender'] = gender;
-    const seconds = value => value.split(':').reduce((total, part) => total * 60 + Number(part), 0);
-    const registrations = await Registration.find(filter).select('bibNumber runnerProfile.fullName runnerProfile.gender categoryId finishResult.chipTime finishResult.gunTime').populate('categoryId', 'name code distance').lean();
-    registrations.sort((a, b) => seconds(a.finishResult.chipTime) - seconds(b.finishResult.chipTime) || String(a._id).localeCompare(String(b._id)));
-    let results = registrations.map((reg, index) => ({ rank: index + 1, bibNumber: reg.bibNumber, fullName: reg.runnerProfile.fullName, gender: reg.runnerProfile.gender, category: reg.categoryId, ...reg.finishResult }));
-    if (req.query.search) {
-      const search = String(req.query.search).toLocaleLowerCase();
-      results = results.filter(row => row.fullName.toLocaleLowerCase().includes(search) || row.bibNumber.toLocaleLowerCase().includes(search));
-    }
     const page = parsePositiveInteger(req.query.page, 1, 100000);
     const limit = parsePositiveInteger(req.query.limit, 20, 100);
-    res.json({ results: results.slice((page - 1) * limit, page * limit), pagination: { page, limit, total: results.length, totalPages: Math.ceil(results.length / limit) } });
+    // Cự ly dài đứng trước; trong mỗi cự ly xếp theo hạng.
+    const categories = await EventCategory.find({ eventId: event._id }).select('name code distance').sort({ distance: -1, code: 1 }).lean();
+    const search = typeof req.query.search === 'string' ? escapeRegex(req.query.search.trim().slice(0, 120)) : '';
+    // chipTime đã được lọc đúng dạng H:MM:SS ở $match, nên tách ra giây an toàn.
+    const part = index => ({ $toInt: { $arrayElemAt: [{ $split: ['$finishResult.chipTime', ':'] }, index] } });
+    const [facet] = await Registration.aggregate([
+      { $match: filter },
+      { $addFields: { chipSeconds: { $add: [{ $multiply: [part(0), 3600] }, { $multiply: [part(1), 60] }, part(2)] } } },
+      // Hạng tính trong từng cự ly (và trong giới tính nếu đang lọc), trước khi tìm kiếm và phân trang,
+      // để người về nhất 5K và người về nhất 21K đều hạng 1, và tìm tên không làm đổi hạng.
+      { $setWindowFields: { partitionBy: '$categoryId', sortBy: { chipSeconds: 1, _id: 1 }, output: { rank: { $sum: 1, window: { documents: ['unbounded', 'current'] } } } } },
+      ...(search ? [{ $match: { $or: [
+        { 'runnerProfile.fullName': { $regex: search, $options: 'i' } }, { bibNumber: { $regex: search, $options: 'i' } },
+      ] } }] : []),
+      { $addFields: { categoryOrder: { $indexOfArray: [categories.map(category => category._id), '$categoryId'] } } },
+      { $sort: { categoryOrder: 1, rank: 1 } },
+      { $facet: {
+        rows: [{ $skip: (page - 1) * limit }, { $limit: limit },
+          { $project: { rank: 1, bibNumber: 1, categoryId: 1, fullName: '$runnerProfile.fullName', gender: '$runnerProfile.gender', chipTime: '$finishResult.chipTime', gunTime: '$finishResult.gunTime' } }],
+        total: [{ $count: 'count' }],
+      } },
+    ]);
+    const byId = new Map(categories.map(category => [String(category._id), category]));
+    const results = facet.rows.map(({ categoryId, _id, ...row }) => ({ ...row, category: byId.get(String(categoryId)) || null }));
+    const total = facet.total[0]?.count || 0;
+    res.json({ results, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } });
   } catch (error) { next(error); }
 }
 module.exports = { listEvents, getEventBySlug, listEventCategories, listResults };

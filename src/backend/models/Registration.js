@@ -143,6 +143,8 @@ const registrationSchema = new mongoose.Schema(
 registrationSchema.index({ bibNumber: 1, eventId: 1 }, { name: 'unique_bib_per_event', unique: true, partialFilterExpression: { bibNumber: { $type: 'string' } } });
 registrationSchema.index({ 'payment.bookingId': 1 }, { unique: true });
 registrationSchema.index({ userId: 1, eventId: 1 });
+// Bảng kết quả, tra cứu ở trạm và danh sách người chạy của ban tổ chức đều lọc theo giải trước (P23).
+registrationSchema.index({ eventId: 1, categoryId: 1 });
 registrationSchema.index({ status: 1 });
 
 module.exports =
