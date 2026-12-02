@@ -230,3 +230,78 @@ describe('Task 1 · Người chạy tự hủy vé đã trả và được hoàn
     assert.equal(await Registration.countDocuments({ userId: runner.id, eventId: f.event._id, status: 'CONFIRMED' }), 1);
   });
 });
+
+describe('Task 2 · Tiền hoàn của đơn chuyển khoản chỉ dùng mua vé', () => {
+  const BANK = { name: 'Vietcombank', accountNumber: '0123456789', accountName: 'NGUYEN VAN A' };
+
+  // Người chạy mua vé bằng chuyển khoản rồi hủy: ví có 100.000đ, toàn bộ bị khóa.
+  async function lockedRunner() {
+    const f = await openEvent(), runner = await createUser();
+    assert.equal((await cancel(runner, await buyWithTransfer(runner, f))).status, 200);
+    return runner;
+  }
+
+  it('trang ví trả về phần số dư bị khóa', async () => {
+    const runner = await lockedRunner();
+    const wallet = await request('/wallet', { as: runner });
+    assert.equal(wallet.status, 200);
+    assert.equal(wallet.body.wallet.balance, 100000);
+    assert.equal(wallet.body.wallet.lockedBalance, 100000);
+  });
+
+  it('không rút được tiền bị khóa về ngân hàng', async () => {
+    const runner = await lockedRunner();
+    const result = await request('/withdrawals', { method: 'POST', as: runner, body: { amount: 50000, bank: BANK } });
+    assert.equal(result.status, 400);
+    assert.equal(result.body.code, ERROR_CODES.WITHDRAW_INSUFFICIENT);
+    assert.equal((await walletOf(runner)).balance, 100000);
+  });
+
+  it('chỉ rút được phần tiền thường khi ví có cả tiền thường và tiền bị khóa', async () => {
+    const runner = await lockedRunner();
+    await Wallet.updateOne({ userId: runner.id }, { $inc: { balance: 60000 } });
+    const tooMuch = await request('/withdrawals', { method: 'POST', as: runner, body: { amount: 70000, bank: BANK } });
+    assert.equal(tooMuch.status, 400);
+    const ok = await request('/withdrawals', { method: 'POST', as: runner, body: { amount: 60000, bank: BANK } });
+    assert.equal(ok.status, 201, JSON.stringify(ok.body));
+    const wallet = await walletOf(runner);
+    assert.equal(wallet.balance, 100000);
+    assert.equal(wallet.lockedBalance, 100000);
+  });
+
+  it('không mua được tin trên marketplace bằng tiền bị khóa', async () => {
+    const f = await openEvent(), seller = await createUser({ balance: 500000 });
+    const registration = await Registration.findOne({ 'payment.bookingId': await buyWithWallet(seller, f) });
+    const listed = await request('/marketplace', { method: 'POST', as: seller, body: { listingType: 'BIB_TRANSFER', registrationId: registration._id, title: 'Nhượng vé 21K', price: 100000 } });
+    const buyer = await lockedRunner();
+    const result = await request('/marketplace/' + listed.body.listing._id + '/buy', { method: 'POST', as: buyer, body: { newRunnerProfile: runnerInfo } });
+    assert.equal(result.status, 409);
+    assert.equal(result.body.code, ERROR_CODES.WALLET_LOCKED_FUNDS);
+    assert.equal((await walletOf(buyer)).balance, 100000);
+    assert.equal((await Registration.findById(registration._id)).userId.toString(), seller.id);
+  });
+
+  it('mua vé bằng ví thì tiêu tiền bị khóa trước và ghi lại vào đơn', async () => {
+    const runner = await lockedRunner();
+    await Wallet.updateOne({ userId: runner.id }, { $inc: { balance: 50000 } });
+    const f = await openEvent();
+    const bookingId = await buyWithWallet(runner, f);
+    const wallet = await walletOf(runner);
+    assert.equal(wallet.balance, 50000);
+    assert.equal(wallet.lockedBalance, 0);
+    assert.equal((await Booking.findById(bookingId)).walletLockedUsed, 100000);
+  });
+
+  it('hủy vé đã mua bằng tiền bị khóa thì tiền hoàn lại bị khóa, không biến thành tiền rút được', async () => {
+    const runner = await lockedRunner();
+    const f = await openEvent();
+    const bookingId = await buyWithWallet(runner, f);
+    assert.equal((await cancel(runner, bookingId)).status, 200);
+    const wallet = await walletOf(runner);
+    assert.equal(wallet.balance, 100000);
+    assert.equal(wallet.lockedBalance, 100000);
+    const refund = await Refund.findOne({ bookingId }).lean();
+    assert.equal(refund.lockedAmount, 100000);
+    assert.equal(refund.organizerOwes, 0);
+  });
+});

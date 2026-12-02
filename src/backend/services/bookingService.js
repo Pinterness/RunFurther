@@ -106,6 +106,7 @@ async function completeBooking(bookingId, userId, method, session, bankReference
   if (method === 'WALLET' && booking.finalAmount > 0) {
     const result = await processPayment(userId, booking.finalAmount, 'REGISTRATION', booking._id, 'BOOKING-' + booking._id, session);
     transactionId = String(result.ledger._id);
+    booking.walletLockedUsed = result.ledger.lockedAmount || 0;
   }
   const points = booking.pointsDiscount / 1000;
   if (points > 0) {
