@@ -10,6 +10,7 @@ const transaction = require('../services/transaction');
 const { expireBookings, completeBooking } = require('../services/bookingService');
 const { assert, httpError } = require('../lib/errors');
 const errorCodes = require('../lib/errorCodes');
+const { PAYABLE_EVENT_STATUSES } = require('../../lib/eventStatus.cjs');
 const { paymentInstructions, activeBankAccount, sameBankAccount } = require('../services/bankService');
 const { runnerDetails } = require('../services/runnerProfileService');
 const { automaticTransfer } = require('../config/sepay');
@@ -89,7 +90,7 @@ async function confirmBooking(req, res, next) {
       }
       assert(booking.status === 'HOLD' && booking.expiresAt > new Date(), 409, 'Booking has expired.');
       const event = await lockOperationalEvent(booking.eventId, session);
-      assert(!['CANCELLED', 'COMPLETED'].includes(event.status), 409, 'Giải đã hủy hoặc kết thúc.', 'EVENT_NOT_PAYABLE');
+      assert(PAYABLE_EVENT_STATUSES.includes(event.status), 409, 'Giải không còn nhận thanh toán (chưa mở bán, đã hủy hoặc đã kết thúc).', 'EVENT_NOT_PAYABLE');
       assert(!bookingTransfer(booking, event).transferBlocked, 409, 'Chuyển khoản đã tắt hoặc tài khoản nhận đã thay đổi. Không chuyển theo mã cũ; dùng ví hoặc liên hệ chủ giải nếu đã chuyển tiền.');
       assert(paymentInstructions(booking.bankSnapshot, booking.finalAmount, booking.orderCode).vietQrUrl, 409, 'Đơn chưa có thông tin chuyển khoản hợp lệ. Thanh toán bằng ví hoặc tạo đơn mới sau khi chủ giải cấu hình ngân hàng.');
       const paymentRequest = await PaymentRequest.findOneAndUpdate({ requestKey: 'BOOKING-' + booking._id }, {
@@ -115,7 +116,7 @@ async function getBookingById(req, res, next) {
     const booking = await Booking.findOne({ _id: req.params.bookingId, userId: req.userId }).populate('eventId', 'name slug status dateInfo location moderation bankAccountInfo bankTransferEnabled').populate('categoryId', 'name code distance price').lean();
     assert(booking, 404, 'Booking not found.');
     const registration = booking.status === 'PAID' ? await Registration.findOne({ 'payment.bookingId': booking._id, userId: req.userId }).lean() : null;
-    const paymentBlocked = !booking.eventId || ['CANCELLED', 'COMPLETED'].includes(booking.eventId.status) || ['HIDDEN', 'SUSPENDED'].includes(booking.eventId.moderation?.state);
+    const paymentBlocked = !booking.eventId || !PAYABLE_EVENT_STATUSES.includes(booking.eventId.status) || ['HIDDEN', 'SUSPENDED'].includes(booking.eventId.moderation?.state);
     const instructions = bookingTransfer(booking, booking.eventId);
     if (paymentBlocked || booking.status !== 'HOLD' || new Date(booking.expiresAt) <= new Date()) instructions.vietQrUrl = null;
     res.json({ booking: publicBooking(booking), registration, ...instructions, paymentBlocked, holdSecondsRemaining: Math.max(0, Math.floor((new Date(booking.expiresAt) - Date.now()) / 1000)) });

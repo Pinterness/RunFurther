@@ -8,6 +8,7 @@ const PaymentRequest = require('../models/PaymentRequest');
 const { processPayment } = require('./walletService');
 const transaction = require('./transaction');
 const BibCounter = require('../models/BibCounter');
+const { PAYABLE_EVENT_STATUSES } = require('../../lib/eventStatus.cjs');
 const { assert } = require('../lib/errors');
 
 async function expireBookings({ userId, eventId, bookingId } = {}) {
@@ -48,7 +49,7 @@ async function completeBooking(bookingId, userId, method, session, bankReference
     (booking.status === 'EXPIRED' && delayedTransfer), 409, 'Booking is no longer available.');
   assert(method === 'WALLET' || (method === 'VIETQR' && bankReference), 400, 'Verified payment is required.');
   const event = await lockOperationalEvent(booking.eventId, session);
-  assert(!['CANCELLED', 'COMPLETED'].includes(event.status), 409, 'Giải đã hủy hoặc kết thúc.', 'EVENT_NOT_PAYABLE');
+  assert(PAYABLE_EVENT_STATUSES.includes(event.status), 409, 'Giải không còn nhận thanh toán (chưa mở bán, đã hủy hoặc đã kết thúc).', 'EVENT_NOT_PAYABLE');
   if (booking.status === 'EXPIRED') {
     // The expiry job already released this hold. Reacquire only an unsold slot, atomically.
     const available = await EventCategory.findOneAndUpdate({ _id: booking.categoryId, eventId: booking.eventId,

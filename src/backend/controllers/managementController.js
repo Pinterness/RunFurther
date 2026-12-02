@@ -5,7 +5,9 @@ const Organization = require('../models/Organization');
 const Registration = require('../models/Registration');
 const EventAccount = require('../models/EventAccount');
 const transaction = require('../services/transaction');
-const { assert } = require('../lib/errors');
+const { assert, httpError } = require('../lib/errors');
+const errorCodes = require('../lib/errorCodes');
+const { EVENT_STATUSES, canChangeEventStatus, nextEventStatuses } = require('../../lib/eventStatus.cjs');
 const { bankSettingsPatch, listBanks } = require('../services/bankService');
 const { validateImages } = require('./imageController');
 function pick(body, keys) { return Object.fromEntries(keys.filter(key => body[key] !== undefined).map(key => [key, body[key]])); }
@@ -46,6 +48,14 @@ async function updateEvent(req, res, next) {
     // Hủy là trạng thái cuối: đổi ngược sẽ gỡ các lệnh chặn check-in, race-kit, kết quả của giải đã hủy.
     assert(event.status !== 'CANCELLED' || data.status === undefined || data.status === 'CANCELLED', 409,
       'Giải đã hủy. Không đổi được trạng thái nữa.', 'EVENT_CANCELLED');
+    if (data.status !== undefined) {
+      assert(EVENT_STATUSES.includes(data.status), 400, 'Trạng thái giải không hợp lệ.', errorCodes.EVENT_STATUS_INVALID);
+      // Chỉ đi theo bảng luật ở src/lib/eventStatus.cjs, ví dụ giải đã kết thúc không mở bán lại được.
+      if (!canChangeEventStatus(event.status, data.status)) {
+        throw Object.assign(httpError(409, 'Không chuyển được trạng thái giải theo hướng này.', errorCodes.EVENT_STATUS_INVALID),
+          { details: { from: event.status, allowed: nextEventStatuses(event.status) } });
+      }
+    }
     if (req.body.status === 'REGISTRATION_OPEN' && event.status !== 'REGISTRATION_OPEN') {
       assert(await require('../models/EventCategory').exists({ eventId: event._id, quotaTotal: { $gt: 0 } }), 409, 'Thêm ít nhất một cự ly có số suất trước khi mở đăng ký.');
     }

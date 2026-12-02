@@ -235,3 +235,52 @@ describe('Task 4 · Bảng kết quả xếp hạng trong từng cự ly', () =>
     assert.equal(page.pagination.totalPages, 3);
   });
 });
+
+describe('Task 5 · Trạng thái giải chỉ đi theo các bước hợp lệ', () => {
+  const patchStatus = (f, status, extra = {}) => request('/admin/events/' + f.event._id, { method: 'PATCH', as: f.owner, body: { status, ...extra } });
+
+  it('đi đủ vòng đời DRAFT → PUBLISHED → mở → đóng → mở lại → kết thúc', async () => {
+    const f = await openEvent();
+    await Event.updateOne({ _id: f.event._id }, { status: 'DRAFT' });
+    for (const status of ['PUBLISHED', 'REGISTRATION_OPEN', 'REGISTRATION_CLOSED', 'REGISTRATION_OPEN', 'COMPLETED']) {
+      const response = await patchStatus(f, status);
+      assert.equal(response.status, 200, status + ' → ' + JSON.stringify(response.body));
+    }
+  });
+
+  it('giải đã kết thúc không mở bán lại được, giải đang bán không quay về nháp', async () => {
+    const f = await openEvent();
+    for (const status of ['PUBLISHED', 'DRAFT']) {
+      const response = await patchStatus(f, status);
+      assert.equal(response.status, 409, status);
+      assert.equal(response.body.code, ERROR_CODES.EVENT_STATUS_INVALID);
+      assert.deepEqual(response.body.details.allowed, ['REGISTRATION_CLOSED', 'COMPLETED', 'CANCELLED']);
+    }
+    assert.equal((await patchStatus(f, 'COMPLETED')).status, 200);
+    for (const status of ['REGISTRATION_OPEN', 'REGISTRATION_CLOSED', 'CANCELLED']) {
+      assert.equal((await patchStatus(f, status)).status, 409, status);
+    }
+    assert.equal((await Event.findById(f.event._id)).status, 'COMPLETED');
+  });
+
+  it('gửi lại đúng trạng thái hiện tại kèm thông tin khác vẫn lưu được; trạng thái lạ trả 400', async () => {
+    const f = await openEvent();
+    assert.equal((await patchStatus(f, 'REGISTRATION_OPEN', { name: 'Giải đổi tên' })).status, 200);
+    assert.equal((await Event.findById(f.event._id)).name, 'Giải đổi tên');
+    assert.equal((await patchStatus(f, 'ARCHIVED')).status, 400);
+    assert.equal((await patchStatus(f, { $ne: 'DRAFT' })).status, 400);
+  });
+
+  it('chỉ nhận tiền khi giải đang mở hoặc vừa đóng đăng ký', async () => {
+    const f = await openEvent(), early = await createUser({ balance: 1000000 }), legacy = await createUser({ balance: 1000000 });
+    const kept = await hold(early, f), stale = await hold(legacy, f);
+    // Đóng đăng ký sau khi người chạy đã giữ chỗ: suất đã giữ vẫn được trả tiền.
+    assert.equal((await patchStatus(f, 'REGISTRATION_CLOSED')).status, 200);
+    assert.equal((await pay(early, kept.body.booking._id)).status, 200);
+    // Dữ liệu cũ có giải bị đưa về nháp khi còn đơn giữ chỗ: không trả tiền được nữa.
+    await Event.updateOne({ _id: f.event._id }, { status: 'DRAFT' });
+    const blocked = await pay(legacy, stale.body.booking._id);
+    assert.equal(blocked.status, 409);
+    assert.equal(blocked.body.code, 'EVENT_NOT_PAYABLE');
+  });
+});
