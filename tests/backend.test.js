@@ -127,6 +127,44 @@ test('QR lookup is exact; check-in and kit are idempotent and retain their opera
   assert.equal((await api(path + '/checkin', 'POST', { qrToken: ticket.qrToken }, null, headers)).status, 409);
 });
 
+test('Tra cứu ở trạm che số điện thoại, không quét được danh bạ và đóng khi giải dừng', async () => {
+  const f = await fixture(), ticket = (await paid(f)).registration;
+  const desk = await EventAccount.create({ eventId: f.event._id, employeeName: 'Desk', accountType: 'CHECKIN', loginCode: 'DESKPRIV' + (++seq), createdBy: f.owner._id });
+  const path = '/staff/events/' + f.event._id, headers = { 'x-login-code': desk.loginCode };
+  const find = q => api(path + '/search?q=' + encodeURIComponent(q), 'GET', null, null, headers);
+  // Chuỗi quá ngắn ("09") từng trả 20 người kèm số điện thoại mỗi lần.
+  assert.equal((await find('09')).status, 400);
+  // Số điện thoại chỉ tra theo số cuối; đầu số chung như "0900" không được trả về cả giải.
+  assert.equal((await find('0900')).runners.length, 0);
+  const byPhone = await find('0000');
+  assert.equal(byPhone.runners.length, 1);
+  assert.notEqual(byPhone.runners[0].runnerProfile.phone, '0900000000');
+  assert.match(byPhone.runners[0].runnerProfile.phone, /^09•+00$/);
+  // Email không còn là cách dò xem một người có đăng ký giải hay không.
+  assert.equal((await find('runner@test.local')).runners.length, 0);
+  // BIB phải khớp đủ cả mã; một phần BIB không liệt kê được người khác.
+  assert.equal((await find(ticket.bibNumber.toLowerCase())).runners.length, 1);
+  assert.equal((await find(ticket.bibNumber.slice(0, -3))).runners.length, 0);
+  assert.equal((await find('Runn')).runners.length, 1);
+  const byQr = await api(path + '/search?mode=qr&q=' + ticket.qrToken, 'GET', null, null, headers);
+  assert.match(byQr.runners[0].runnerProfile.phone, /^09•+00$/);
+  // Giải kết thúc hoặc bị hủy thì PIN cũ không đọc được người chạy nữa.
+  for (const status of ['COMPLETED', 'CANCELLED']) {
+    await Event.updateOne({ _id: f.event._id }, { status });
+    assert.equal((await find('Runner')).status, 409, status);
+  }
+});
+
+test('Nhập sai PIN nhiều lần ở route nghiệp vụ bị khóa tạm theo từng giải', async () => {
+  const f = await fixture(), other = await fixture();
+  const desk = await EventAccount.create({ eventId: other.event._id, employeeName: 'Desk', accountType: 'CHECKIN', loginCode: 'DESKOK' + (++seq), createdBy: other.owner._id });
+  const path = '/staff/events/' + f.event._id + '/search?q=Runner';
+  for (let i = 0; i < 20; i++) assert.equal((await api(path, 'GET', null, null, { 'x-login-code': 'WRONG' + i })).status, 401);
+  assert.equal((await api(path, 'GET', null, null, { 'x-login-code': 'WRONG-NEXT' })).status, 429);
+  // Khóa chỉ áp cho giải đang bị dò; trạm của giải khác dùng chung mạng vẫn làm việc bình thường.
+  assert.equal((await api('/staff/events/' + other.event._id + '/search?q=Runner', 'GET', null, null, { 'x-login-code': desk.loginCode })).status, 200);
+});
+
 test('Signup persists runner details; profile edits are private and cannot elevate roles', async () => {
   const profile = { gender: 'Nữ', birthday: '1997-08-12', nationality: 'Việt Nam', club: 'Morning runners', shirtSize: 'XXL', emergencyContact: 'Người thân', emergencyPhone: '0900000001' };
   const created = await api('/auth/register', 'POST', { email: 'profile@test.local', password: 'long-test-password', fullName: 'Runner Profile', phone: '0900000000', profile, systemRole: 'SUPER_ADMIN' });
@@ -819,6 +857,9 @@ test('Staff creation, revocation and code rotation remain scoped to one event', 
   assert.equal((await api(path, 'POST', { employeeName: 'Escalation', accountType: 'EVENT_ADMIN' }, a.owner)).status, 400);
   assert.equal((await api(path, 'POST', { employeeName: 'Other', accountType: 'CHECKIN' }, worker)).status, 403);
   const pinHeaders = { 'x-login-code': created.account.loginCode };
+  // Giải nháp chưa vận hành nên trạm chưa tra được người chạy; mở giải rồi mới kiểm phạm vi PIN.
+  assert.equal((await api('/staff/events/' + a.event._id + '/search?q=test', 'GET', null, null, pinHeaders)).status, 409);
+  await Event.updateOne({ _id: a.event._id }, { status: 'REGISTRATION_OPEN' });
   assert.equal((await api('/staff/events/' + a.event._id + '/search?q=test', 'GET', null, null, pinHeaders)).status, 200);
   assert.equal((await api('/staff/events/' + a.event._id + '/race-kit', 'POST', { bibNumber: 'NO' }, worker)).status, 403);
   assert.equal((await api('/staff/events/' + b.event._id + '/search?q=test', 'GET', null, worker)).status, 403);

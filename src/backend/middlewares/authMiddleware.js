@@ -65,6 +65,25 @@ async function verifyUserToken(req, res, next) {
   return next();
 }
 
+// Chỉ /login có rate limit, nên trước đây có thể dò PIN thẳng qua /search, /checkin, /race-kit.
+// Đếm lần nhập sai theo IP và theo giải: cả trạm dùng chung một wifi mà nhập đúng PIN thì không bị chặn,
+// còn khóa ở giải bị dò không ảnh hưởng trạm của giải khác.
+const PIN_FAIL_MAX = 20;
+const PIN_FAIL_WINDOW_MS = 15 * 60 * 1000;
+const pinFailures = new Map();
+setInterval(() => {
+  for (const [key, item] of pinFailures) if (item.until <= Date.now()) pinFailures.delete(key);
+}, PIN_FAIL_WINDOW_MS).unref();
+function pinLocked(key) {
+  const item = pinFailures.get(key);
+  return Boolean(item && item.until > Date.now() && item.count >= PIN_FAIL_MAX);
+}
+function recordPinFailure(key) {
+  let item = pinFailures.get(key);
+  if (!item || item.until <= Date.now()) { item = { count: 0, until: Date.now() + PIN_FAIL_WINDOW_MS }; pinFailures.set(key, item); }
+  item.count += 1;
+}
+
 async function verifyStaffLoginCode(req, res, next) {
   const loginCode = req.headers['x-login-code'];
   const eventId = getEventId(req);
@@ -77,6 +96,12 @@ async function verifyStaffLoginCode(req, res, next) {
     return res.status(401).json({ message: 'Staff login code is required.' });
   }
 
+  const failureKey = req.ip + '|' + eventId;
+  if (pinLocked(failureKey)) {
+    res.set('Retry-After', String(Math.ceil((pinFailures.get(failureKey).until - Date.now()) / 1000)));
+    return res.status(429).json({ message: 'Nhập sai mã nhân sự quá nhiều lần. Vui lòng thử lại sau ít phút.' });
+  }
+
   try {
     const account = await EventAccount.findOne({
       eventId,
@@ -85,6 +110,7 @@ async function verifyStaffLoginCode(req, res, next) {
     });
 
     if (!account) {
+      recordPinFailure(failureKey);
       return res.status(401).json({ message: 'Invalid or inactive staff login code.' });
     }
 
