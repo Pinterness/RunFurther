@@ -9,17 +9,18 @@ import { useEffect, useState } from 'react';
 const THEMES = ['forest', 'clay', 'ocean', 'plum'];
 
 /**
- * @param {{ name?: string, theme?: string, src?: string | null, large?: boolean, standalone?: boolean }} props
+ * @param {{ name?: string, theme?: string, src?: string | null, large?: boolean, standalone?: boolean, label?: string }} props
  *   `name`: họ tên để lấy chữ viết tắt và nhãn; `theme`: màu nền khi không có ảnh; `src`: avatarUrl từ API;
- *   `large`: cỡ lớn ở trang hồ sơ; `standalone`: avatar đứng một mình, cần được đọc lên.
+ *   `large`: cỡ lớn ở trang hồ sơ; `standalone`: avatar đứng một mình, cần được đọc lên; `label`: nhãn thay cho
+ *   "Ảnh đại diện của {tên}" (ví dụ ảnh đang xem trước, chưa lưu).
  */
-export default function RunnerAvatar({ name = '', theme = 'forest', src = null, large = false, standalone = false }) {
+export default function RunnerAvatar({ name = '', theme = 'forest', src = null, large = false, standalone = false, label: customLabel }) {
   const [failed, setFailed] = useState(false);
   // Đổi ảnh (src mới) thì thử tải lại, kể cả khi ảnh trước đó từng lỗi.
   useEffect(() => { setFailed(false); }, [src]);
   const initials = (name || '').trim().split(/\s+/).filter(Boolean).slice(-2).map(part => Array.from(part)[0]).join('').toUpperCase() || 'RF';
   const safeTheme = THEMES.includes(theme) ? theme : 'forest';
-  const label = 'Ảnh đại diện của ' + (name || 'người chạy');
+  const label = customLabel || 'Ảnh đại diện của ' + (name || 'người chạy');
   const photo = Boolean(src) && !failed;
   const a11y = standalone ? { role: 'img', 'aria-label': label } : { 'aria-hidden': 'true' };
   return <span className={`runner-avatar avatar-${safeTheme}${large ? ' avatar-large' : ''}${photo ? ' has-photo' : ''}`} {...a11y}>

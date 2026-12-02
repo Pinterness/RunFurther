@@ -33,9 +33,17 @@ function avatarFolder(env = process.env.NODE_ENV) {
   return env === 'production' ? 'avatars' : 'dev/avatars';
 }
 
-/** Mã ảnh (public_id) duy nhất của một người dùng: server tự chọn, người dùng không tự đặt được. */
-function avatarPublicId(userId) {
-  return `${avatarFolder()}/${userId}`;
+/**
+ * Mã ảnh (public_id) mới cho một lần tải: thư mục theo môi trường cộng 128 bit ngẫu nhiên. Không chứa id người dùng,
+ * nên không ai dò ra ảnh của người khác từ id (ObjectId đoán được), dù ảnh trên Cloudinary là công khai (soát 12-02).
+ */
+function newAvatarPublicId() {
+  return `${avatarFolder()}/${crypto.randomBytes(16).toString('hex')}`;
+}
+
+/** Mã ảnh do chính môi trường này cấp (đúng thư mục, đúng dạng mã ngẫu nhiên). */
+function isOwnAvatarId(publicId) {
+  return typeof publicId === 'string' && new RegExp(`^${avatarFolder()}/[0-9a-f]{32}$`).test(publicId);
 }
 
 /** Cấu hình đọc lúc gọi (không đọc lúc nạp module). Thiếu biến nào thì báo tải ảnh tạm tắt, không ký bằng secret rỗng. */
@@ -50,9 +58,10 @@ function cloudinaryConfig() {
 }
 
 // Tham số cố định do server chọn. allowed_formats chặn SVG/HTML; transformation là biến đổi khi nhận: Cloudinary chỉ
-// lưu bản đã thu về cạnh dài tối đa 1024px.
+// lưu bản đã thu về cạnh dài tối đa 1024px. overwrite=false: mỗi chữ ký chỉ tạo được đúng một ảnh, không tải đè lên
+// ảnh đang hiện được.
 const UPLOAD_RULES = Object.freeze({
-  overwrite: 'true',
+  overwrite: 'false',
   invalidate: 'true',
   allowed_formats: 'jpg,png,webp',
   transformation: 'c_limit,w_1024,h_1024',
@@ -60,13 +69,13 @@ const UPLOAD_RULES = Object.freeze({
 
 /**
  * Bộ trường để trình duyệt gửi thẳng lên Cloudinary (file không đi qua Render).
- * @param {string} userId Người đang đăng nhập.
+ * @param {string} publicId Mã ảnh server vừa cấp (newAvatarPublicId), đã lưu làm mã đang chờ của người dùng.
  * @param {Date} [now] Thời điểm ký.
  * @returns {{ uploadUrl: string, fields: Record<string, string | number> }}
  */
-function uploadSignature(userId, now = new Date()) {
+function uploadSignature(publicId, now = new Date()) {
   const { cloudName, apiKey, apiSecret } = cloudinaryConfig();
-  const params = { ...UPLOAD_RULES, public_id: avatarPublicId(userId), timestamp: Math.floor(now.getTime() / 1000) };
+  const params = { ...UPLOAD_RULES, public_id: publicId, timestamp: Math.floor(now.getTime() / 1000) };
   return {
     uploadUrl: `https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudName)}/image/upload`,
     fields: { ...params, api_key: apiKey, signature: signParams(params, apiSecret) },
@@ -109,10 +118,13 @@ const DESTROY_TIMEOUT_MS = 10_000;
  * Xóa hẳn một ảnh trên Cloudinary (Upload API destroy). Ký kèm invalidate=true: mặc định của destroy là false, khi đó
  * bản đã phát qua CDN vẫn mở được dù ảnh gốc đã xóa. "not found" coi như đã xóa. Lỗi nào khác cũng ném 502, để nơi
  * gọi không đổi DB khi ảnh vẫn còn trên Cloudinary.
+ * Chỉ xóa ảnh trong thư mục của môi trường đang chạy: máy dev có DB khôi phục từ bản sao production (mã avatars/…)
+ * thì bỏ qua, không xóa ảnh thật của người dùng (soát 12-02).
  * @param {string} publicId Mã ảnh.
  * @param {{ timeoutMs?: number }} [options] Thời gian chờ tối đa.
  */
 async function destroyImage(publicId, { timeoutMs = DESTROY_TIMEOUT_MS } = {}) {
+  if (!isOwnAvatarId(publicId)) return;
   let config;
   try { config = cloudinaryConfig(); } catch {
     // Câu báo của cloudinaryConfig ("vẫn chọn được hình có sẵn") sai ở đây: chính việc đổi hay xóa ảnh đang bị chặn.
@@ -135,7 +147,35 @@ async function destroyImage(publicId, { timeoutMs = DESTROY_TIMEOUT_MS } = {}) {
   }
 }
 
+const ACCEPTED_FORMATS = new Set(['jpg', 'png', 'webp']);
+const MAX_EDGE = 1024;
+
+/**
+ * Hỏi Admin API xem ảnh vừa tải có thật sự là ảnh đạt yêu cầu không: loại image, kiểu upload, định dạng jpg/png/webp,
+ * cạnh dài tối đa 1024px, đúng version. Lớp này không dựa vào chữ ký tải lên: cách ký v1 của Cloudinary không thoát ký
+ * tự "&" trong giá trị, và resource_type nằm ngoài chữ ký, nên server tự kiểm kết quả thật (soát 12-02).
+ * @returns {Promise<{ ok: true } | { ok: false, exists: boolean }>} Không có ảnh thì exists=false.
+ */
+async function inspectUpload(publicId, version) {
+  const { cloudName, apiKey, apiSecret } = cloudinaryConfig();
+  let response;
+  try {
+    response = await fetch(`https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudName)}/resources/image/upload/${publicId}`, {
+      headers: { Authorization: 'Basic ' + Buffer.from(`${apiKey}:${apiSecret}`).toString('base64') },
+      signal: AbortSignal.timeout(DESTROY_TIMEOUT_MS),
+    });
+  } catch {
+    response = null;
+  }
+  if (response?.status === 404) return { ok: false, exists: false };
+  const asset = response?.ok ? await response.json().catch(() => null) : null;
+  if (!asset) throw httpError(502, 'Chưa kiểm được ảnh vừa tải với máy chủ ảnh. Hãy bấm "Tải ảnh lên" lần nữa sau ít phút.', errorCodes.AVATAR_CHECK_FAILED);
+  const ok = asset.public_id === publicId && asset.resource_type === 'image' && asset.type === 'upload'
+    && ACCEPTED_FORMATS.has(asset.format) && asset.width <= MAX_EDGE && asset.height <= MAX_EDGE && asset.version === version;
+  return ok ? { ok: true } : { ok: false, exists: true };
+}
+
 module.exports = {
-  signParams, avatarFolder, avatarPublicId, cloudinaryConfig, uploadSignature, responseSignature, isGenuineUpload, avatarDeliveryUrl,
-  destroyImage,
+  signParams, avatarFolder, newAvatarPublicId, isOwnAvatarId, cloudinaryConfig, uploadSignature, responseSignature, isGenuineUpload, avatarDeliveryUrl,
+  destroyImage, inspectUpload,
 };

@@ -51,9 +51,12 @@ const userSchema = new mongoose.Schema(
     // Người dưới 16 tuổi tự xác nhận "Bố mẹ đã biết mình đổi ảnh đại diện" ở lần tải ảnh đầu (lời tự xác nhận, không
     // phải xác minh phụ huynh). Giữ lại cả khi xóa ảnh.
     avatarGuardianAckAt: { type: Date, default: undefined },
-    // Số phiên bản Cloudinary lớn nhất từng nhận, giữ cả khi ảnh bị xóa hay bị gỡ: chặn gửi lại một phản hồi tải lên
-    // cũ (chữ ký vẫn đúng) để dựng lại ảnh đã bị Super Admin gỡ.
-    avatarMaxVersion: { type: Number, default: undefined },
+    // Mã ảnh vừa cấp cho lần tải đang chờ xác nhận (mỗi lần xin chữ ký một mã ngẫu nhiên). Bước xác nhận chỉ nhận đúng mã
+    // này và xóa nó ngay, nên một phản hồi tải lên cũ (chữ ký vẫn đúng) không dựng lại được ảnh đã xóa hay đã bị gỡ.
+    avatarPendingId: { type: String, maxlength: 120, default: undefined },
+    // Ảnh không còn ai dùng mà lần xóa trên Cloudinary bị lỗi (ảnh cũ sau khi đổi, ảnh tải dở). Lần thao tác ảnh sau xóa
+    // lại, để ảnh mặt cũ không nằm mãi trên mạng (soát 12-02). Chỉ server đọc, không trả ra API.
+    avatarTrash: { type: [{ type: String, maxlength: 120 }], default: undefined },
     // Lần Super Admin gỡ ảnh đại diện không phù hợp gần nhất: ai gỡ và lúc nào.
     avatarRemovedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: undefined },
     avatarRemovedAt: { type: Date, default: undefined },

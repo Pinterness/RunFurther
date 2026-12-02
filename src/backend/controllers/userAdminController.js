@@ -144,8 +144,8 @@ async function dismissPasswordRequest(req, res, next) {
 /**
  * DELETE /api/admin/platform/users/:id/avatar: gỡ ảnh đại diện không phù hợp. Chỉ gỡ ảnh tự tải (hình có sẵn nằm trong
  * danh sách trắng). Dùng chung hàm xóa với người dùng tự xóa: xóa hẳn trên Cloudinary kèm hủy bản trên CDN; Cloudinary
- * lỗi thì 502 và không đổi gì. Ghi ai gỡ và lúc nào. Mốc avatarMaxVersion giữ nguyên, nên người dùng không gửi lại được
- * phản hồi tải lên cũ để dựng lại ảnh vừa bị gỡ.
+ * lỗi thì 502 và không đổi gì. Ghi ai gỡ và lúc nào. Mã đang chờ của người dùng cũng bị hủy, nên một phản hồi tải lên
+ * cũ hay đang dở không dựng lại được ảnh vừa bị gỡ.
  */
 async function removeUserAvatar(req, res, next) {
   try {

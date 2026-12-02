@@ -24,6 +24,11 @@ export default function UserAdmin({ currentUserId }) {
   // action: { type: 'status', user, status }, { type: 'reset', user } hoặc { type: 'avatar', user }.
   const [action, setAction] = useState(null), [reason, setReason] = useState(''), [busy, setBusy] = useState(false), [formError, setFormError] = useState('');
   const [temporary, setTemporary] = useState(''), [copied, setCopied] = useState(false);
+  // Ảnh xem trước trong hộp thoại gỡ ảnh không tải được (URL hỏng): hiện câu báo thay cho ảnh vỡ.
+  const [previewBroken, setPreviewBroken] = useState(false);
+  // Gỡ ảnh xong: câu báo cho trình đọc màn hình, và id dòng cần nhận focus (nút "Gỡ ảnh đại diện" vừa biến mất khỏi dòng).
+  const [notice, setNotice] = useState(''), [focusRow, setFocusRow] = useState(null);
+  const tableRef = useRef(null);
   // Số thứ tự lần tải gần nhất: tìm hai lần liên tiếp mà kết quả lần đầu về sau thì bỏ kết quả đó, không để nó đè lên
   // kết quả của lần tìm mới.
   const latest = useRef(0);
@@ -45,9 +50,14 @@ export default function UserAdmin({ currentUserId }) {
     }
   }
   useEffect(() => { load(); }, [search, page, reloadKey]);
+  useEffect(() => {
+    if (!focusRow) return;
+    tableRef.current?.querySelector(`tr[data-user-id="${focusRow}"] .organizer-row-actions button`)?.focus();
+    setFocusRow(null);
+  }, [list, focusRow]);
 
   const manageable = user => user && user.id !== currentUserId && user.systemRole !== 'SUPER_ADMIN';
-  function open(next) { setAction(next); setReason(''); setFormError(''); setTemporary(''); setCopied(false); }
+  function open(next) { setAction(next); setReason(''); setFormError(''); setTemporary(''); setCopied(false); setPreviewBroken(false); }
   // Đóng hộp thoại thì xóa luôn mật khẩu tạm khỏi bộ nhớ của trang: nó chỉ được hiện một lần.
   function close() { if (busy) return; setAction(null); setTemporary(''); setCopied(false); }
 
@@ -74,7 +84,9 @@ export default function UserAdmin({ currentUserId }) {
     setBusy(true); setFormError('');
     try {
       await api(`/admin/platform/users/${action.user.id}/avatar`, { method: 'DELETE' });
+      const { id, fullName } = action.user;
       setAction(null); await load();
+      setNotice(`Đã gỡ ảnh đại diện của ${fullName}.`); setFocusRow(id);
     } catch (failure) { setFormError(failure.message); } finally { setBusy(false); }
   }
 
@@ -116,9 +128,10 @@ export default function UserAdmin({ currentUserId }) {
         <div><input id="user-search" type="search" maxLength={100} value={draft} onChange={event => setDraft(event.target.value)} /><button className="button-dark" type="submit">Tìm</button></div>
       </form>
       {loading && <p role="status">Đang tải...</p>}
-      {loaded && <div className="user-admin-table" role="region" aria-label="Danh sách tài khoản" tabIndex={0}><table>
+      <p className="user-admin-notice" aria-live="polite">{notice}</p>
+      {loaded && <div ref={tableRef} className="user-admin-table" role="region" aria-label="Danh sách tài khoản" tabIndex={0}><table>
         <thead><tr><th scope="col">Email</th><th scope="col">Họ tên</th><th scope="col">Vai trò</th><th scope="col">Trạng thái</th><th scope="col">Thao tác</th></tr></thead>
-        <tbody>{list.users.map(user => <tr key={user.id}>
+        <tbody>{list.users.map(user => <tr key={user.id} data-user-id={user.id}>
           <td>{user.email}</td>
           <td><span className="user-admin-name"><RunnerAvatar name={user.fullName} theme={user.avatarTheme} src={user.avatarUrl} /><span>{user.fullName}{user.id === currentUserId && <small> (bạn)</small>}</span></span></td>
           <td>{roles[user.systemRole] || user.systemRole}</td>
@@ -142,11 +155,13 @@ export default function UserAdmin({ currentUserId }) {
 
     {action?.type === 'avatar' && <Modal title={'Gỡ ảnh đại diện: ' + action.user.email} busy={busy} onClose={close}>
       <div className="avatar-review">
-        {action.user.avatarUrl && <img src={action.user.avatarUrl} alt={'Ảnh đại diện hiện tại của ' + action.user.fullName} width={160} height={160} />}
-        <p className="dialog-copy">Ảnh bị xóa hẳn khỏi máy chủ ảnh và bộ nhớ đệm CDN; người này quay về avatar chữ viết tắt và có thể tải ảnh khác. Người gỡ và thời điểm được lưu lại.</p>
+        {action.user.avatarUrl && !previewBroken
+          ? <img src={action.user.avatarUrl} alt={'Ảnh đại diện hiện tại của ' + action.user.fullName} width={160} height={160} onError={() => setPreviewBroken(true)} />
+          : <p className="avatar-review-missing">Không tải được ảnh xem trước. Bạn vẫn có thể gỡ ảnh này.</p>}
+        <p className="dialog-copy">Ảnh bị xóa hẳn khỏi máy chủ ảnh và bộ nhớ đệm CDN; người này quay về ảnh đại diện bằng chữ cái đầu của tên và có thể tải ảnh khác. Người gỡ và thời điểm được lưu lại.</p>
       </div>
       {formError && <p role="alert" className="notice notice-error">{formError}</p>}
-      <div className="form-bottom"><button className="button-primary" disabled={busy} onClick={submitAvatarRemoval}>{busy ? 'Đang gỡ...' : 'Gỡ ảnh đại diện'}</button></div>
+      <div className="form-bottom"><button className="button-danger" disabled={busy} onClick={submitAvatarRemoval}>{busy ? 'Đang gỡ...' : 'Gỡ ảnh đại diện'}</button></div>
     </Modal>}
 
     {action?.type === 'reset' && <Modal title={'Đặt lại mật khẩu: ' + action.user.email} busy={busy} onClose={close}>

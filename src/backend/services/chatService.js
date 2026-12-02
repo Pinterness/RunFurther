@@ -83,20 +83,40 @@ const otherOf = (conversation, userId) => conversation.participants.find(id => !
  * lúc đọc, không lưu trong cuộc trò chuyện, nên người xóa hồ sơ công khai thì handle thành null (T15).
  * @param {Array<unknown>} userIds
  * avatarUrl là đường dẫn ảnh đại diện (P29) hoặc null khi chưa có ảnh.
+ * @param {{ viewerId?: unknown }} [options] Người đang xem (người dùng thường). Có viewerId thì ảnh theo đúng luật xem hồ
+ *   sơ cộng đồng: chủ ảnh bị khóa tài khoản, chưa đủ tuổi, hay có Block ở chiều nào với người xem thì không hiện ảnh
+ *   (soát lần 2, 12-02: người bị chặn từng vẫn thấy ảnh mới của người chặn mình). Trang báo cáo của Super Admin không
+ *   truyền viewerId.
  * @returns {Promise<Map<string, { displayName: string, avatarTheme: string, avatarUrl: string | null, handle: string | null }>>}
  */
-async function loadPeople(userIds) {
+async function loadPeople(userIds, { viewerId } = {}) {
   const [users, profiles] = await Promise.all([
-    User.find({ _id: { $in: userIds } }).select({ fullName: 1, avatarTheme: 1, avatar: 1 }).lean(),
+    User.find({ _id: { $in: userIds } }).select({ fullName: 1, avatarTheme: 1, avatar: 1, status: 1 }).lean(),
     CommunityProfile.find({ userId: { $in: userIds } }).select({ userId: 1, handle: 1 }).lean(),
   ]);
   const handles = new Map(profiles.map(profile => [String(profile.userId), profile.handle]));
+  // Chỉ đọc thêm ngày sinh và Block cho người thật sự có ảnh để hiện, nên gửi tin giữa hai người chưa có ảnh không tốn
+  // thêm lệnh nào (ngân sách lệnh của chat-messages.test.js).
+  const candidates = viewerId ? users.filter(user => user.avatar && handles.has(String(user._id))).map(user => user._id) : [];
+  const [runners, blocks] = candidates.length ? await Promise.all([
+    RunnerProfile.find({ userId: { $in: candidates } }).select({ userId: 1, dob: 1 }).lean(),
+    Block.find({ $or: [{ blockerId: viewerId, blockedId: { $in: candidates } }, { blockedId: viewerId, blockerId: { $in: candidates } }] })
+      .select({ blockerId: 1, blockedId: 1 }).lean(),
+  ]) : [[], []];
+  const dobs = new Map(runners.map(runner => [String(runner.userId), runner.dob]));
+  const blockedWithViewer = new Set(blocks.flatMap(block => [String(block.blockerId), String(block.blockedId)]));
+  const photoVisible = user => {
+    const id = String(user._id);
+    // Ảnh chỉ hiện cho người khác khi chủ ảnh đang bật hồ sơ cộng đồng (lời hứa ở văn bản đồng ý profile-v2 và màn tải
+    // ảnh); không có hồ sơ thì giao diện vẽ chữ viết tắt.
+    if (!handles.has(id)) return false;
+    if (!viewerId) return true;
+    return user.status === 'ACTIVE' && isAtLeastAge(dobs.get(id), MIN_AGE) && !blockedWithViewer.has(id);
+  };
   return new Map(users.map(user => [String(user._id), {
     displayName: user.fullName,
     avatarTheme: user.avatarTheme ?? 'forest',
-    // Ảnh chỉ hiện cho người khác khi chủ ảnh đang bật hồ sơ cộng đồng (lời hứa ở văn bản đồng ý profile-v2 và màn tải
-    // ảnh); không có hồ sơ thì giao diện vẽ chữ viết tắt.
-    avatarUrl: handles.has(String(user._id)) ? avatarUrlOf(user.avatar) : null,
+    avatarUrl: photoVisible(user) ? avatarUrlOf(user.avatar) : null,
     handle: handles.get(String(user._id)) ?? null,
   }]));
 }
@@ -127,7 +147,7 @@ function presentConversation(conversation, userId, people) {
 }
 
 async function presentOne(conversation, userId) {
-  return presentConversation(conversation, userId, await loadPeople([otherOf(conversation, userId)]));
+  return presentConversation(conversation, userId, await loadPeople([otherOf(conversation, userId)], { viewerId: userId }));
 }
 
 /**
@@ -517,7 +537,7 @@ async function listConversations(userId, query = {}) {
   const filter = { participants: me, ...(cursor ? { $and: [boxFilter, cursor] } : boxFilter) };
   const rows = await Conversation.find(filter).sort({ lastMessageAt: -1, _id: -1 }).limit(CONVERSATION_PAGE + 1).lean();
   const shown = rows.slice(0, CONVERSATION_PAGE);
-  const [people, realtime] = await Promise.all([loadPeople(shown.map(row => otherOf(row, userId))), isRealtimeOn()]);
+  const [people, realtime] = await Promise.all([loadPeople(shown.map(row => otherOf(row, userId)), { viewerId: userId }), isRealtimeOn()]);
   return { conversations: shown.map(row => presentConversation(row, userId, people)), hasMore: rows.length > CONVERSATION_PAGE, realtime };
 }
 
@@ -556,7 +576,7 @@ const BLOCK_LIST_MAX = 200;
  */
 async function listBlocks(userId) {
   const rows = await Block.find({ blockerId: userId }).sort({ createdAt: -1 }).limit(BLOCK_LIST_MAX).lean();
-  const people = await loadPeople(rows.map(row => row.blockedId));
+  const people = await loadPeople(rows.map(row => row.blockedId), { viewerId: userId });
   return {
     blocks: rows.map(row => {
       const { displayName, avatarTheme, avatarUrl } = people.get(String(row.blockedId)) ?? UNKNOWN_PERSON;

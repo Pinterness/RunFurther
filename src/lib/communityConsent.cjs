@@ -26,8 +26,8 @@ const CHAT_V1 = Object.freeze({
 const PROFILE_V2 = Object.freeze({
   version: 'profile-v2',
   text: 'Khi bật hồ sơ cộng đồng, các thành viên đã đăng nhập RunFurther sẽ thấy họ tên, ảnh đại diện (ảnh bạn tự tải, hình có sẵn bạn chọn, '
-    + 'hoặc màu avatar nếu bạn chưa có ảnh), tên hồ sơ (handle), lời giới thiệu và tháng bạn tham gia. Ảnh đại diện cũng hiện cạnh bài đăng, '
-    + 'bình luận và tin nhắn của bạn. Câu lạc bộ và số liệu thành tích tổng hợp chỉ hiện khi bạn bật từng mục. '
+    + 'hoặc màu avatar nếu bạn chưa có ảnh), tên hồ sơ (handle), lời giới thiệu và tháng bạn tham gia. Ảnh đại diện cũng hiện cạnh bài đăng '
+    + 'của bạn và trong danh sách tin nhắn. Câu lạc bộ và số liệu thành tích tổng hợp chỉ hiện khi bạn bật từng mục. '
     + 'Hồ sơ không bao giờ hiện email, số điện thoại, ngày sinh, giấy tờ tùy thân, thông tin sức khỏe, số BIB hay giải bạn sắp chạy. '
     + 'Khách chưa đăng nhập không xem được hồ sơ. Bạn tắt hồ sơ lúc nào cũng được, và tắt là xóa hẳn hồ sơ cộng đồng; '
     + 'ảnh đại diện thì bạn xóa riêng ở trang tài khoản, và xóa là xóa hẳn khỏi máy chủ ảnh. '

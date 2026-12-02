@@ -17,7 +17,6 @@ const { blockedWith, visibleOwnerMatch } = require('./communityService');
 const { findVisiblePost, assertEligible, touchProfile, takeDailySlot, readPostId, postNotFound } = require('./postService');
 const { encodeCursor, decodeCursor, cursorFilterAfter } = require('./postCursor');
 const transaction = require('./transaction');
-const { avatarUrlOf } = require('./avatar');
 const { httpError } = require('../lib/errors');
 const errorCodes = require('../lib/errorCodes');
 
@@ -37,7 +36,8 @@ function presentComment({ comment, user, profile, viewerId }) {
     text: comment.text,
     createdAt: comment.createdAt,
     mine: String(comment.authorId) === String(viewerId),
-    author: { handle: profile.handle, displayName: user.fullName, avatarTheme: user.avatarTheme ?? 'forest', avatarUrl: avatarUrlOf(user.avatar) },
+    // Không trả ảnh đại diện: văn bản đồng ý profile-v2 chỉ hứa ảnh hiện ở hồ sơ, cạnh bài đăng và trong danh sách tin nhắn.
+    author: { handle: profile.handle, displayName: user.fullName, avatarTheme: user.avatarTheme ?? 'forest' },
   };
 }
 
@@ -52,7 +52,7 @@ async function listComments(viewerId, rawPostId, { cursor: rawCursor, now = new 
   const rows = await PostComment.aggregate([
     { $match: { postId: post._id, hiddenAt: null, ...(hidden.length ? { authorId: { $nin: hidden } } : {}), ...cursorFilterAfter(cursor) } },
     { $sort: { createdAt: 1, _id: 1 } },
-    { $lookup: { from: User.collection.name, localField: 'authorId', foreignField: '_id', as: 'user', pipeline: [{ $project: { fullName: 1, avatarTheme: 1, avatar: 1, status: 1 } }] } },
+    { $lookup: { from: User.collection.name, localField: 'authorId', foreignField: '_id', as: 'user', pipeline: [{ $project: { fullName: 1, avatarTheme: 1, status: 1 } }] } },
     { $lookup: { from: RunnerProfile.collection.name, localField: 'authorId', foreignField: 'userId', as: 'runner', pipeline: [{ $project: { dob: 1 } }] } },
     { $lookup: { from: CommunityProfile.collection.name, localField: 'authorId', foreignField: 'userId', as: 'profile', pipeline: [{ $project: { handle: 1 } }] } },
     { $set: { user: { $first: '$user' }, runner: { $first: '$runner' }, profile: { $first: '$profile' } } },

@@ -32,10 +32,20 @@ if (!/^mongodb:\/\/(127\.0\.0\.1|localhost)[:/]/.test(uri)) {
 // Backend gọi destroy qua fetch: chặn tại đây, ghi lại để kiểm, không có request nào ra Cloudinary thật.
 const nativeFetch = global.fetch;
 const destroyCalls = [];
+// Ảnh trình duyệt đã "tải lên" Cloudinary giả (route trong fakeCloudinary): public_id → các trường Admin API trả về, để
+// bước xác nhận của backend kiểm được ảnh thật như với Cloudinary thật.
+const cloudAssets = new Map();
 global.fetch = async (input, options = {}) => {
   const url = String(input);
   if (url.startsWith('https://api.cloudinary.com/')) {
-    destroyCalls.push({ url, form: Object.fromEntries(new URLSearchParams(String(options.body))) });
+    const lookup = /\/resources\/image\/upload\/(.+)$/.exec(url);
+    if (lookup && (options.method ?? 'GET') === 'GET') {
+      const asset = cloudAssets.get(decodeURIComponent(lookup[1]));
+      return asset ? Response.json(asset) : Response.json({ error: { message: 'Resource not found' } }, { status: 404 });
+    }
+    const form = Object.fromEntries(new URLSearchParams(String(options.body)));
+    destroyCalls.push({ url, form });
+    cloudAssets.delete(form.public_id);
     return Response.json({ result: 'ok' });
   }
   return nativeFetch(input, options);
@@ -138,6 +148,8 @@ async function fakeCloudinary(page, uploads, { failUpload = false, imageStatus =
     uploads.push({ fields, file });
     await new Promise(resolve => setTimeout(resolve, 400)); // đủ lâu để thấy thanh tiến độ
     const version = Math.floor(Date.now() / 1000) + uploads.length;
+    const { width, height } = inspectJpeg(file.bytes);
+    cloudAssets.set(fields.public_id, { public_id: fields.public_id, version, format: 'jpg', width, height, bytes: file.bytes.length, resource_type: 'image', type: 'upload' });
     const signature = crypto.createHash('sha1').update(`public_id=${fields.public_id}&version=${version}${SECRET}`).digest('hex');
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ public_id: fields.public_id, version, signature }) });
   });
@@ -230,8 +242,13 @@ async function cleanup() {
     // 2. Sai định dạng và ảnh quá lớn: báo lỗi tiếng Việt qua vùng role="alert", không gửi gì lên Cloudinary.
     await fileInput(page).setInputFiles(svgFile);
     await expect(page.locator(ALERT)).toHaveText('Chỉ nhận ảnh JPG, PNG hoặc WebP.');
+    // Chọn lại đúng file sai lần nữa: vùng đọc tự động phải đổi DOM để trình đọc màn hình đọc lại câu báo.
+    await page.locator(ALERT).evaluate(node => { window.__alertChanges = 0; new MutationObserver(list => { window.__alertChanges += list.length; }).observe(node, { childList: true, subtree: true, characterData: true }); });
+    await fileInput(page).setInputFiles(svgFile);
+    await expect.poll(() => page.evaluate(() => window.__alertChanges)).toBeGreaterThan(0);
+    await expect(page.locator(ALERT)).toHaveText('Chỉ nhận ảnh JPG, PNG hoặc WebP.');
     await fileInput(page).setInputFiles(bigFile);
-    await expect(page.locator(ALERT)).toHaveText('Ảnh lớn hơn 20 MB. Hãy chọn ảnh nhỏ hơn.');
+    await expect(page.locator(ALERT)).toHaveText('Ảnh nặng hơn 20 MB. Hãy chọn ảnh nhẹ hơn.');
     assert.equal(uploads.length, 0);
 
     // 3. Mạng lỗi khi tải lên: báo rõ, ảnh xem trước vẫn còn để bấm lại.
@@ -240,6 +257,11 @@ async function cleanup() {
     await openAvatarEditor(offline);
     await fileInput(offline).setInputFiles(SAMPLE);
     await expect(offline.locator('.avatar-crop-note')).toContainText('cắt vuông quanh khuôn mặt');
+    // Mất mạng khi gọi API của RunFurther: câu báo tiếng Việt, không hiện nguyên văn "Failed to fetch" của trình duyệt.
+    await offline.route(apiBase + '/auth/me/avatar/signature', route => route.abort('internetdisconnected'));
+    await offline.getByRole('button', { name: 'Tải ảnh lên' }).click();
+    await expect(offline.locator(ALERT)).toHaveText('Không kết nối được máy chủ. Kiểm tra mạng rồi thử lại.');
+    await offline.unroute(apiBase + '/auth/me/avatar/signature');
     await offline.getByRole('button', { name: 'Tải ảnh lên' }).click();
     await expect(offline.locator(ALERT)).toContainText('Mạng bị gián đoạn');
     await expect(offline.getByRole('button', { name: 'Tải ảnh lên' })).toBeEnabled();
@@ -255,14 +277,16 @@ async function cleanup() {
     await expect(page.locator(STATUS)).toHaveText('Đã cập nhật ảnh đại diện.');
     assert.equal(uploads.length, 1);
     const [first] = uploads;
-    assert.equal(first.fields.public_id, `dev/avatars/${ana.id}`);
+    assert.match(first.fields.public_id, /^dev\/avatars\/[0-9a-f]{32}$/);
+    assert.ok(!first.fields.public_id.includes(ana.id), 'mã ảnh không được chứa id người dùng');
+    assert.equal(first.fields.overwrite, 'false');
     assert.equal(first.fields.allowed_formats, 'jpg,png,webp');
     assert.equal(first.file.contentType, 'image/jpeg');
     assert.ok(first.file.bytes.length < 2 * 1024 * 1024, `ảnh gửi đi ${first.file.bytes.length} byte`);
     const jpeg = inspectJpeg(first.file.bytes);
     assert.ok(Math.max(jpeg.width, jpeg.height) <= 1024 && jpeg.width > 0, `kích thước ${jpeg.width}x${jpeg.height}`);
     assert.equal(jpeg.exif, false, 'ảnh gửi đi không được còn EXIF');
-    const photoUrl = new RegExp(`^https://res\\.cloudinary\\.com/runfurther-ui-gia/image/upload/c_fill,g_face,w_256,h_256,f_auto,q_auto/v\\d+/dev/avatars/${ana.id}$`);
+    const photoUrl = new RegExp(`^https://res\\.cloudinary\\.com/runfurther-ui-gia/image/upload/c_fill,g_face,w_256,h_256,f_auto,q_auto/v\\d+/dev/avatars/[0-9a-f]{32}$`);
     await expectPhoto(headerImage(page), photoUrl);
     await expect(page.getByRole('button', { name: 'Đổi ảnh' })).toBeVisible();
     await shot(page, '4-da-co-anh');
@@ -294,14 +318,23 @@ async function cleanup() {
     await page.getByRole('button', { name: 'Xóa ảnh' }).click();
     await expect(page.getByText('Xóa hẳn ảnh này khỏi máy chủ ảnh?')).toBeVisible();
     await expect(page.locator('.avatar-confirm .button-danger')).toBeFocused();
+    const storedPhoto = (await User.findById(ana.id).lean()).avatar.publicId;
+    const destroysBeforeDelete = destroyCalls.length;
+    // "Giữ lại" và phím Escape đều đóng khung xác nhận và trả focus về nút "Xóa ảnh" (không rơi về đầu trang).
     await page.getByRole('button', { name: 'Giữ lại' }).click();
-    assert.equal(destroyCalls.length, 0);
+    await expect(page.getByRole('button', { name: 'Xóa ảnh' })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.avatar-confirm .button-danger')).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.avatar-confirm')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Xóa ảnh' })).toBeFocused();
+    assert.equal(destroyCalls.length, destroysBeforeDelete);
     await page.getByRole('button', { name: 'Xóa ảnh' }).click();
     await page.locator('.avatar-confirm .button-danger').click();
     await expect(page.locator(STATUS)).toContainText('Đã xóa ảnh đại diện');
-    assert.equal(destroyCalls.length, 1);
-    assert.equal(destroyCalls[0].form.public_id, `dev/avatars/${ana.id}`);
-    assert.equal(destroyCalls[0].form.invalidate, 'true');
+    await expect(page.getByRole('button', { name: 'Chọn ảnh từ máy' })).toBeFocused();
+    const deleteDestroys = destroyCalls.slice(destroysBeforeDelete);
+    assert.deepEqual(deleteDestroys.map(call => [call.form.public_id, call.form.invalidate]), [[storedPhoto, 'true']]);
     await expect(page.locator('.account-trigger .avatar-monogram')).toHaveText('ÁD');
 
     // 8. Chọn hình có sẵn bằng bàn phím: header đổi sang hình đó, ô được đánh dấu đang chọn.
@@ -310,6 +343,7 @@ async function cleanup() {
     await page.keyboard.press('Enter');
     await expect(page.locator(STATUS)).toHaveText('Đã chọn hình "Cáo chạy trail".');
     await expect(fox).toHaveAttribute('aria-pressed', 'true');
+    await expect(fox).toBeFocused();
     await expectPhoto(headerImage(page), '/avatars/cao-chay.svg');
     await shot(page, '7-hinh-co-san');
 
@@ -317,6 +351,15 @@ async function cleanup() {
     await fileInput(page).setInputFiles(SAMPLE);
     await page.getByRole('button', { name: 'Tải ảnh lên' }).click();
     await expect(page.locator(STATUS)).toHaveText('Đã cập nhật ảnh đại diện.');
+    await expect(page.getByRole('button', { name: 'Đổi ảnh' })).toBeFocused();
+    // Đang có ảnh tự tải mà bấm hình có sẵn thì phải hỏi lại, vì ảnh tự tải sẽ bị xóa hẳn.
+    const cat = page.getByRole('button', { name: 'Mèo chạy bộ' });
+    await cat.click();
+    await expect(page.getByText('Dùng hình "Mèo chạy bộ"? Ảnh bạn tự tải sẽ bị xóa hẳn khỏi máy chủ ảnh.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Dùng hình này' })).toBeFocused();
+    await page.getByRole('button', { name: 'Giữ ảnh của tôi' }).click();
+    await expect(cat).toBeFocused();
+    await expectPhoto(headerImage(page), photoUrl);
     const adminPage = await openAs(browser, admin);
     await fakeCloudinary(adminPage, []);
     await adminPage.goto(base + '/admin', { waitUntil: 'domcontentloaded' });
@@ -326,15 +369,18 @@ async function cleanup() {
     const row = adminPage.locator('tr', { hasText: ana.email });
     await expectPhoto(row.locator('.runner-avatar img'), photoUrl);
     const destroysBeforeAdmin = destroyCalls.length;
+    const photoBeforeAdmin = (await User.findById(ana.id).lean()).avatar.publicId;
     await row.getByRole('button', { name: 'Gỡ ảnh đại diện' }).click();
     await expect(adminPage.getByRole('img', { name: 'Ảnh đại diện hiện tại của Lê Ánh Dương' })).toBeVisible();
     await shot(adminPage, '8-admin-go-anh');
     await adminPage.getByRole('dialog').getByRole('button', { name: 'Gỡ ảnh đại diện' }).click();
     await expect(row).toContainText('Đã gỡ ảnh đại diện');
     await expect(row.getByRole('button', { name: 'Gỡ ảnh đại diện' })).toHaveCount(0);
+    await expect(adminPage.locator('.user-admin-notice')).toHaveText('Đã gỡ ảnh đại diện của Lê Ánh Dương.');
+    await expect(row.getByRole('button', { name: 'Khóa' })).toBeFocused();
     const adminDestroys = destroyCalls.slice(destroysBeforeAdmin);
     assert.equal(adminDestroys.length, 1);
-    assert.equal(adminDestroys[0].form.public_id, `dev/avatars/${ana.id}`);
+    assert.equal(adminDestroys[0].form.public_id, photoBeforeAdmin);
     assert.equal(adminDestroys[0].form.invalidate, 'true');
     const removed = await User.findById(ana.id).lean();
     assert.equal(removed.avatar, null);
@@ -345,9 +391,15 @@ async function cleanup() {
     const kidPage = await openAs(browser, kid);
     await fakeCloudinary(kidPage, kidUploads);
     await openAvatarEditor(kidPage);
-    await expect(kidPage.getByText('Bạn có thể dùng hình minh họa bên dưới thay cho ảnh mặt thật.')).toBeVisible();
+    await expect(kidPage.getByText('Bạn chưa đủ 16 tuổi. Muốn tải ảnh từ máy, hãy báo bố mẹ rồi tick ô bên dưới; hoặc chọn một hình minh họa có sẵn.')).toBeVisible();
     const pick = kidPage.getByRole('button', { name: 'Chọn ảnh từ máy' });
     await expect(pick).toBeDisabled();
+    const profileSaves = [];
+    kidPage.on('request', request => { if (request.method() === 'PATCH' && request.url().endsWith('/auth/me')) profileSaves.push(request.url()); });
+    await kidPage.getByLabel('Bố mẹ đã biết mình đổi ảnh đại diện').focus();
+    await kidPage.keyboard.press('Enter');
+    await kidPage.waitForTimeout(600);
+    assert.deepEqual(profileSaves, [], 'Enter trên ô tick không được lưu cả form hồ sơ');
     await kidPage.getByLabel('Bố mẹ đã biết mình đổi ảnh đại diện').check();
     await expect(pick).toBeEnabled();
     await shot(kidPage, '9-duoi-16');
@@ -361,30 +413,65 @@ async function cleanup() {
     assert.ok((await User.findById(kid.id).lean()).avatarGuardianAckAt instanceof Date);
     await expect(kidPage.locator('.avatar-guardian')).toHaveCount(0);
 
-    // 12. Chưa khai ngày sinh: không bị gọi là "chưa đủ 16 tuổi"; gõ ngày sinh mà chưa lưu thì vẫn phải tick, vì server
-    //     xét ngày sinh đã lưu.
+    // 12. Chưa khai ngày sinh: không bị gọi là "chưa đủ 16 tuổi", không bị bảo tick ô phụ huynh; có nút đưa tới ô ngày
+    //     sinh. Gõ ngày sinh mà chưa lưu thì vẫn chưa tải ảnh được, vì server xét ngày sinh đã lưu.
     const unknownPage = await openAs(browser, noBirthday);
     await fakeCloudinary(unknownPage, []);
     await openAvatarEditor(unknownPage);
     await expect(unknownPage.locator('.avatar-guardian')).toContainText('chưa có ngày sinh');
     await expect(unknownPage.locator('.avatar-guardian')).not.toContainText('chưa đủ 16 tuổi');
+    await expect(unknownPage.getByLabel('Bố mẹ đã biết mình đổi ảnh đại diện')).toHaveCount(0);
+    await unknownPage.getByRole('button', { name: 'Thêm ngày sinh' }).click();
+    await expect(unknownPage.locator('#profile-runner-birthday')).toBeFocused();
     await unknownPage.locator('#profile-runner-birthday').fill('1990-01-01');
     await expect(unknownPage.locator('.avatar-guardian')).toBeVisible();
     await expect(unknownPage.getByRole('button', { name: 'Chọn ảnh từ máy' })).toBeDisabled();
     await unknownPage.context().close();
 
-    // 13. Ảnh đã lên Cloudinary mà bước xác nhận hỏng: bấm "Bỏ ảnh này" thì bản tải dở bị xóa trên Cloudinary.
+    // 13. Ảnh đã lên Cloudinary mà bước xác nhận hỏng: bấm "Bỏ ảnh này" thì chỉ bản tải dở bị xóa trên Cloudinary, ảnh
+    //     đang dùng giữ nguyên.
     const halfPage = await openAs(browser, bao);
-    await fakeCloudinary(halfPage, []);
-    await halfPage.route(apiBase + '/auth/me/avatar', route => (route.request().method() === 'PUT' ? route.abort('internetdisconnected') : route.continue()));
+    const halfUploads = [];
+    await fakeCloudinary(halfPage, halfUploads);
     await openAvatarEditor(halfPage);
     await fileInput(halfPage).setInputFiles(SAMPLE);
     await halfPage.getByRole('button', { name: 'Tải ảnh lên' }).click();
-    await expect(halfPage.locator(ALERT)).not.toBeEmpty();
+    await expect(halfPage.locator(STATUS)).toHaveText('Đã cập nhật ảnh đại diện.');
+    const savedPhoto = (await User.findById(bao.id).lean()).avatar.publicId;
+    const savedUrl = await headerImage(halfPage).getAttribute('src');
+    await halfPage.route(apiBase + '/auth/me/avatar', route => (route.request().method() === 'PUT' ? route.abort('internetdisconnected') : route.continue()));
+    await fileInput(halfPage).setInputFiles(SAMPLE);
+    await halfPage.getByRole('button', { name: 'Tải ảnh lên' }).click();
+    await expect(halfPage.locator(ALERT)).toContainText('Ảnh đã lên máy chủ ảnh nhưng chưa lưu được vào hồ sơ');
     const destroysBefore = destroyCalls.length;
     await halfPage.getByRole('button', { name: 'Bỏ ảnh này' }).click();
     await expect(halfPage.locator(STATUS)).toContainText('Đã bỏ ảnh');
-    assert.ok(destroyCalls.slice(destroysBefore).some(call => call.form.public_id === `dev/avatars/${bao.id}`), 'bản tải dở phải bị xóa trên Cloudinary');
+    assert.ok(destroyCalls.slice(destroysBefore).some(call => call.form.public_id === halfUploads[1].fields.public_id), 'bản tải dở phải bị xóa trên Cloudinary');
+    assert.ok(!destroyCalls.slice(destroysBefore).some(call => call.form.public_id === savedPhoto), 'ảnh đang dùng không được bị xóa');
+    assert.equal((await User.findById(bao.id).lean()).avatar?.publicId, savedPhoto);
+    await expectPhoto(headerImage(halfPage), savedUrl);
+    await expect(halfPage.getByRole('button', { name: 'Đổi ảnh' })).toBeFocused();
+    await halfPage.unroute(apiBase + '/auth/me/avatar');
+
+    // 14. Server từ chối ảnh (400 AVATAR_INVALID): khung xem trước được bỏ, không còn nút "Tải ảnh lên" gửi lại ảnh hỏng.
+    await halfPage.route(apiBase + '/auth/me/avatar', route => (route.request().method() === 'PUT'
+      ? route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ message: 'Ảnh vừa tải không đạt yêu cầu: chỉ nhận ảnh JPG, PNG hoặc WebP, cạnh dài tối đa 1024px. Hãy chọn ảnh khác.', code: 'AVATAR_INVALID' }) })
+      : route.continue()));
+    await fileInput(halfPage).setInputFiles(SAMPLE);
+    await halfPage.getByRole('button', { name: 'Tải ảnh lên' }).click();
+    await expect(halfPage.locator(ALERT)).toContainText('Hãy chọn ảnh khác.');
+    await expect(halfPage.getByRole('button', { name: 'Tải ảnh lên' })).toHaveCount(0);
+    await expect(halfPage.getByRole('button', { name: 'Đổi ảnh' })).toBeFocused();
+    await halfPage.unroute(apiBase + '/auth/me/avatar');
+
+    // 15. Xác nhận dùng hình có sẵn: trong lúc chờ server, focus nằm trên nút đang bận (không rơi về đầu trang).
+    await halfPage.route(apiBase + '/auth/me/avatar/preset', async route => { await new Promise(resolve => setTimeout(resolve, 800)); await route.continue(); });
+    const shoe = halfPage.getByRole('button', { name: 'Đôi giày chạy' });
+    await shoe.click();
+    await halfPage.getByRole('button', { name: 'Dùng hình này' }).click();
+    await expect(halfPage.getByRole('button', { name: 'Đang đổi...' })).toBeFocused();
+    await expect(halfPage.locator(STATUS)).toHaveText('Đã chọn hình "Đôi giày chạy".');
+    await expect(shoe).toBeFocused();
     await halfPage.context().close();
 
     // 11. Điện thoại 390px: khung không tràn ngang, lưới hình có sẵn vẫn 4 cột.
@@ -399,7 +486,7 @@ async function cleanup() {
     await phone.context().close();
 
     assert.deepEqual(pageErrors, [], 'trang có lỗi JavaScript');
-    console.log('checkAvatarUI: đạt cả 13 bước.');
+    console.log('checkAvatarUI: đạt cả 15 bước.');
   } catch (error) {
     console.error(error);
     process.exitCode = 1;
