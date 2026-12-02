@@ -1,5 +1,5 @@
 const mongoose = require('mongoose');
-const { words, searchConditions, relevance, singleParam, categoryConditions, monthRange, cityKey, matchingCityNames } = require('../services/eventSearch');
+const { words, searchConditions, relevance, singleParam, categoryConditions, monthRange, cityKey, matchingCityNames, phaseFilter } = require('../services/eventSearch');
 const { availableEvent } = require('../services/eventPolicy');
 const Event = require("../models/Event");
 const EventCategory = require("../models/EventCategory");
@@ -67,13 +67,16 @@ async function listEvents(req, res, next) {
     assert(finished === undefined || finished === 'include', 400, 'Tham số finished không hợp lệ.', 'INVALID_QUERY');
     // Mặc định (không từ khóa) chỉ hiện giải chưa diễn ra (P31, L1). Có từ khóa thì tìm cả giải đã xong, vì người dùng có
     // thể đang tìm để xem kết quả. ?upcoming=false giữ nghĩa cũ: hiện tất cả.
-    const upcomingOnly = req.query.upcoming === 'true' || (req.query.upcoming !== 'false' && !hasKeyword && finished !== 'include');
+    // Chọn giai đoạn đăng ký thì chính giai đoạn đó quyết định có giải đã xong hay không (chip "Đã diễn ra").
+    const phase = phaseFilter(req.query, now);
+    if (phase) (filter.$and ||= []).push(phase);
+    const upcomingOnly = req.query.upcoming === 'true' || (req.query.upcoming !== 'false' && !hasKeyword && finished !== 'include' && !phase);
     if (upcomingOnly) {
       filter['dateInfo.raceDate'] = { $gte: now };
       filter.status = { $in: PUBLIC_EVENT_STATUSES.filter(status => status !== 'COMPLETED') };
     }
     const conditions = searchConditions(req.query.search);
-    if (conditions.length) filter.$and = conditions;
+    if (conditions.length) (filter.$and ||= []).push(...conditions);
     // Thành phố so theo khóa chuẩn hóa ("HCM" khớp "TP. Hồ Chí Minh"), rồi lọc bằng đúng các tên gốc trong DB (L4).
     const city = singleParam(req.query, 'city');
     if (city !== undefined) {

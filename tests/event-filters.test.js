@@ -192,3 +192,41 @@ describe('Task 3 · Thành phố: chuẩn hóa tên khi lọc và danh sách đ�
     assert.deepEqual(all.body.cities.map(city => [city.name, city.count]), [['Huế', 2], ['TP. Hồ Chí Minh', 2]]);
   });
 });
+
+describe('Task 4 · Lọc theo trạng thái đăng ký, khớp đúng nhãn trên thẻ giải', () => {
+  const plan = (status, start, end, raceAt) => ({ status, dateInfo: {
+    registrationStart: new Date(Date.now() + start * DAY), registrationEnd: new Date(Date.now() + end * DAY), raceDate: new Date(Date.now() + raceAt * DAY) } });
+  async function everyPhase() {
+    await race('Dang mo', [[5, 0]], plan('REGISTRATION_OPEN', -1, 10, 20));
+    // Giống giải Cần Thơ trên DB dev: DB vẫn ghi đang mở nhưng đã quá hạn đăng ký.
+    await race('Mo nhung qua han', [[5, 0]], plan('REGISTRATION_OPEN', -40, -5, 20));
+    await race('Mo nhung chua toi gio', [[5, 0]], plan('REGISTRATION_OPEN', 5, 10, 20));
+    await race('Cong bo sap mo', [[5, 0]], plan('PUBLISHED', 5, 10, 20));
+    await race('Cong bo chua mo', [[5, 0]], plan('PUBLISHED', -5, 5, 20));
+    await race('Da dong', [[5, 0]], plan('REGISTRATION_CLOSED', -20, -2, 3));
+    await race('Da ket thuc', [[5, 0]], plan('COMPLETED', -40, -10, -3));
+    await race('Qua ngay chua doi trang thai', [[5, 0]], plan('REGISTRATION_OPEN', -40, -5, -1));
+  }
+
+  it('L6 · mỗi giai đoạn ra đúng các giải mà thẻ đang ghi giai đoạn đó', async () => {
+    const { registrationPhase } = await import('../src/lib/eventPhase.js');
+    await everyPhase();
+    const all = (await request('/events?finished=include&limit=100')).body.events;
+    for (const phase of ['open', 'upcoming', 'closed', 'finished']) {
+      const expected = all.filter(event => registrationPhase(event).key === phase).map(event => event.name).sort();
+      assert.ok(expected.length > 0, 'bộ dữ liệu phải có giải ở giai đoạn ' + phase);
+      assert.deepEqual(await names('phase=' + phase), expected, phase);
+    }
+    assert.deepEqual(await names('phase=closed'), ['Da dong', 'Mo nhung qua han']);
+  });
+
+  it('lọc giai đoạn chạy trước phân trang: tổng và số thẻ đúng', async () => {
+    await everyPhase();
+    const response = await request('/events?phase=upcoming&limit=1');
+    assert.equal(response.body.pagination.total, 2);
+    assert.equal(response.body.events.length, 1);
+    assert.equal((await rejected('phase=soon')).code, 'INVALID_QUERY');
+    // Có từ khóa thì điều kiện giai đoạn không được bị điều kiện tìm kiếm ghi đè.
+    assert.deepEqual(await names('phase=closed&search=mo'), ['Mo nhung qua han']);
+  });
+});

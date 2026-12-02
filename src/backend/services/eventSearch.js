@@ -93,6 +93,37 @@ function matchingCityNames(city, names) {
   });
 }
 
+// ---- Giai đoạn đăng ký (P31, L6) ----
+// Dịch đúng luật của registrationPhase (src/lib/eventPhase.js), hàm quyết định nhãn trên thẻ giải, thành điều kiện Mongo
+// đặt trước $facet: lọc sau khi phân trang sẽ ra trang thiếu thẻ và tổng sai. Trạng thái trong DB không tự đổi theo ngày
+// (giải Cần Thơ vẫn REGISTRATION_OPEN dù đã quá hạn), nên mọi giai đoạn đều xét cả mốc ngày.
+const PHASES = Object.freeze(['open', 'upcoming', 'closed', 'finished']);
+function phaseCondition(phase, now) {
+  const finished = { $or: [{ status: 'COMPLETED' }, { 'dateInfo.raceDate': { $lte: now } }] };
+  if (phase === 'finished') return finished;
+  const notFinished = { status: { $ne: 'COMPLETED' }, 'dateInfo.raceDate': { $gt: now } };
+  const conditions = {
+    open: { status: 'REGISTRATION_OPEN', 'dateInfo.registrationStart': { $lte: now }, 'dateInfo.registrationEnd': { $gt: now } },
+    upcoming: { status: { $in: ['REGISTRATION_OPEN', 'PUBLISHED'] }, 'dateInfo.registrationStart': { $gt: now } },
+    closed: { $or: [
+      { status: 'REGISTRATION_CLOSED' },
+      { status: 'REGISTRATION_OPEN', 'dateInfo.registrationStart': { $lte: now }, 'dateInfo.registrationEnd': { $lte: now } },
+    ] },
+  };
+  return { $and: [notFinished, conditions[phase]] };
+}
+/**
+ * @param {object} query req.query, tham số phase.
+ * @param {Date} now
+ * @returns {object|null} Điều kiện Mongo của giai đoạn, hoặc null khi không lọc.
+ */
+function phaseFilter(query, now) {
+  const phase = singleParam(query, 'phase');
+  if (phase === undefined) return null;
+  if (!PHASES.includes(phase)) throw invalid('Trạng thái đăng ký không hợp lệ.');
+  return phaseCondition(phase, now);
+}
+
 const VIETNAM_OFFSET_MS = 7 * 3600000;
 /**
  * Khoảng thời gian của một tháng theo giờ Việt Nam (+07:00). CI và server chạy UTC, nên 05:00 sáng 01-03 giờ Việt Nam
@@ -109,4 +140,4 @@ function monthRange(query) {
   return { $gte: new Date(Date.UTC(year, index, 1) - VIETNAM_OFFSET_MS), $lt: new Date(Date.UTC(year, index + 1, 1) - VIETNAM_OFFSET_MS) };
 }
 
-module.exports = { words, pattern, searchConditions, relevance, singleParam, categoryConditions, monthRange, cityKey, matchingCityNames };
+module.exports = { words, pattern, searchConditions, relevance, singleParam, categoryConditions, monthRange, cityKey, matchingCityNames, phaseFilter, PHASES };
