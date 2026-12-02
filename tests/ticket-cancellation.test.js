@@ -454,3 +454,90 @@ describe('Task 3 · Giải bị ẩn vẫn hoàn được', () => {
     assert.equal((await walletOf(runner)).balance, 300000);
   });
 });
+
+describe('Task 4 · Hủy đơn giữ chỗ để chọn lại cự ly ngay', () => {
+  const PaymentRequest = require('../src/backend/models/PaymentRequest');
+  const holdOnly = (user, f, paymentMethod = 'WALLET') => request('/bookings/hold', { method: 'POST', as: user, body: { eventId: f.event._id, categoryId: f.category._id, runnerInfo, paymentMethod } });
+  const cancelHold = (user, bookingId) => request('/bookings/' + bookingId + '/cancel', { method: 'POST', as: user, body: { expectedStatus: 'HOLD' } });
+
+  it('hủy đơn giữ chỗ thì nhả suất ngay và giữ chỗ lại được, ví không đổi', async () => {
+    const f = await openEvent(), runner = await createUser({ balance: 300000 });
+    const held = await holdOnly(runner, f);
+    assert.equal((await EventCategory.findById(f.category._id)).quotaHold, 1);
+    const result = await cancelHold(runner, held.body.booking._id);
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    assert.equal(result.body.booking.status, 'CANCELLED');
+    assert.equal((await Booking.findById(held.body.booking._id)).status, 'CANCELLED');
+    assert.equal((await EventCategory.findById(f.category._id)).quotaHold, 0);
+    assert.equal((await walletOf(runner)).balance, 300000);
+    assert.equal((await holdOnly(runner, f)).status, 201);
+  });
+
+  it('bấm hủy giữ chỗ nhiều lần cùng lúc chỉ nhả suất một lần', async () => {
+    const f = await openEvent(), runner = await createUser();
+    const held = await holdOnly(runner, f);
+    const results = await Promise.all([1, 2, 3].map(() => cancelHold(runner, held.body.booking._id)));
+    assert.ok(results.every(r => r.status === 200), JSON.stringify(results.map(r => r.body)));
+    assert.equal((await EventCategory.findById(f.category._id)).quotaHold, 0);
+  });
+
+  it('đã bấm "Tôi đã chuyển khoản" thì không hủy được kiểu này', async () => {
+    const f = await openEvent(), runner = await createUser();
+    const held = await holdOnly(runner, f, 'VIETQR');
+    assert.equal((await request('/bookings/' + held.body.booking._id + '/confirm', { method: 'POST', as: runner, body: { paymentMethod: 'VIETQR' } })).status, 202);
+    const result = await cancelHold(runner, held.body.booking._id);
+    assert.equal(result.status, 409);
+    assert.equal(result.body.code, ERROR_CODES.TRANSFER_SUBMITTED);
+    assert.equal((await Booking.findById(held.body.booking._id)).status, 'HOLD');
+    assert.equal((await EventCategory.findById(f.category._id)).quotaHold, 1);
+  });
+
+  it('yêu cầu đối soát SePay tạo sẵn lúc giữ chỗ mà người dùng chưa bấm gửi thì vẫn hủy được, yêu cầu bị đóng', async () => {
+    const f = await openEvent(), runner = await createUser();
+    const held = await holdOnly(runner, f, 'VIETQR');
+    const booking = await Booking.findById(held.body.booking._id);
+    const [payment] = await PaymentRequest.create([{ requestKey: 'BOOKING-' + booking._id, userId: runner.id, bookingId: booking._id, kind: 'BOOKING', amount: booking.finalAmount, status: 'PENDING' }]);
+    await PaymentRequest.collection.updateOne({ _id: payment._id }, { $set: { createdAt: booking.createdAt, updatedAt: booking.createdAt } });
+    const result = await cancelHold(runner, booking._id);
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    assert.equal((await PaymentRequest.findById(payment._id)).status, 'REJECTED');
+  });
+
+  it('người khác không hủy được đơn giữ chỗ của mình', async () => {
+    const f = await openEvent(), runner = await createUser(), other = await createUser();
+    const held = await holdOnly(runner, f);
+    assert.equal((await cancelHold(other, held.body.booking._id)).status, 404);
+    assert.equal((await Booking.findById(held.body.booking._id)).status, 'HOLD');
+  });
+
+  it('bấm hủy giữ chỗ khi đơn vừa được thanh toán thì báo đơn đã đổi, không hoàn tiền', async () => {
+    const f = await openEvent(), runner = await createUser({ balance: 300000 });
+    const bookingId = await buyWithWallet(runner, f);
+    const result = await cancelHold(runner, bookingId);
+    assert.equal(result.status, 409);
+    assert.equal(result.body.code, ERROR_CODES.BOOKING_CHANGED);
+    assert.equal((await Booking.findById(bookingId)).status, 'PAID');
+    assert.equal((await walletOf(runner)).balance, 200000);
+  });
+
+  it('trả bằng ví và hủy giữ chỗ cùng lúc thì chỉ một việc thành công, tiền và suất khớp nhau', async () => {
+    const outcomes = new Set();
+    // Lệnh hủy xuất phát trễ dần từng vòng (0, 1, 2 ms lặp lại) để có vòng hai transaction chồng lên nhau thật.
+    for (let round = 0; round < 24; round++) {
+      const f = await openEvent(), runner = await createUser({ balance: 300000 });
+      const held = await holdOnly(runner, f);
+      const bookingId = held.body.booking._id;
+      await Promise.all([
+        request('/bookings/' + bookingId + '/confirm', { method: 'POST', as: runner, body: { paymentMethod: 'WALLET' } }),
+        new Promise(resolve => setTimeout(resolve, round % 3)).then(() => cancelHold(runner, bookingId)),
+      ]);
+      const booking = await Booking.findById(bookingId), category = await EventCategory.findById(f.category._id);
+      const wallet = await walletOf(runner), tickets = await Registration.countDocuments({ 'payment.bookingId': bookingId });
+      if (booking.status === 'PAID') assert.deepEqual([wallet.balance, tickets, category.quotaHold, category.quotaSold], [200000, 1, 0, 1]);
+      else assert.deepEqual([booking.status, wallet.balance, tickets, category.quotaHold, category.quotaSold], ['CANCELLED', 300000, 0, 0, 0]);
+      outcomes.add(booking.status);
+    }
+    // Phải gặp cả hai kết cục, nếu không thì test chưa thật sự cho hai việc chạy đua nhau.
+    assert.deepEqual([...outcomes].sort(), ['CANCELLED', 'PAID']);
+  });
+});

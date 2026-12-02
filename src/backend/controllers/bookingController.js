@@ -97,6 +97,7 @@ async function confirmBooking(req, res, next) {
       assert(paymentInstructions(booking.bankSnapshot, booking.finalAmount, booking.orderCode).vietQrUrl, 409, 'Đơn chưa có thông tin chuyển khoản hợp lệ. Thanh toán bằng ví hoặc tạo đơn mới sau khi chủ giải cấu hình ngân hàng.');
       const paymentRequest = await PaymentRequest.findOneAndUpdate({ requestKey: 'BOOKING-' + booking._id }, {
         $setOnInsert: { userId: req.userId, bookingId: booking._id, kind: 'BOOKING', amount: booking.finalAmount, status: 'PENDING' },
+        $set: { submittedAt: new Date() },
       }, { session, upsert: true, new: true });
       assert(paymentRequest.status !== 'REJECTED', 409, 'Payment was rejected. Contact the organizer.');
       return { pending: true, booking: publicBooking(booking), paymentRequest, message: 'Đã gửi yêu cầu đối soát. Vé chỉ được cấp sau khi xác nhận tiền đã nhận.' };
@@ -140,10 +141,11 @@ async function getBookingById(req, res, next) {
     res.json({ booking: publicBooking(booking), registration, ...instructions, paymentBlocked, paymentBlockedReason, holdSecondsRemaining: Math.max(0, Math.floor((new Date(booking.expiresAt) - Date.now()) / 1000)) });
   } catch (error) { next(error); }
 }
-// Người chạy hủy đơn của mình (P24). Trả kèm số dư ví mới để giao diện cập nhật ngay.
+// Người chạy hủy đơn của mình (P24): đơn giữ chỗ thì nhả suất, đơn đã trả thì hoàn vào ví. Trả kèm số dư ví mới để
+// giao diện cập nhật ngay.
 async function cancelMyBooking(req, res, next) {
   try {
-    const result = await cancelBooking(req.userId, req.params.bookingId);
+    const result = await cancelBooking(req.userId, req.params.bookingId, { expectedStatus: req.body?.expectedStatus });
     const wallet = await Wallet.findOne({ userId: req.userId }).select('balance lockedBalance').lean();
     res.json({ ...result, wallet: { balance: wallet?.balance ?? 0, lockedBalance: wallet?.lockedBalance ?? 0 } });
   } catch (error) { next(error); }

@@ -19,6 +19,7 @@ const { changeBalance } = require('./walletService');
 const { assert, httpError } = require('../lib/errors');
 const ERROR_CODES = require('../lib/errorCodes');
 const MarketplaceListing = require('../models/MarketplaceListing');
+const PaymentRequest = require('../models/PaymentRequest');
 const { isConnectionError } = require('./bookingService');
 
 const DAY_MS = 86400000;
@@ -104,14 +105,47 @@ async function refundPaidBooking({ booking, registration, reason, actorId }, ses
   return refund;
 }
 
+// Người dùng đã bấm "Tôi đã chuyển khoản" cho đơn chưa. Giải bật SePay tạo sẵn yêu cầu PENDING ngay lúc giữ chỗ, nên
+// PENDING chưa đủ: confirmBooking ghi submittedAt khi người dùng bấm. Yêu cầu tạo trước P24 không có submittedAt thì
+// đoán như giao diện (src/lib/bookingGroups.js): được cập nhật sau lúc tạo, hoặc tạo sau đơn hơn 2 giây.
+function transferSubmitted(payment, booking) {
+  if (payment.submittedAt) return true;
+  const created = new Date(payment.createdAt).getTime(), updated = new Date(payment.updatedAt).getTime();
+  return updated > created || created - new Date(booking.createdAt).getTime() > 2000;
+}
+
+// Hủy đơn giữ chỗ (HOLD) để chọn lại cự ly ngay, không chờ 10 phút. Không có tiền nào di chuyển: chỉ nhả suất giữ.
+async function cancelHold(booking, session) {
+  // Khóa giải để xếp hàng với confirmBooking (nút "Tôi đã chuyển khoản" cũng khóa giải): không có cảnh đơn vừa hủy
+  // mà yêu cầu chuyển khoản vẫn được ghi nhận.
+  await lockEventForRefund(booking.eventId, session);
+  const payment = await PaymentRequest.findOne({ bookingId: booking._id, kind: 'BOOKING', status: 'PENDING' }).session(session);
+  assert(!payment || !transferSubmitted(payment, booking), 409,
+    'Bạn đã báo đã chuyển khoản cho đơn này. Hãy chờ chủ giải đối soát, hoặc liên hệ chủ giải nếu chuyển nhầm.', ERROR_CODES.TRANSFER_SUBMITTED);
+  const cancelled = await Booking.findOneAndUpdate({ _id: booking._id, status: 'HOLD' }, { $set: { status: 'CANCELLED' } }, { session, new: true });
+  assert(cancelled, 409, 'Đơn vừa thay đổi trạng thái. Vui lòng tải lại trang.', ERROR_CODES.BOOKING_CHANGED);
+  await EventCategory.updateOne({ _id: booking.categoryId, quotaHold: { $gte: 1 } }, { $inc: { quotaHold: -1 } }, { session });
+  // Yêu cầu SePay tạo sẵn mà người dùng chưa gửi thì đóng lại; tiền nếu vẫn đến sẽ thành tiền thừa và vào ví.
+  if (payment) {
+    await PaymentRequest.updateOne({ _id: payment._id, status: 'PENDING' }, {
+      $set: { status: 'REJECTED', reviewedAt: new Date(), reviewNote: 'Người dùng đã hủy đơn giữ chỗ.' },
+    }, { session });
+  }
+  return { booking: cancelled.toObject(), alreadyCancelled: false };
+}
+
 /**
- * Người chạy tự hủy đơn đã trả của mình. Bấm nhiều lần chỉ hoàn một lần: lần sau trả lại bản hoàn cũ.
+ * Người chạy hủy đơn của mình: đơn giữ chỗ thì nhả suất, đơn đã trả thì hoàn tiền vào ví. Bấm nhiều lần chỉ hủy một
+ * lần: lần sau trả lại kết quả cũ.
  * @param {string} userId Người gọi (phải là người đặt đơn).
  * @param {string} bookingId Đơn cần hủy.
- * @returns {Promise<{ refund: object, alreadyCancelled: boolean }>}
+ * @param {{ expectedStatus?: 'HOLD'|'PAID' }} [options] Trạng thái giao diện đang thấy; khác trạng thái thật thì báo
+ *   BOOKING_CHANGED, để bấm "hủy giữ chỗ" đúng lúc đơn vừa được trả không thành hủy vé đã trả.
+ * @returns {Promise<{ refund?: object, booking?: object, alreadyCancelled: boolean }>}
  */
-async function cancelBooking(userId, bookingId) {
+async function cancelBooking(userId, bookingId, { expectedStatus } = {}) {
   assert(mongoose.isObjectIdOrHexString(bookingId), 404, 'Không tìm thấy đơn.');
+  assert(expectedStatus === undefined || ['HOLD', 'PAID'].includes(expectedStatus), 400, 'Trạng thái đơn không hợp lệ.');
   return transaction(async session => {
     const booking = await Booking.findOne({ _id: bookingId, userId }).session(session);
     assert(booking, 404, 'Không tìm thấy đơn.');
@@ -121,7 +155,10 @@ async function cancelBooking(userId, bookingId) {
       assert(String(previous.recipientId) === String(userId), 409, 'Vé đã chuyển nhượng cho người khác.', ERROR_CODES.TICKET_TRANSFERRED);
       return { refund: previous.toObject(), alreadyCancelled: true };
     }
-    assert(booking.status === 'PAID', 409, 'Chỉ hủy được đơn đã thanh toán.', ERROR_CODES.BOOKING_NOT_CANCELLABLE);
+    if (booking.status === 'CANCELLED') return { booking: booking.toObject(), alreadyCancelled: true };
+    assert(!expectedStatus || booking.status === expectedStatus, 409, 'Đơn vừa thay đổi trạng thái. Vui lòng tải lại trang.', ERROR_CODES.BOOKING_CHANGED);
+    if (booking.status === 'HOLD') return cancelHold(booking, session);
+    assert(booking.status === 'PAID', 409, 'Đơn đã hết hạn, không cần hủy.', ERROR_CODES.BOOKING_NOT_CANCELLABLE);
     const event = await lockEventForRefund(booking.eventId, session);
     const registration = await Registration.findOne({ 'payment.bookingId': booking._id }).session(session);
     assert(registration, 409, 'Đơn đã trả nhưng chưa có vé, cần chủ giải đối soát.', ERROR_CODES.BOOKING_NOT_CANCELLABLE);
