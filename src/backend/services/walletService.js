@@ -6,10 +6,12 @@ const { assert } = require('../lib/errors');
 
 // allowInactive: chỉ cho CREDIT, dùng khi trả lại đúng số tiền hệ thống đã giữ của người dùng (ví dụ hoàn tiền rút bị hủy
 // hay bị từ chối). Ví bị tạm khóa vẫn nhận lại tiền của chính mình, nếu không số tiền đó kẹt mãi ở trạng thái giữ.
-async function changeBalance({ userId, amount, type, referenceType, referenceId, key, allowInactive = false }, session) {
+// locked: chỉ cho CREDIT, phần của amount cộng vào lockedBalance (chỉ dùng mua vé, không rút được; P24).
+async function changeBalance({ userId, amount, type, referenceType, referenceId, key, allowInactive = false, locked = 0 }, session) {
   assert(session, 500, 'A transaction is required.');
   assert(Number.isSafeInteger(amount) && amount > 0, 400, 'Amount must be a positive integer in VND.');
   assert(['CREDIT', 'DEBIT'].includes(type), 400, 'Invalid ledger type.');
+  assert(Number.isSafeInteger(locked) && locked >= 0 && locked <= amount && (locked === 0 || type === 'CREDIT'), 400, 'Invalid locked amount.');
   const existing = await Ledger.findOne({ idempotencyKey: key }).session(session);
   if (existing) {
     const owner = await Wallet.findOne({ _id: existing.walletId, userId }).session(session);
@@ -24,6 +26,7 @@ async function changeBalance({ userId, amount, type, referenceType, referenceId,
   assert(type !== 'DEBIT' || wallet.balance >= amount, 409, 'Insufficient wallet balance.');
   const before = wallet.balance;
   wallet.balance += type === 'CREDIT' ? amount : -amount;
+  if (locked) wallet.lockedBalance = (wallet.lockedBalance || 0) + locked;
   assert(Number.isSafeInteger(wallet.balance), 400, 'Wallet balance exceeds supported range.');
   await wallet.save({ session });
   const [ledger] = await Ledger.create([{

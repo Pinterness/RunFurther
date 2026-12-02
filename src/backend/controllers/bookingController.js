@@ -14,6 +14,8 @@ const { PAYABLE_EVENT_STATUSES } = require('../../lib/eventStatus.cjs');
 const { paymentInstructions, activeBankAccount, sameBankAccount } = require('../services/bankService');
 const { runnerDetails } = require('../services/runnerProfileService');
 const { automaticTransfer } = require('../config/sepay');
+const { cancelBooking } = require('../services/cancellationService');
+const Wallet = require('../models/Wallet');
 
 function bookingTransfer(booking, event) {
   const instructions = paymentInstructions(booking.bankSnapshot, booking.finalAmount, booking.orderCode);
@@ -138,5 +140,13 @@ async function getBookingById(req, res, next) {
     res.json({ booking: publicBooking(booking), registration, ...instructions, paymentBlocked, paymentBlockedReason, holdSecondsRemaining: Math.max(0, Math.floor((new Date(booking.expiresAt) - Date.now()) / 1000)) });
   } catch (error) { next(error); }
 }
-module.exports = { createBookingHold, confirmBooking, listMyBookings, getBookingById };
+// Người chạy hủy đơn của mình (P24). Trả kèm số dư ví mới để giao diện cập nhật ngay.
+async function cancelMyBooking(req, res, next) {
+  try {
+    const result = await cancelBooking(req.userId, req.params.bookingId);
+    const wallet = await Wallet.findOne({ userId: req.userId }).select('balance lockedBalance').lean();
+    res.json({ ...result, wallet: { balance: wallet?.balance ?? 0, lockedBalance: wallet?.lockedBalance ?? 0 } });
+  } catch (error) { next(error); }
+}
+module.exports = { createBookingHold, confirmBooking, listMyBookings, getBookingById, cancelMyBooking };
 

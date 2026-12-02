@@ -4,7 +4,8 @@ const pointHistorySchema = new mongoose.Schema(
   {
     type: {
       type: String,
-      enum: ["EARNED", "REDEEMED", "EXPIRED"],
+      // RETURNED: trả lại điểm đã dùng khi vé bị hủy; REVOKED: thu lại điểm thưởng của vé bị hủy (P24).
+      enum: ["EARNED", "REDEEMED", "EXPIRED", "RETURNED", "REVOKED"],
       required: true,
     },
     amount: {

@@ -1,0 +1,145 @@
+// P24 · Hủy vé và hoàn tiền vào ví. Chính sách do ba chuyên gia chốt ngày 03-12:
+// - tự hủy tới 7 ngày trước ngày chạy, hoàn 100% số đã trả; giải bị hủy thì hoàn 100% bất kể hạn;
+// - đơn trả qua chuyển khoản thì tiền đang ở ngân hàng chủ giải, nên tiền hoàn vào phần ví bị khóa (chỉ mua vé,
+//   không rút) và ghi chủ giải còn nợ nền tảng (Refund.organizerOwes);
+// - trả lại điểm đã dùng, thu lại điểm thưởng; tự hủy mà điểm thưởng đã tiêu thì phần thiếu trừ vào tiền hoàn;
+// - vé đã bán lại qua marketplace thì người giữ không tự hủy; giải bị hủy thì hoàn người giữ đúng giá gốc;
+// - mỗi tài khoản tự hủy tối đa 2 lần trong 90 ngày.
+// Chống hoàn đôi bằng ba lớp: đổi trạng thái đơn và vé bằng lệnh có điều kiện, Ledger idempotencyKey 'refund:<bookingId>'
+// (unique), và Refund.bookingId (unique). Mọi bước nằm trong một transaction: lỗi ở bất kỳ bước nào thì quay lui hết.
+const mongoose = require('mongoose');
+const Booking = require('../models/Booking');
+const Event = require('../models/Event');
+const EventCategory = require('../models/EventCategory');
+const Registration = require('../models/Registration');
+const RunPoints = require('../models/RunPoints');
+const Refund = require('../models/Refund');
+const transaction = require('./transaction');
+const { changeBalance } = require('./walletService');
+const { assert } = require('../lib/errors');
+const ERROR_CODES = require('../lib/errorCodes');
+
+const DAY_MS = 86400000;
+const CANCEL_DEADLINE_DAYS = 7;
+const SELF_CANCEL_LIMIT = 2;
+const SELF_CANCEL_WINDOW_DAYS = 90;
+const POINT_VALUE_VND = 1000;
+const VND_PER_AWARDED_POINT = 50000;
+
+// Hạn tự hủy: 7 ngày trước ngày chạy.
+function cancelDeadline(event) {
+  return new Date(new Date(event.dateInfo.raceDate).getTime() - CANCEL_DEADLINE_DAYS * DAY_MS);
+}
+
+// Khóa giải trong transaction (tăng activityRevision) để hủy vé xếp hàng với điểm danh, rao bán, mua lại và thanh toán,
+// vốn cũng khóa giải. Không lọc theo kiểm duyệt: giải bị ẩn vẫn phải hoàn tiền được.
+async function lockEventForRefund(eventId, session) {
+  const event = await Event.findOneAndUpdate({ _id: eventId }, { $inc: { activityRevision: 1 } }, { session, new: true });
+  assert(event, 404, 'Không tìm thấy giải của đơn này.');
+  return event;
+}
+
+// Trả điểm đã dùng và thu điểm thưởng của đơn. Điểm chỉ thuộc người đặt đơn (booking.userId).
+// - holderIsBuyer = false (vé đã bán lại): không trả điểm đã dùng, vì người bán đã nhận tiền bán vé.
+// - chargeShortfall = true (tự hủy): điểm thưởng không thu đủ thì báo phần thiếu để trừ vào tiền hoàn.
+async function settlePoints({ booking, holderIsBuyer, chargeShortfall }, session) {
+  const returned = holderIsBuyer ? booking.pointsDiscount / POINT_VALUE_VND : 0;
+  const awarded = Math.floor(booking.finalAmount / VND_PER_AWARDED_POINT);
+  if (!returned && !awarded) return { returned: 0, revoked: 0, shortfall: 0 };
+  const points = await RunPoints.findOne({ userId: booking.userId }).session(session);
+  const revoked = Math.min(awarded, (points?.balance ?? 0) + returned);
+  const reason = 'Hủy vé ' + booking.orderCode;
+  const history = [
+    ...(returned ? [{ type: 'RETURNED', amount: returned, reason, referenceType: 'BOOKING', referenceId: booking._id }] : []),
+    ...(revoked ? [{ type: 'REVOKED', amount: revoked, reason, referenceType: 'BOOKING', referenceId: booking._id }] : []),
+  ];
+  if (history.length) {
+    await RunPoints.updateOne({ userId: booking.userId }, {
+      $inc: { balance: returned - revoked, lifetimeEarned: -Math.min(revoked, points?.lifetimeEarned ?? 0) },
+      $push: { history: { $each: history } },
+    }, { session, upsert: true });
+  }
+  return { returned, revoked, shortfall: chargeShortfall ? awarded - revoked : 0 };
+}
+
+/**
+ * Lõi hoàn tiền một đơn đã trả, dùng chung cho tự hủy và hoàn cả giải. Gọi trong transaction đã khóa giải.
+ * @param {{ booking: object, registration: object|null, reason: 'SELF_CANCEL'|'EVENT_CANCELLED', actorId: string|null }} input
+ * @param {import('mongoose').ClientSession} session
+ * @returns {Promise<object>} Bản ghi Refund vừa tạo.
+ */
+async function refundPaidBooking({ booking, registration, reason, actorId }, session) {
+  const recipientId = registration ? registration.userId : booking.userId;
+  const holderIsBuyer = String(recipientId) === String(booking.userId);
+  const paidAmount = registration?.payment?.paidAmount ?? booking.finalAmount;
+  if (registration) {
+    // Lệnh có điều kiện theo đúng trạng thái vừa đọc: vé vừa bị check-in hay rao bán ở request khác thì không hủy.
+    const ticket = await Registration.findOneAndUpdate({ _id: registration._id, status: registration.status },
+      { $set: { status: 'CANCELLED' } }, { session, new: true });
+    assert(ticket, 409, 'Vé vừa thay đổi. Vui lòng tải lại trang.', ERROR_CODES.BOOKING_NOT_CANCELLABLE);
+  }
+  const cancelled = await Booking.findOneAndUpdate({ _id: booking._id, status: 'PAID' }, { $set: { status: 'CANCELLED' } }, { session, new: true });
+  assert(cancelled, 409, 'Đơn đã được hủy.', ERROR_CODES.BOOKING_NOT_CANCELLABLE);
+  await EventCategory.updateOne({ _id: booking.categoryId, quotaSold: { $gte: 1 } }, { $inc: { quotaSold: -1 } }, { session });
+  const points = await settlePoints({ booking, holderIsBuyer, chargeShortfall: reason === 'SELF_CANCEL' }, session);
+  const pointsShortfallDeducted = Math.min(paidAmount, points.shortfall * POINT_VALUE_VND);
+  const amount = paidAmount - pointsShortfallDeducted;
+  const paidByTransfer = booking.paymentMethod === 'VIETQR';
+  // Đơn chuyển khoản: tiền ở ngân hàng chủ giải, khóa toàn bộ. Đơn trả bằng ví: khóa lại đúng phần tiền khóa đã dùng.
+  const lockedAmount = Math.min(amount, paidByTransfer ? paidAmount : (booking.walletLockedUsed || 0));
+  if (amount > 0) {
+    // allowInactive: ví bị tạm khóa vẫn nhận lại tiền của chính người dùng.
+    await changeBalance({ userId: recipientId, amount, type: 'CREDIT', referenceType: 'BOOKING_REFUND', referenceId: booking._id,
+      key: 'refund:' + booking._id, allowInactive: true, locked: lockedAmount }, session);
+  }
+  const organizerOwes = paidByTransfer ? amount : 0;
+  const [refund] = await Refund.create([{
+    bookingId: booking._id, registrationId: registration?._id ?? null, eventId: booking.eventId, recipientId, reason,
+    paymentMethod: booking.paymentMethod, paidAmount, amount, lockedAmount,
+    pointsReturned: points.returned, pointsRevoked: points.revoked, pointsShortfallDeducted,
+    organizerOwes, settlement: organizerOwes > 0 ? 'OWED' : 'NONE', actorId,
+  }], { session });
+  return refund;
+}
+
+/**
+ * Người chạy tự hủy đơn đã trả của mình. Bấm nhiều lần chỉ hoàn một lần: lần sau trả lại bản hoàn cũ.
+ * @param {string} userId Người gọi (phải là người đặt đơn).
+ * @param {string} bookingId Đơn cần hủy.
+ * @returns {Promise<{ refund: object, alreadyCancelled: boolean }>}
+ */
+async function cancelBooking(userId, bookingId) {
+  assert(mongoose.isObjectIdOrHexString(bookingId), 404, 'Không tìm thấy đơn.');
+  return transaction(async session => {
+    const booking = await Booking.findOne({ _id: bookingId, userId }).session(session);
+    assert(booking, 404, 'Không tìm thấy đơn.');
+    const previous = await Refund.findOne({ bookingId: booking._id }).session(session);
+    if (previous) {
+      // Đơn đã hoàn cho người giữ vé mua lại thì người bán không xem được bản hoàn của người khác.
+      assert(String(previous.recipientId) === String(userId), 409, 'Vé đã chuyển nhượng cho người khác.', ERROR_CODES.TICKET_TRANSFERRED);
+      return { refund: previous.toObject(), alreadyCancelled: true };
+    }
+    assert(booking.status === 'PAID', 409, 'Chỉ hủy được đơn đã thanh toán.', ERROR_CODES.BOOKING_NOT_CANCELLABLE);
+    const event = await lockEventForRefund(booking.eventId, session);
+    const registration = await Registration.findOne({ 'payment.bookingId': booking._id }).session(session);
+    assert(registration, 409, 'Đơn đã trả nhưng chưa có vé, cần chủ giải đối soát.', ERROR_CODES.BOOKING_NOT_CANCELLABLE);
+    assert(String(registration.userId) === String(userId) && registration.status !== 'TRANSFERRED', 409,
+      'Vé đã chuyển nhượng cho người khác nên không hủy được.', ERROR_CODES.TICKET_TRANSFERRED);
+    assert(registration.status !== 'PENDING_TRANSFER', 409, 'Vé đang rao bán. Gỡ tin rao trước khi hủy vé.', ERROR_CODES.TICKET_LISTED);
+    assert(registration.status === 'CONFIRMED' && !registration.logistics?.hasCheckedIn && !registration.logistics?.raceKitIssued, 409,
+      'Vé đã check-in hoặc đã nhận race-kit nên không hủy được.', ERROR_CODES.TICKET_USED);
+    const eventCancelled = event.status === 'CANCELLED';
+    if (!eventCancelled) {
+      assert(Date.now() <= cancelDeadline(event).getTime(), 409,
+        `Đã quá hạn tự hủy (${CANCEL_DEADLINE_DAYS} ngày trước ngày chạy). Bạn có thể nhượng vé trên marketplace.`, ERROR_CODES.CANCEL_DEADLINE_PASSED);
+      const since = new Date(Date.now() - SELF_CANCEL_WINDOW_DAYS * DAY_MS);
+      const recent = await Refund.countDocuments({ recipientId: userId, reason: 'SELF_CANCEL', createdAt: { $gte: since } }).session(session);
+      assert(recent < SELF_CANCEL_LIMIT, 409,
+        `Mỗi tài khoản chỉ tự hủy tối đa ${SELF_CANCEL_LIMIT} vé trong ${SELF_CANCEL_WINDOW_DAYS} ngày.`, ERROR_CODES.CANCEL_LIMIT_REACHED);
+    }
+    const refund = await refundPaidBooking({ booking, registration, reason: eventCancelled ? 'EVENT_CANCELLED' : 'SELF_CANCEL', actorId: userId }, session);
+    return { refund: refund.toObject(), alreadyCancelled: false };
+  });
+}
+
+module.exports = { cancelBooking, refundPaidBooking, lockEventForRefund, cancelDeadline, CANCEL_DEADLINE_DAYS };
