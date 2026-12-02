@@ -1,3 +1,4 @@
+const mongoose = require('mongoose');
 const PaymentRequest = require('../models/PaymentRequest');
 const Booking = require('../models/Booking');
 const transaction = require('../services/transaction');
@@ -164,9 +165,11 @@ async function applyReview({ paymentId, eventId, reviewer, review }, session) {
 async function reviewPayment(req, res, next) {
   try {
     const review = parseReview(req.body);
-    await expireBookings();
     const reviewer = { id: req.userId, role: req.currentUser?.systemRole };
     const { paymentId, eventId } = req.params;
+    // Chỉ nhả đơn của chính yêu cầu đang duyệt; quét toàn bộ là việc của job nền (paymentMaintenance).
+    const target = mongoose.isObjectIdOrHexString(paymentId) ? await PaymentRequest.findById(paymentId).select('bookingId').lean() : null;
+    if (target?.bookingId) await expireBookings({ bookingId: target.bookingId });
     const result = await transaction((session) =>
       applyReview({ paymentId, eventId, reviewer, review }, session),
     );

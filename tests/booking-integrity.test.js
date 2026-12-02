@@ -284,3 +284,67 @@ describe('Task 5 · Trạng thái giải chỉ đi theo các bước hợp lệ'
     assert.equal(blocked.body.code, 'EVENT_NOT_PAYABLE');
   });
 });
+
+describe('Task 6 · Một đơn dữ liệu lệch không làm kẹt việc nhả chỗ và đối soát', () => {
+  const bookingService = require('../src/backend/services/bookingService');
+  const sepayService = require('../src/backend/services/sepayService');
+
+  // Đơn giữ chỗ đã quá hạn nhưng quotaHold của cự ly đã về 0 (dữ liệu bị sửa tay): nhả chỗ đơn này sẽ lỗi.
+  async function brokenExpiredHold() {
+    const f = await openEvent(), runner = await createUser({ balance: 1000000 });
+    const held = await hold(runner, f);
+    await Booking.updateOne({ _id: held.body.booking._id }, { $set: { expiresAt: new Date(Date.now() - 60000) } });
+    await EventCategory.updateOne({ _id: f.category._id }, { $set: { quotaHold: 0 } });
+    return { ...f, bookingId: held.body.booking._id };
+  }
+
+  it('quét đơn quá hạn bỏ qua đơn lỗi và vẫn nhả chỗ các đơn khác', async () => {
+    const broken = await brokenExpiredHold();
+    const f = await openEvent(), runner = await createUser({ balance: 1000000 });
+    const held = await hold(runner, f);
+    await Booking.updateOne({ _id: held.body.booking._id }, { $set: { expiresAt: new Date(Date.now() - 60000) } });
+    const report = await bookingService.expireBookings();
+    assert.ok(report.failed >= 1);
+    assert.equal((await Booking.findById(held.body.booking._id)).status, 'EXPIRED');
+    assert.equal((await EventCategory.findById(f.category._id)).quotaHold, 0);
+    assert.equal((await Booking.findById(broken.bookingId)).status, 'HOLD');
+  });
+
+  it('người khác vẫn giữ chỗ được ở giải có đơn lỗi', async () => {
+    const broken = await brokenExpiredHold();
+    assert.equal((await hold(await createUser({ balance: 1000000 }), broken)).status, 201);
+  });
+
+  it('chủ giải khác vẫn duyệt chuyển khoản được khi giải kia có đơn lỗi', async () => {
+    await brokenExpiredHold();
+    const f = await openEvent(), runner = await createUser();
+    const held = await hold(runner, f, 'VIETQR');
+    const pending = await request('/bookings/' + held.body.booking._id + '/confirm', { method: 'POST', as: runner, body: { paymentMethod: 'VIETQR' } });
+    assert.equal(pending.status, 202, JSON.stringify(pending.body));
+    const review = await request('/admin/events/' + f.event._id + '/payments/' + pending.body.paymentRequest._id + '/review', {
+      method: 'POST', as: f.owner, body: { status: 'APPROVED', bankReference: 'CK-DUYET-' + Date.now() },
+    });
+    assert.equal(review.status, 200, JSON.stringify(review.body));
+  });
+
+  it('job nền: nhả chỗ lỗi thì vẫn xử lý lại các giao dịch SePay đang chờ', async (t) => {
+    let resumed = 0;
+    t.mock.method(bookingService, 'expireBookings', async () => { throw new Error('mất kết nối giữa chừng'); });
+    t.mock.method(sepayService, 'resumePendingReceipts', async () => { resumed += 1; });
+    t.mock.method(console, 'error', () => {});
+    const { runPaymentMaintenance } = require('../src/backend/services/paymentMaintenance');
+    const report = await runPaymentMaintenance();
+    assert.equal(resumed, 1);
+    assert.equal(report.expiry, 'failed');
+    assert.equal(report.receipts, 'ok');
+  });
+
+  it('giải bị tạm ngừng thì lỗi thanh toán có mã EVENT_UNAVAILABLE để người đối soát biết lý do', async () => {
+    const f = await openEvent(), runner = await createUser({ balance: 1000000 });
+    const held = await hold(runner, f);
+    await Event.updateOne({ _id: f.event._id }, { $set: { 'moderation.state': 'SUSPENDED' } });
+    const paid = await pay(runner, held.body.booking._id);
+    assert.equal(paid.status, 409);
+    assert.equal(paid.body.code, 'EVENT_UNAVAILABLE');
+  });
+});

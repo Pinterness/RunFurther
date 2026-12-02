@@ -15,14 +15,25 @@ async function expireBookings({ userId, eventId, bookingId } = {}) {
   // Request handlers release only relevant holds; the background job still sweeps globally.
   const scope = { ...(userId ? { userId } : {}), ...(eventId ? { eventId } : {}), ...(bookingId ? { _id: bookingId } : {}) };
   const expired = await Booking.find({ ...scope, status: 'HOLD', expiresAt: { $lte: new Date() } }).select('_id').limit(500).lean();
+  const report = { expired: 0, failed: 0 };
   for (const item of expired) {
-    await transaction(async (session) => {
-      const booking = await Booking.findOneAndUpdate({ _id: item._id, status: 'HOLD', expiresAt: { $lte: new Date() } }, { $set: { status: 'EXPIRED' } }, { session, new: true });
-      if (!booking) return;
-      const category = await EventCategory.findOneAndUpdate({ _id: booking.categoryId, quotaHold: { $gte: 1 } }, { $inc: { quotaHold: -1 } }, { session });
-      assert(category, 409, 'Inconsistent held quota; reconciliation required.');
-    });
+    // Mỗi đơn một transaction và lỗi của đơn nào giữ ở đơn đó: một đơn dữ liệu lệch (quotaHold đã về 0 do sửa tay)
+    // không được chặn việc nhả chỗ các đơn khác, việc giữ chỗ của người khác hay việc duyệt chuyển khoản.
+    try {
+      const released = await transaction(async (session) => {
+        const booking = await Booking.findOneAndUpdate({ _id: item._id, status: 'HOLD', expiresAt: { $lte: new Date() } }, { $set: { status: 'EXPIRED' } }, { session, new: true });
+        if (!booking) return false;
+        const category = await EventCategory.findOneAndUpdate({ _id: booking.categoryId, quotaHold: { $gte: 1 } }, { $inc: { quotaHold: -1 } }, { session });
+        assert(category, 409, 'Inconsistent held quota; reconciliation required.');
+        return true;
+      });
+      if (released) report.expired += 1;
+    } catch (error) {
+      report.failed += 1;
+      console.error(`Không nhả được chỗ của đơn ${item._id}, cần đối soát tay:`, error.message);
+    }
   }
+  return report;
 }
 // Số BIB ngắn, theo thứ tự trong từng cự ly: 21K-0001, 21K-0002... Vé cấp trước P23 giữ BIB cũ.
 // Số đã bị dùng (ban tổ chức sửa tay, đổi mã cự ly) thì lấy số kế tiếp, để không vướng index unique_bib_per_event.
