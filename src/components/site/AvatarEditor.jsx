@@ -183,8 +183,10 @@ export default function AvatarEditor({ user, birthday, theme, onThemeChange, onU
       <button type="button" className="quiet-button" disabled={Boolean(busy)} onClick={() => setConfirmingDelete(false)}>Giữ lại</button>
     </div>}
 
-    <p role="status" aria-live="polite" className="avatar-status">{status}</p>
-    <p role="alert" className="avatar-error">{error}</p>
+    {/* Hai vùng đọc tự động luôn nằm sẵn trong DOM để trình đọc màn hình bắt được thay đổi. Dùng aria-live thay cho
+        role status/alert: tab hồ sơ đã có vùng status của form "Lưu hồ sơ", thêm vai trò trùng thì khó phân biệt. */}
+    <p aria-live="polite" aria-atomic="true" className="avatar-status">{status}</p>
+    <p aria-live="assertive" aria-atomic="true" className="avatar-error">{error}</p>
 
     <p className="avatar-help">JPG, PNG hoặc WebP. Ảnh hiện ở góc trên trang; nếu bạn bật hồ sơ cộng đồng thì thành viên đã đăng nhập còn thấy ảnh ở hồ sơ, bài đăng, bình luận và tin nhắn.</p>
 
