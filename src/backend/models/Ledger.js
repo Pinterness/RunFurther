@@ -2,9 +2,9 @@ const mongoose = require('mongoose');
 
 const ledgerSchema = new mongoose.Schema(
   {
+    // Mã riêng của mỗi lần ghi sổ, sinh trong walletService.changeBalance; không trỏ tới collection nào.
     transactionId: {
       type: mongoose.Schema.Types.ObjectId,
-      ref: 'WalletTransaction',
       required: true,
       index: true,
     },
