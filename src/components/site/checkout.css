@@ -12,6 +12,15 @@
 .checkout-page aside :is(b,strong) { font-variant-numeric:tabular-nums; }
 .checkout-timer { display:flex; align-items:center; gap:8px; font-size:28px; font-weight:600; font-variant-numeric:tabular-nums; white-space:nowrap; }
 .checkout-success-icon { margin:0 auto 16px; color:var(--forest); }
+.checkout-addons { min-width:0; border:0; padding:0; margin:0 0 16px; color:var(--foreground); }
+.checkout-addons legend { font-size:14px; font-weight:700; margin-bottom:8px; }
+.checkout-page .checkout-addon { display:flex; align-items:center; justify-content:space-between; flex-wrap:nowrap; font-size:13px; cursor:pointer; }
+.checkout-page .checkout-addon-name { display:flex; align-items:center; gap:8px; min-width:0; flex:1; overflow-wrap:anywhere; }
+.checkout-addon-summary { color:var(--foreground); background:var(--surface); margin-bottom:24px; padding-bottom:16px; border-bottom:1px solid var(--border); }
+.checkout-addon-summary h2 { font-size:16px; font-weight:700; margin-bottom:8px; }
+.checkout-addon-summary dl > div { display:flex; justify-content:space-between; gap:16px; margin:8px 0; }
+.checkout-addon-summary dt { min-width:0; overflow-wrap:anywhere; }
+.checkout-addon-summary dd { flex-shrink:0; font-variant-numeric:tabular-nums; }
 @media(max-width:800px) { .checkout-layout { grid-template-columns:1fr; }.checkout-steps { font-size:13px; gap:8px; } }
 @media(max-width:480px) {
   .checkout-fields { grid-template-columns:1fr; }

@@ -15,6 +15,7 @@ import BirthdayField from '../../../../../components/site/BirthdayField';
 import NationalitySelect from '../../../../../components/site/NationalitySelect';
 import { registrationPhase } from '../../../../../lib/eventPhase';
 import { formatPrice } from '../../../../../lib/format';
+import { eventAddons } from '../../../../../lib/eventAddons.cjs';
 
 // Câu báo theo paymentBlockedReason của GET /bookings/:id.
 const PAYMENT_BLOCKED_REASONS = {
@@ -54,10 +55,12 @@ export default function RegistrationPage({ params, searchParams }) {
   const [shirtSize, setShirtSize] = useState('M');
   const [club, setClub] = useState('');
 
-  // Addons & Points
-  const [photoPackage, setPhotoPackage] = useState(false);
+  // Lựa chọn theo mã để mỗi giải có thể bán các dịch vụ riêng.
+  const [selectedAddonCodes, setSelectedAddonCodes] = useState([]);
+  const [addonError, setAddonError] = useState('');
+  const addonGroup = useRef(null);
+  useEffect(() => { if (addonError) addonGroup.current?.focus(); }, [addonError]);
   const [pointsBalance, setPointsBalance] = useState(0);
-  const [pastaParty, setPastaParty] = useState(false);
   const [usePoints, setUsePoints] = useState(false);
 
   // Flow & Hold state
@@ -139,6 +142,7 @@ export default function RegistrationPage({ params, searchParams }) {
         if (res.ok) {
           const data = await readApiJson(res);
           setEvent(data.event);
+          setSelectedAddonCodes([]);
           setCategories(data.categories || []);
           if (data.categories && data.categories.length > 0) {
             setSelectedCat(data.categories[0]);
@@ -214,9 +218,11 @@ export default function RegistrationPage({ params, searchParams }) {
     return () => clearInterval(interval);
   }, [step, secondsLeft]);
 
-  // Calculate pricing
+  // Giá trước giữ chỗ chỉ là dự kiến; màn thanh toán dùng số tiền và bản chụp do server trả.
   const basePrice = selectedCat?.price ?? 0;
-  const addonsTotal = (photoPackage ? 150000 : 0) + (pastaParty ? 100000 : 0);
+  const addonsForSale = eventAddons(event).filter(item => item.enabled === true);
+  const selectedAddons = addonsForSale.filter(item => selectedAddonCodes.includes(item.code));
+  const addonsTotal = selectedAddons.reduce((sum, item) => sum + item.price, 0);
   const totalAmount = basePrice + addonsTotal;
   const pointsDiscount = usePoints ? Math.min(Math.floor(pointsBalance), Math.floor(totalAmount / 2000)) * 1000 : 0;
   const finalAmount = Math.max(0, totalAmount - pointsDiscount);
@@ -231,6 +237,7 @@ export default function RegistrationPage({ params, searchParams }) {
   // Step 1 -> Step 2: Create 10-Minute Hold
   const handleCreateHold = async (e) => {
     e.preventDefault();
+    setAddonError('');
     setErrorMessage('');
     setSubmitting(true);
 
@@ -264,13 +271,17 @@ export default function RegistrationPage({ params, searchParams }) {
             shirtSize,
             club,
           },
-          addons: { photoPackage, pastaParty },
+          addons: selectedAddons.map(item => item.code),
           usePoints,
         }),
       });
 
       const data = await readApiJson(res);
       if (!res.ok) {
+        if (res.status === 409 && data.code === 'ADDON_UNAVAILABLE') {
+          setAddonError('Một dịch vụ không còn được bán. Bỏ chọn dịch vụ đó để tiếp tục.');
+          return;
+        }
         // Đang có đơn giữ chỗ ở giải này (mở form ở tab khác, bấm lại sau khi tải lại trang): mở lại đúng đơn đó
         // để thanh toán, thay vì giữ thêm một suất.
         const heldId = data.code === 'BOOKING_HOLD_EXISTS' ? data.details?.bookingId : null;
@@ -541,33 +552,18 @@ export default function RegistrationPage({ params, searchParams }) {
 
             <hr style={{ margin: '16px 0', borderColor: 'var(--border)' }} />
 
-            <div style={{ marginBottom: 16 }}>
-              <strong style={{ fontSize: 14, display: 'block', marginBottom: 8 }}>Dịch vụ bổ sung:</strong>
-              <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 13, marginBottom: 8, cursor: 'pointer' }}>
-                <div>
-                  <input
-                    type="checkbox"
-                    checked={photoPackage}
-                    onChange={(e) => setPhotoPackage(e.target.checked)}
-                    style={{ marginRight: 8 }}
-                  />
-                  Gói ảnh cá nhân đường chạy
-                </div>
-                <span>+150.000đ</span>
-              </label>
-              <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 13, cursor: 'pointer' }}>
-                <div>
-                  <input
-                    type="checkbox"
-                    checked={pastaParty}
-                    onChange={(e) => setPastaParty(e.target.checked)}
-                    style={{ marginRight: 8 }}
-                  />
-                  Vé tiệc Pasta Party
-                </div>
-                <span>+100.000đ</span>
-              </label>
-            </div>
+            {addonsForSale.length > 0 && <fieldset ref={addonGroup} tabIndex={-1} aria-describedby={addonError ? 'checkout-addon-error' : undefined} className="checkout-addons">
+              <legend>Dịch vụ bổ sung</legend>
+              {addonError && <p id="checkout-addon-error" role="alert" className="notice notice-error">{addonError}</p>}
+              {addonsForSale.map(item => <label className="checkout-addon" key={item.code}>
+                <span className="checkout-addon-name">
+                  <input type="checkbox" checked={selectedAddonCodes.includes(item.code)}
+                    onChange={e => setSelectedAddonCodes(previous => e.target.checked ? [...previous, item.code] : previous.filter(code => code !== item.code))} />
+                  <span>{item.name}</span>
+                </span>
+                <span>+{formatCurrency(item.price)}</span>
+              </label>)}
+            </fieldset>}
 
             {/* Loyalty Points */}
             <div style={{ background: 'var(--surface-muted)', padding: 12, borderRadius: 'var(--radius-panel)', marginBottom: 16 }}>
@@ -638,6 +634,10 @@ export default function RegistrationPage({ params, searchParams }) {
             </div>
           </div>
 
+          {bookingData.booking.addonSnapshot?.length > 0 && <section className="checkout-addon-summary" aria-label="Dịch vụ đã chọn">
+            <h2>Dịch vụ đã chọn</h2>
+            <dl>{bookingData.booking.addonSnapshot.map(item => <div key={item.code}><dt>{item.name}</dt><dd>{formatCurrency(item.price)}</dd></div>)}</dl>
+          </section>}
           {bookingData.paymentBlocked ? <p className="notice notice-error">{PAYMENT_BLOCKED_REASONS[bookingData.paymentBlockedReason] || 'Giải không còn nhận thanh toán.'} Không chuyển tiền; liên hệ chủ giải nếu bạn đã thanh toán.</p> : <TransferDetails blocked={bookingData.transferBlocked} bankInfo={bookingData.bankInfo} amount={bookingData.booking.finalAmount} orderCode={bookingData.booking.orderCode} qrUrl={bookingData.vietQrUrl} expired={secondsLeft <= 0} />}
           {bookingData.automaticConfirmation && !transferPending && <p role="status" className="notice">Chuyển khoản đúng số tiền và nội dung. Hệ thống sẽ tự xác nhận khi nhận được thông báo từ ngân hàng; bạn có thể giữ trang này mở để nhận vé.</p>}
           {transferPending && <p role="status" className="notice">Đã gửi yêu cầu đối soát. Vui lòng không chuyển tiền lần nữa; vé sẽ xuất hiện khi thanh toán được xác nhận.</p>}
