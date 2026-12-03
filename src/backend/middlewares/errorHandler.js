@@ -32,6 +32,7 @@ function errorHandler(error, _req, res, _next) {
     console.error(error);
   }
   const body = { message: messageOf(error, status) };
+  if (status === 400 && typeof error.field === 'string') body.field = error.field;
   if (error.statusCode && typeof error.code === 'string') {
     body.code = error.code;
   }
