@@ -125,7 +125,7 @@ const pdfPages = buffer => (buffer.toString('latin1').match(/\/Type\s*\/Page(?![
     // Vé chưa có kết quả và vé đã hủy: câu giải thích, không có tờ chứng nhận.
     await open(PENDING);
     await expect(page.getByRole('heading', { name: 'Chưa có chứng nhận' })).toBeVisible();
-    await expect(page.locator('.certificate-message')).toContainText('Vé BIB 10K-0042 của giải Giải Chạy Đêm Phố Cổ Hội An chưa có thời gian chip');
+    await expect(page.locator('.certificate-message')).toContainText('Vé BIB 10K-0042 của giải Giải Chạy Đêm Phố Cổ Hội An chưa có thời gian về đích');
     await open(EVENT_CANCELLED);
     await expect(page.getByRole('heading', { name: 'Vé này không có chứng nhận' })).toBeVisible();
     await expect(page.locator('.certificate-sheet')).toHaveCount(0);

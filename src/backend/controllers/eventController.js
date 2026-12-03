@@ -7,7 +7,7 @@ const EventCategory = require("../models/EventCategory");
 const Registration = require('./../models/Registration');
 const { assert, escapeRegex } = require('../lib/errors');
 const { optionalObjectId, optionalEnum } = require('../lib/queryParams');
-const { RESULT_TIME } = require('../lib/finishResult');
+const { RESULT_TIME, finishedResultFilter } = require('../lib/finishResult');
 
 const PUBLIC_EVENT_STATUSES = [
   "PUBLISHED",
@@ -193,10 +193,10 @@ async function listResults(req, res, next) {
   try {
     const event = await Event.findOne({ slug: req.params.slug, ...availableEvent, status: { $in: PUBLIC_EVENT_STATUSES } }).lean();
     assert(event, 404, 'Event not found.');
-    // Người về đích (FINISHED, hoặc kết quả cũ chưa có status) cần chip time đúng dạng; DNF và DNS không có giờ (P25).
+    // Người về đích có giờ chip thật hoặc giờ súng; DNF/DNS vẫn đứng cuối và không chiếm hạng.
     const filter = { eventId: event._id, status: { $in: ['CONFIRMED', 'CHECKED_IN', 'KIT_COLLECTED'] }, $or: [
       { 'finishResult.status': { $in: ['DNF', 'DNS'] } },
-      { 'finishResult.status': { $nin: ['DNF', 'DNS'] }, 'finishResult.chipTime': { $regex: RESULT_TIME } },
+      finishedResultFilter(),
     ] };
     const categoryId = optionalObjectId(req.query.categoryId, 'Cự ly');
     // Chữ có dấu gõ kiểu tổ hợp (NFD) vẫn là "Nữ": chuẩn hóa về NFC trước khi so.
@@ -210,20 +210,25 @@ async function listResults(req, res, next) {
     const categories = await EventCategory.find({ eventId: event._id }).select('name code distance').sort({ distance: -1, code: 1 }).lean();
     // Chuẩn hóa NFC như tên đã lưu, để chữ có dấu gõ kiểu tổ hợp vẫn tìm ra.
     const search = typeof req.query.search === 'string' ? escapeRegex(req.query.search.normalize('NFC').trim().slice(0, 120)) : '';
-    // chipTime của người về đích đã được lọc đúng dạng H:MM:SS ở $match, nên tách ra giây an toàn.
-    const part = index => ({ $toInt: { $arrayElemAt: [{ $split: ['$finishResult.chipTime', ':'] }, index] } });
+    // Giờ súng là giờ xếp hạng; dữ liệu cũ chưa có giờ súng dùng chip time như trước.
+    const hasGunTime = { $regexMatch: { input: { $ifNull: ['$finishResult.gunTime', ''] }, regex: RESULT_TIME } };
+    const part = index => ({ $toInt: { $arrayElemAt: [{ $split: ['$rankingTime', ':'] }, index] } });
     const [facet] = await Registration.aggregate([
       { $match: filter },
       // resultOrder: 0 về đích, 1 DNF, 2 DNS. Trong mỗi cự ly, DNF rồi DNS đứng sau mọi người về đích.
       { $addFields: { resultOrder: { $switch: { branches: [
         { case: { $eq: ['$finishResult.status', 'DNF'] }, then: 1 }, { case: { $eq: ['$finishResult.status', 'DNS'] }, then: 2 },
       ], default: 0 } } } },
-      // $cond chỉ tính nhánh được chọn, nên DNF/DNS (không có chip time) không bị tách giờ.
-      { $addFields: { chipSeconds: { $cond: [{ $eq: ['$resultOrder', 0] }, { $add: [{ $multiply: [part(0), 3600] }, { $multiply: [part(1), 60] }, part(2)] }, null] } } },
+      { $addFields: { rankingTime: { $cond: [hasGunTime, '$finishResult.gunTime', '$finishResult.chipTime'] } } },
+      // DNF/DNS không đi qua nhánh tách giờ. Log mới dùng số giây; kết quả cũ được đổi sang giây trong cùng pipeline.
+      { $addFields: { rankingSeconds: { $cond: [{ $eq: ['$resultOrder', 0] }, { $cond: [
+        { $and: [hasGunTime, { $isNumber: '$finishResult.gunTimeSec' }, { $gte: ['$finishResult.gunTimeSec', 0] }] }, '$finishResult.gunTimeSec',
+        { $add: [{ $multiply: [part(0), 3600] }, { $multiply: [part(1), 60] }, part(2)] },
+      ] }, null] } } },
       // Hạng tính trong từng cự ly (và trong giới tính nếu đang lọc), trước khi tìm kiếm và phân trang,
       // để người về nhất 5K và người về nhất 21K đều hạng 1, và tìm tên không làm đổi hạng. Chia nhóm theo cả
       // resultOrder để DNF/DNS không chiếm chỗ trong thứ hạng; sau đó bỏ hạng của họ.
-      { $setWindowFields: { partitionBy: { categoryId: '$categoryId', resultOrder: '$resultOrder' }, sortBy: { chipSeconds: 1, _id: 1 }, output: { rank: { $sum: 1, window: { documents: ['unbounded', 'current'] } } } } },
+      { $setWindowFields: { partitionBy: { categoryId: '$categoryId', resultOrder: '$resultOrder' }, sortBy: { rankingSeconds: 1, _id: 1 }, output: { rank: { $sum: 1, window: { documents: ['unbounded', 'current'] } } } } },
       { $addFields: { rank: { $cond: [{ $eq: ['$resultOrder', 0] }, '$rank', null] } } },
       ...(search ? [{ $match: { $or: [
         { 'runnerProfile.fullName': { $regex: search, $options: 'i' } }, { bibNumber: { $regex: search, $options: 'i' } },
@@ -234,7 +239,7 @@ async function listResults(req, res, next) {
       { $sort: { categoryOrder: 1, categoryId: 1, resultOrder: 1, rank: 1, bibNumber: 1, _id: 1 } },
       { $facet: {
         rows: [{ $skip: (page - 1) * limit }, { $limit: limit },
-          { $project: { rank: 1, bibNumber: 1, categoryId: 1, fullName: '$runnerProfile.fullName', gender: '$runnerProfile.gender', chipTime: '$finishResult.chipTime', gunTime: '$finishResult.gunTime',
+          { $project: { rank: 1, bibNumber: 1, categoryId: 1, fullName: '$runnerProfile.fullName', gender: '$runnerProfile.gender', chipTime: '$finishResult.chipTime', gunTime: { $cond: [hasGunTime, '$finishResult.gunTime', null] },
             resultStatus: { $arrayElemAt: [['FINISHED', 'DNF', 'DNS'], '$resultOrder'] } } }],
         total: [{ $count: 'count' }],
       } },

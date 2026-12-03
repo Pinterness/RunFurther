@@ -33,7 +33,9 @@ app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 const rateLimit = require('./middlewares/rateLimit');
 app.use('/api/auth', rateLimit(30));
-app.use('/api/staff', rateLimit(300));
+// Các trạm chung IP vẫn có trần bảo vệ; API ngày đua đếm chặt hơn theo tài khoản sau xác thực.
+// Đường đăng nhập và bộ chặn nhập sai PIN giữ giới hạn riêng như cũ.
+app.use('/api/staff', rateLimit(3000));
 app.use('/api/registrations/lookup', rateLimit(30));
 app.use('/api/wallet/topup', rateLimit(Number(process.env.WALLET_TOPUP_RATE_LIMIT) || 10));
 

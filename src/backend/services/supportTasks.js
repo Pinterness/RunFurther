@@ -12,6 +12,7 @@ const { vnd } = require('./topupService');
 const { toActions, actionLabel } = require('../../lib/supportActions.cjs');
 const { calendarDate } = require('../../lib/runnerValidation.cjs');
 const { normalizeSupportText } = require('./supportKnowledge');
+const { finishedResultFilter, validResultTime } = require('../lib/finishResult');
 
 // privateRows: số dòng tối đa một truy vấn được đọc; queryMs: thời gian tối đa của một truy vấn (maxTimeMS);
 // shown: số dòng tối đa hiện trong câu trả lời.
@@ -158,7 +159,6 @@ const full = rows => rows.length >= LIMITS.privateRows;
 // có chip time dạng giờ:phút:giây. Trang /events/<slug>/results chỉ mở được khi giải ở trạng thái công khai và không
 // bị quản trị viên ẩn hay tạm ngừng (eventPolicy.availableEvent); giải khác thì trang trả 404 nên bot không đưa nút.
 const RESULT_STATUSES = ['CONFIRMED', 'CHECKED_IN', 'KIT_COLLECTED'];
-const RESULT_TIME = '^\\d{1,3}:[0-5]\\d:[0-5]\\d$';
 const PUBLIC_EVENT_STATUSES = ['PUBLISHED', 'REGISTRATION_OPEN', 'REGISTRATION_CLOSED', 'COMPLETED'];
 function resultsPage(event) {
   const open = event && PUBLIC_EVENT_STATUSES.includes(event.status) && !['HIDDEN', 'SUSPENDED'].includes(event.moderation?.state);
@@ -286,7 +286,7 @@ const readers = {
   // còn hạng do trang kết quả tính lúc hiện (listResults), nên overallRank trong database luôn trống. Muốn xem hạng
   // thì người dùng bấm nút sang trang kết quả của giải.
   async results(userId) {
-    const rows = await Registration.find({ userId, status: { $in: RESULT_STATUSES }, 'finishResult.chipTime': { $regex: RESULT_TIME } })
+    const rows = await Registration.find({ userId, status: { $in: RESULT_STATUSES }, ...finishedResultFilter() })
       .select('eventId categoryId finishResult.chipTime finishResult.gunTime')
       .populate(populated('eventId', 'name slug status moderation.state dateInfo.raceDate')).populate(populated('categoryId', 'name'))
       .sort({ createdAt: -1 }).limit(LIMITS.privateRows).maxTimeMS(LIMITS.queryMs).lean();
@@ -305,9 +305,9 @@ const readers = {
     const actions = toActions([...pages.values()]);
     const notes = actions.length ? ['Thứ hạng của bạn nằm ở trang kết quả của từng giải, bạn bấm nút "Kết quả" của giải đó bên dưới để xem nhé.'] : [];
     const lines = listReply(recent, { what: 'kết quả chạy', first: 'kết quả gần nhất', notes, capped: full(rows) }, row => '- ' + [
-      raceTime(row) ? vietnamDate(row.eventId.dateInfo.raceDate) : null, nameOf(row), 'chip time ' + row.finishResult.chipTime,
+      raceTime(row) ? vietnamDate(row.eventId.dateInfo.raceDate) : null, nameOf(row), validResultTime(row.finishResult.chipTime) ? 'chip time ' + row.finishResult.chipTime : null,
       // saveResult chỉ nhận gunTime đúng dạng giờ:phút:giây, và gunTime có thể bỏ trống.
-      new RegExp(RESULT_TIME).test(row.finishResult.gunTime ?? '') ? 'gun time ' + row.finishResult.gunTime : null,
+      validResultTime(row.finishResult.gunTime) ? 'gun time ' + row.finishResult.gunTime : null,
     ].filter(Boolean).join(' · '));
     return { reply: lines.join('\n'), actions: actions.length ? actions : [TASKS.results.action] };
   },

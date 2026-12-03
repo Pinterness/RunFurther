@@ -216,9 +216,10 @@ async function scenario(browser, base) {
   await publicPage.goto(`${WEB_URL}/events/${event.slug}/results`, { waitUntil: 'networkidle' });
   const rows = await publicPage.locator('.results-table tbody tr').evaluateAll(trs => trs.map(tr => [...tr.cells].map(td => td.innerText.replace(/\s+/g, ' ').trim())));
   assert.deepEqual(rows.map(row => [row[0], row[1], row[5]]), [
-    // Cột hạng ghi luôn DNF/DNS (khổ hẹp không thấy cột chip time), kèm chữ chỉ trình đọc màn hình đọc.
-    ['1', an.bib, '1:38:20'], ['2', chi.bib, '1:45:10'], ['DNF (bỏ cuộc), không xếp hạng', binh.bib, 'DNF bỏ cuộc'],
-    ['1', dung.bib, '0:24:05'], ['DNS (không xuất phát), không xếp hạng', em.bib, 'DNS không xuất phát'],
+    // Cột hạng ghi luôn DNF/DNS (khổ hẹp không thấy cột thời gian), kèm chữ chỉ trình đọc màn hình đọc.
+    // P30: có giờ súng thì hiện và xếp hạng theo giờ súng (giờ chính thức); chỉ có chip time thì ghi rõ là chip.
+    ['1', an.bib, '1:39:02 · Giờ súng'], ['2', chi.bib, '1:46:00 · Giờ súng'], ['DNF (bỏ cuộc), không xếp hạng', binh.bib, 'DNF bỏ cuộc'],
+    ['1', dung.bib, '0:24:05 · Thời gian chip'], ['DNS (không xuất phát), không xếp hạng', em.bib, 'DNS không xuất phát'],
   ]);
   await checkViewports(publicPage, 'p25-public-results');
 

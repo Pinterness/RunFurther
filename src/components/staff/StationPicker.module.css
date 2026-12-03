@@ -1,0 +1,39 @@
+.picker {
+  grid-column: 1 / -1;
+  min-width: 0;
+  margin: 8px 0;
+  padding: 20px;
+  border: 1px solid var(--station-text);
+  border-radius: 12px;
+  background: var(--station-bg);
+  color: var(--station-text);
+}
+.legend { padding: 0 8px; border-radius: 4px; background: var(--station-bg); color: var(--station-text); font-size: 14px; font-weight: 600; line-height: 1.5; }
+.heading { display: flex; align-items: center; gap: 14px; margin-bottom: 20px; }
+.heading > div { min-width: 0; }
+.heading strong { font-size: 20px; font-weight: 600; line-height: 1.4; }
+.heading p { margin: 4px 0 0; font-size: 16px; line-height: 1.5; overflow-wrap: anywhere; }
+.badge { display: grid; place-items: center; flex-shrink: 0; width: 64px; min-height: 72px; padding: 8px; border-radius: 10px; background: var(--station-button); color: var(--station-foreground); }
+.badge strong { font-size: 16px; line-height: 1.4; }
+.picker.picker label { display: grid; gap: 8px; min-width: 0; font-size: 18px; line-height: 1.5; font-weight: 600; color: inherit; }
+.picker.picker :is(input, select) { width: 100%; min-width: 0; min-height: 56px; padding: 12px; font-size: 18px; line-height: 1.5; color: #20241e; background: #fffefa; border: 1px solid #263426; border-radius: 8px; }
+.help { margin: 10px 0 16px; font-size: 16px; line-height: 1.5; }
+.picker.picker button { min-height: 56px; padding: 12px 16px; border-radius: 8px; font-size: 18px; line-height: 1.5; font-weight: 600; white-space: normal; }
+.primary { border: 1px solid transparent; background: var(--station-button); color: var(--station-foreground); }
+.secondary { border: 1px solid #263426; background: #fffefa; color: #263426; }
+.picker :is(button, input, select):focus-visible { outline: 3px solid var(--station-text); outline-offset: 3px; }
+.create { border-top: 1px solid var(--station-text); margin-top: 16px; padding-top: 20px; }
+.fields { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 16px; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.actions > button { flex: 1; }
+.error { margin-top: 16px; padding: 12px; border-radius: 8px; background: #fffefa; color: #953619; font-size: 16px; line-height: 1.5; }
+.error p { margin: 0 0 8px; }
+.status { display: block; margin-top: 12px; font-size: 16px; line-height: 1.5; }
+.status:empty { display: none; }
+@media (max-width: 540px) {
+  .picker { padding: 16px; }
+  .fields { grid-template-columns: minmax(0, 1fr); }
+  .heading { align-items: flex-start; gap: 12px; }
+  .badge { width: 52px; }
+  .actions { flex-direction: column; }
+}

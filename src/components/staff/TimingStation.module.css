@@ -1,0 +1,8 @@
+.station{background:#121212;color:#f5f6f2;font-size:18px;font-weight:600;line-height:1.5;min-width:0;font-variant-numeric:tabular-nums}
+.board{text-align:center;border:2px solid #ffd000;border-radius:12px;padding:clamp(12px,3vw,28px);margin-top:16px}.board h2{font-size:32px;margin:8px 0}.board p{margin:8px 0}.board svg{vertical-align:middle}
+.clock{color:#ffd000;font-family:ui-monospace,monospace;font-size:clamp(36px,8vw,108px);font-weight:800;line-height:1.4;letter-spacing:-.04em;white-space:nowrap}
+.panel{padding:clamp(12px,3vw,24px);border:1px solid #788175;border-radius:12px;margin:24px 0}.panel h3{font-size:24px;line-height:1.5;margin:0 0 16px}.panel h4{font-size:20px;margin:8px 0}.panel p{margin:12px 0}.panel pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:16px}.grid>*{min-width:0}.metric{color:#ffd000;font-size:36px}.result{color:#ffd000;font-size:26px}
+.station .bib{font-size:36px;min-height:80px;font-weight:700;text-transform:uppercase}.station .tap{width:100%;min-height:96px;font-size:24px;margin-top:16px}.actions{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0}.log{border-top:1px solid #788175;padding:18px 0}.log:first-of-type{margin-top:16px}
+.station :is(input,select,textarea){background:#121212;color:#f5f6f2}.station button{background:#ffd000;color:#111111;border-color:#ffd000}.station button:disabled{opacity:1}.station :is(button,input,select,textarea):focus-visible{outline:3px solid #f5f6f2;outline-offset:3px}
+@media(max-width:540px){.actions>button{flex:1 1 180px}.panel{padding:12px}.clock{font-size:clamp(30px,10vw,48px)}}

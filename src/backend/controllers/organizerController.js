@@ -6,6 +6,8 @@ const Category = require('../models/EventCategory');
 const EventAccount = require('../models/EventAccount');
 const User = require('../models/User');
 const { assert } = require('../lib/errors');
+const { stationAssignment } = require('../services/stationAssignment');
+const { isStationRole } = require('../../lib/stationKinds.cjs');
 const roles = ['STAFF_MANAGER', 'CHECKIN', 'RACE_KIT', 'CHECKPOINT', 'MARSHAL', 'TIMING', 'WATER_STATION', 'MEDICAL', 'VOLUNTEER'];
 async function getEvent(req, res, next) {
   try {
@@ -24,7 +26,7 @@ async function listStaff(req, res, next) {
 }
 async function createStaff(req, res, next) {
   try {
-    const { employeeName, accountType, email, locationName = '' } = req.body;
+    const { employeeName, accountType, email, locationName = '', stationId } = req.body;
     assert(roles.includes(accountType), 400, 'Vai trò nhân sự không hợp lệ. Không thể cấp thêm EVENT_ADMIN.');
     assert(typeof employeeName === 'string' && employeeName.trim(), 400, 'Nhập tên nhân sự.');
     assert(typeof locationName === 'string', 400, 'Vị trí không hợp lệ.');
@@ -37,8 +39,9 @@ async function createStaff(req, res, next) {
     }
     const account = await transaction(async session => {
       await lockOperationalEvent(req.params.eventId, session);
+      const assignment = await stationAssignment({ eventId: req.params.eventId, accountType, stationId, locationName }, session);
       if (userId) assert(!await EventAccount.exists({ eventId: req.params.eventId, userId, status: 'ACTIVE' }).session(session), 409, 'Tài khoản đã có phân công đang hoạt động trong giải. Hãy chỉnh phân công hiện tại.');
-      return (await EventAccount.create([{ eventId: req.params.eventId, employeeName, accountType, userId, assignment: { locationName }, loginCode: crypto.randomBytes(8).toString('hex').toUpperCase(), createdBy: req.userId }], { session }))[0];
+      return (await EventAccount.create([{ eventId: req.params.eventId, employeeName, accountType, userId, assignment, loginCode: crypto.randomBytes(8).toString('hex').toUpperCase(), createdBy: req.userId }], { session }))[0];
     });
     res.status(201).json({ account });
   } catch (error) { next(error); }
@@ -50,11 +53,16 @@ async function updateStaff(req, res, next) {
     const account = await EventAccount.findOne({ _id: req.params.accountId, eventId: req.params.eventId }).session(session);
     assert(account, 404, 'Không tìm thấy nhân sự trong sự kiện này.');
     assert(account.accountType !== 'EVENT_ADMIN', 403, 'Không thay đổi chủ sự kiện qua phân công nhân sự.');
-    if (req.body.locationName !== undefined) {
-      assert(typeof req.body.locationName === 'string' && req.body.locationName.length <= 150, 400, 'Vị trí tối đa 150 ký tự.');
-      account.assignment = { ...account.assignment?.toObject(), locationName: req.body.locationName.trim() };
+    if (req.body.accountType !== undefined) assert(roles.includes(req.body.accountType), 400, 'Vai trò không hợp lệ.');
+    const accountType = req.body.accountType ?? account.accountType;
+    // Khóa quyền/đổi mã vẫn dùng được với phân công cũ chưa có trạm; chỉ kiểm trạm khi sửa phân công.
+    if (['accountType', 'locationName', 'stationId'].some(key => req.body[key] !== undefined)) {
+      account.assignment = await stationAssignment({ eventId: req.params.eventId, accountType,
+        stationId: req.body.stationId !== undefined ? req.body.stationId : isStationRole(accountType) ? account.assignment?.stationId?.toString() : null,
+        locationName: req.body.locationName !== undefined ? req.body.locationName : account.assignment?.locationName || '',
+      }, session);
     }
-    if (req.body.accountType !== undefined) { assert(roles.includes(req.body.accountType), 400, 'Vai trò không hợp lệ.'); account.accountType = req.body.accountType; }
+    account.accountType = accountType;
     if (req.body.status !== undefined) { assert(['ACTIVE', 'INACTIVE'].includes(req.body.status), 400, 'Trạng thái không hợp lệ.'); account.status = req.body.status; }
     if (req.body.rotateCode === true) account.loginCode = crypto.randomBytes(8).toString('hex').toUpperCase();
     if (account.status === 'ACTIVE' && account.userId) assert(!await EventAccount.exists({ eventId: req.params.eventId, userId: account.userId, status: 'ACTIVE', _id: { $ne: account._id } }).session(session), 409, 'Người này đã có phân công khác đang hoạt động trong giải.');

@@ -6,6 +6,7 @@ const router = express.Router();
 const management = require('../controllers/managementController');
 const organizer = require('../controllers/organizerController');
 const volunteers = require('../controllers/staffController');
+const stations = require('../controllers/stationController');
 const platform = require('../controllers/platformController');
 const images = require('../controllers/imageController');
 const imageLimit = require('../middlewares/rateLimit')(20);
@@ -31,6 +32,8 @@ router.get('/platform/password-requests', verifyUserToken, requireSuperAdmin, us
 router.post('/platform/password-requests/:id/dismiss', verifyUserToken, requireSuperAdmin, userAdmin.dismissPasswordRequest);
 router.get('/events/:eventId', verifyUserToken, requireEventAdmin, organizer.getEvent);
 router.get('/events/:eventId/staff', verifyUserToken, requireEventAdmin, organizer.listStaff);
+router.get('/events/:eventId/stations', verifyUserToken, requireEventAdmin, stations.listStations);
+router.post('/events/:eventId/stations', verifyUserToken, requireEventAdmin, stations.createStation);
 router.get('/events/:eventId/volunteers', verifyUserToken, requireEventAdmin, volunteers.listVolunteerApplications);
 router.post('/events/:eventId/volunteers/:applicationId/review', verifyUserToken, requireEventAdmin, volunteers.reviewVolunteerApplication);
 router.post('/events/:eventId/staff', verifyUserToken, requireEventAdmin, organizer.createStaff);

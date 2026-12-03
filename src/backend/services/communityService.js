@@ -20,6 +20,7 @@ const { PROFILE_CONSENT } = require('../../lib/communityConsent.cjs');
 const { avatarUrlOf } = require('./avatar');
 const { httpError, assert } = require('../lib/errors');
 const errorCodes = require('../lib/errorCodes');
+const { finishedResultFilter, resultTime } = require('../lib/finishResult');
 
 const MIN_AGE = 16;
 const PAGE_SIZE = 20;
@@ -33,7 +34,6 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const USER_FIELDS = { fullName: 1, avatarTheme: 1, avatar: 1, createdAt: 1, status: 1 };
 const RUNNER_FIELDS = { dob: 1, club: 1 };
 const RESULT_STATUSES = ['CONFIRMED', 'CHECKED_IN', 'KIT_COLLECTED'];
-const CHIP_TIME = /^[0-9]+:[0-5][0-9]:[0-5][0-9]$/; // cùng mẫu với registrationController
 // Cự ly chuẩn của từng nhóm thời gian tốt nhất. Ban tổ chức nhập 21, 21,1 hay 21,0975 cho bán marathon, nên cho lệch
 // tối đa 0,2 km; 5,9 km hay 10,9 km không phải 5K hay 10K.
 const BEST_TIME_DISTANCES = [['5K', 5], ['10K', 10], ['21K', 21.0975], ['42K', 42.195]];
@@ -63,25 +63,25 @@ async function summarizeResults(userIds, now) {
   if (!userIds.length) return new Map();
   const [owners, tickets] = await Promise.all([
     User.find({ _id: { $in: userIds } }).select({ email: 1 }).lean(),
-    Registration.find({ userId: { $in: userIds }, status: { $in: RESULT_STATUSES }, 'finishResult.chipTime': { $type: 'string' } })
-      .select({ userId: 1, categoryId: 1, 'runnerProfile.email': 1, 'runnerProfile.birthday': 1, 'finishResult.chipTime': 1 })
+    Registration.find({ userId: { $in: userIds }, status: { $in: RESULT_STATUSES }, ...finishedResultFilter() })
+      .select({ userId: 1, categoryId: 1, 'runnerProfile.email': 1, 'runnerProfile.birthday': 1, finishResult: 1 })
       .populate('categoryId', 'distance')
       .lean(),
   ]);
   const emailOf = new Map(owners.map(owner => [String(owner._id), String(owner.email).toLowerCase()]));
   const totals = new Map();
   for (const ticket of tickets) {
-    const id = String(ticket.userId), chipTime = ticket.finishResult.chipTime;
+    const id = String(ticket.userId), time = resultTime(ticket.finishResult);
     if (String(ticket.runnerProfile?.email ?? '').toLowerCase() !== emailOf.get(id)) continue;
     if (!(ageOn(ticket.runnerProfile?.birthday, now) >= MIN_AGE)) continue;
-    // Chip time 0:00:00 là dữ liệu hỏng, không phải thành tích.
-    if (!CHIP_TIME.test(chipTime) || seconds(chipTime) === 0) continue;
+    // Giữ cách loại giờ trống/0 của thành tích cộng đồng, chỉ mở thêm nguồn giờ súng theo Q02.
+    if (!time || seconds(time) === 0) continue;
     const distance = Number(ticket.categoryId?.distance) || 0;
     const sum = totals.get(id) ?? { completedRaces: 0, totalKm: 0, bestTimes: {} };
     sum.completedRaces += 1;
     sum.totalKm += distance;
     const key = bestTimeKey(distance);
-    if (key && (!sum.bestTimes[key] || seconds(chipTime) < seconds(sum.bestTimes[key]))) sum.bestTimes[key] = chipTime;
+    if (key && (!sum.bestTimes[key] || seconds(time) < seconds(sum.bestTimes[key]))) sum.bestTimes[key] = time;
     totals.set(id, sum);
   }
   for (const sum of totals.values()) sum.totalKm = Math.round(sum.totalKm * 10) / 10;

@@ -18,6 +18,35 @@ const {
 } = require("../controllers/staffController");
 
 const router = express.Router();
+const raceOps = require('../controllers/raceOpsController');
+const { reportRoles, opsRoles, timingRoles } = require('../services/raceOpsPolicy');
+const rateLimit = require('../middlewares/rateLimit');
+const accountKey = req => String(req.staffAccount?._id || req.ip);
+const raceOpsReadLimit = rateLimit(300, 60000, accountKey);
+const raceOpsWriteLimit = rateLimit(240, 60000, accountKey);
+// Ghi đích dồn dập không được dùng hết lượt gửi báo khẩn của cùng người trực.
+const raceOpsReportLimit = rateLimit(60, 60000, accountKey);
+const broadcasts = require('../controllers/opsBroadcastController');
+const timing = require('../controllers/timingController');
+router.post('/events/:eventId/start', requireEventRoles(timingRoles), raceOpsWriteLimit, timing.saveStart);
+router.get('/events/:eventId/start', requireEventRoles([...timingRoles, 'STAFF_MANAGER']), raceOpsReadLimit, timing.listStarts);
+router.post('/events/:eventId/finish', requireEventRoles(timingRoles), raceOpsWriteLimit, timing.saveFinish);
+router.get('/events/:eventId/finish', requireEventRoles(timingRoles), raceOpsReadLimit, timing.listFinishes);
+router.post('/events/:eventId/finish/:finishId/assign-bib', requireEventRoles(timingRoles), raceOpsWriteLimit, timing.assignBib);
+router.post('/events/:eventId/finish/:finishId/unassign-bib', requireEventRoles(timingRoles), raceOpsWriteLimit, timing.unassignBib);
+router.post('/events/:eventId/finish/:finishId/undo', requireEventRoles(timingRoles), raceOpsWriteLimit, timing.undoFinish);
+router.post('/events/:eventId/broadcasts', requireEventRoles(opsRoles), raceOpsWriteLimit, broadcasts.createBroadcast);
+router.get('/events/:eventId/broadcasts', requireEventRoles(require('../services/staffPolicy').staffRoles), raceOpsReadLimit, broadcasts.listBroadcasts);
+router.post('/events/:eventId/broadcasts/:broadcastId/read', requireEventRoles(require('../services/staffPolicy').staffRoles), raceOpsWriteLimit, broadcasts.readBroadcast);
+router.post('/events/:eventId/reports', requireEventRoles(reportRoles), raceOpsReportLimit, raceOps.createReport);
+router.get('/events/:eventId/reports', requireEventRoles(opsRoles), raceOpsReadLimit, raceOps.listReports);
+router.post('/events/:eventId/reports/:reportId/ack', requireEventRoles(opsRoles), raceOpsWriteLimit, raceOps.acknowledgeReport);
+router.post('/events/:eventId/reports/:reportId/close', requireEventRoles(opsRoles), raceOpsWriteLimit, raceOps.closeReport);
+router.get('/events/:eventId/race-ops/stats', requireEventRoles([...timingRoles, 'STAFF_MANAGER']), raceOpsReadLimit, raceOps.getStats);
+router.post('/events/:eventId/reports/:reportId/confirm-dnf', requireEventRoles(['EVENT_ADMIN']), raceOpsWriteLimit, raceOps.confirmReportDnf);
+const stations = require('../controllers/stationController');
+router.get('/events/:eventId/stations', requireEventRoles(['EVENT_ADMIN', 'STAFF_MANAGER']), stations.listStations);
+router.post('/events/:eventId/stations', requireEventRoles(['EVENT_ADMIN', 'STAFF_MANAGER']), stations.createStation);
 router.get('/volunteers/me', verifyUserToken, listMyVolunteerApplications);
 
 // Staff Login with PIN
