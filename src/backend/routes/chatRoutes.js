@@ -13,6 +13,7 @@ router.use(verifyUserToken);
 router.get('/me', chat.me);
 router.put('/me/consent', chat.giveConsent);
 router.delete('/me/consent', chat.withdrawConsent);
+router.get('/target', chat.target);
 router.post('/invites', chat.invite);
 router.get('/conversations', chat.conversations);
 router.get('/conversations/:id', chat.conversation);

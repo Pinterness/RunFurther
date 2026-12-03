@@ -53,9 +53,9 @@ const WEB_URL = process.env.WEB_TEST_URL ?? process.env.WEB_URL ?? 'http://local
     await expect(page.getByRole('status')).toContainText('đang chờ');
     await expect(page.getByRole('button', { name: /Tạo sự kiện|Bắt đầu tạo giải|Thêm đơn vị tổ chức/ })).toHaveCount(0);
     assert.equal(managementRequests, 0, 'Pending applicants must remain in onboarding');
-    await page.locator('.notification-trigger').click();
+    await page.locator('.notification-control > button').click();
     await expect(page.locator('.notification-panel')).toContainText('21K-TEST');
-    await page.getByRole('button', { name: 'Đánh dấu đã đọc' }).click();
+    await expect.poll(() => read).toBe(true);
     await expect(page.locator('.notification-dot')).toHaveCount(0);
     await page.keyboard.press('Escape');
     await expect(page.locator('.notification-panel')).toHaveCount(0);

@@ -5,10 +5,13 @@ import { useRef, useState } from 'react';
 import Link from 'next/link';
 import { POST_MAX, createPost } from '../../../lib/postClient';
 import { errorText } from './CommentSection';
+import ContentImageField from '../ContentImageField';
+import { encodeContentImage } from '../../../lib/contentImageClient';
 
 // eventId (P27): đăng vào diễn đàn của giải đó; label: nhãn của ô viết bài.
 export default function PostComposer({ onPosted, onExpired, eventId, label = 'Viết bài cho cộng đồng' }) {
   const [text, setText] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState(null);
+  const [image, setImage] = useState(null);
   const length = text.trim().length;
   const inputRef = useRef(null);
 
@@ -17,8 +20,9 @@ export default function PostComposer({ onPosted, onExpired, eventId, label = 'Vi
     if (!length || busy) return;
     setBusy(true); setError(null);
     try {
-      const { post } = await createPost(text, eventId);
+      const { post } = await createPost(text, eventId, await encodeContentImage(image));
       setText('');
+      setImage(null);
       onPosted(post);
     } catch (failure) {
       if (failure.status === 401) { onExpired(); return; }
@@ -29,6 +33,7 @@ export default function PostComposer({ onPosted, onExpired, eventId, label = 'Vi
   return <form className="post-composer" onSubmit={submit}>
     <label htmlFor={'post-text-' + (eventId || 'feed')}>{label}</label>
     <textarea id={'post-text-' + (eventId || 'feed')} ref={inputRef} aria-describedby={'post-count-' + (eventId || 'feed')} rows={3} maxLength={POST_MAX} placeholder="Hôm nay bạn chạy thế nào? Rủ bạn chạy cùng, hỏi kinh nghiệm…" value={text} onChange={event => { setText(event.target.value); setError(null); }} />
+    <ContentImageField file={image} onChange={setImage} disabled={busy} />
     <div className="post-composer-bar">
       {/* Bộ đếm không đọc lên mỗi phím gõ; trình đọc màn hình đọc nó qua aria-describedby khi vào ô viết. */}
       <span id={'post-count-' + (eventId || 'feed')} className="post-count">{text.length}/{POST_MAX}</span>

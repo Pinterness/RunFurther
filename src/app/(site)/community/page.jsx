@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import RunnerAvatar from '../../../components/site/RunnerAvatar';
+import ContactButton from '../../../components/site/chat/ContactButton';
 import { api } from '../../../lib/clientApi';
 import { loginHref, memberSinceLabel } from '../../../lib/communityClient';
 import PostFeed from '../../../components/site/posts/PostFeed';
@@ -20,6 +21,7 @@ function PeopleDirectory() {
   const router = useRouter();
   const [profiles, setProfiles] = useState([]), [page, setPage] = useState(0), [hasMore, setHasMore] = useState(false);
   const [query, setQuery] = useState(''), [draft, setDraft] = useState('');
+  const [myHandle, setMyHandle] = useState(undefined);
   const [loading, setLoading] = useState(true), [error, setError] = useState('');
   // Mỗi lần tải có một số thứ tự; phản hồi của lần tải cũ (ví dụ lần tìm trước) về muộn thì bỏ qua. Rời trang cũng
   // tăng số này, để một lỗi 401 về muộn không kéo người dùng đang ở trang khác sang trang đăng nhập.
@@ -45,8 +47,12 @@ function PeopleDirectory() {
   }
   useEffect(() => {
     if (!localStorage.getItem('rf_token')) { router.replace(loginHref('/community?tab=nguoi-chay')); return; }
+    let active = true;
     load(1, '');
-    return () => { latest.current += 1; };
+    api('/community/me').then(data => {
+      if (active) setMyHandle(data.profile?.handle ?? null);
+    }).catch(() => {});
+    return () => { active = false; latest.current += 1; };
   }, []);
   function showAll() { setDraft(''); load(1, ''); }
 
@@ -71,6 +77,8 @@ function PeopleDirectory() {
         {profile.bio && <span className="community-card-bio">{profile.bio}</span>}
         <small>Tham gia từ {memberSinceLabel(profile.memberSince)}</small>
       </Link>
+      {myHandle !== undefined && profile.handle !== myHandle && <ContactButton target={{ handle: profile.handle }}
+        name={profile.displayName} returnTo="/community?tab=nguoi-chay" className="text-action community-quick-message" />}
     </li>)}
   </ul>;
 
@@ -133,7 +141,7 @@ export default function CommunityPage() {
   }
 
   return <div className="runner-shell community-shell">
-    <div className="runner-page-heading"><div><p className="section-index">Cộng đồng RunFurther</p><h1>Những người chạy cùng bạn.</h1></div><Link className="text-action" href="/account#community">Hồ sơ cộng đồng của bạn</Link></div>
+    <div className="runner-page-heading"><div><p className="section-index">Cộng đồng RunFurther</p><h1>Những người chạy cùng bạn.</h1></div><div className="chat-invite-actions"><Link className="text-action" href="/messages">Tin nhắn</Link><Link className="text-action" href="/account#community">Hồ sơ cộng đồng của bạn</Link></div></div>
     <p className="community-lead">Chỉ thành viên đã đăng nhập mới xem được trang này. Mỗi người tự bật hồ sơ của mình, tự chọn có hiện câu lạc bộ và thành tích hay không, và tắt lúc nào cũng được.</p>
     <div className="chat-tabs community-switch" role="tablist" aria-label="Nội dung cộng đồng" onKeyDown={event => handleTabKeys(event, TABS.map(([key]) => key), tab, choose)}>
       {TABS.map(([key, label]) => <button key={key} id={'community-tab-' + key} data-tab={key} type="button" role="tab" className="chat-tab" aria-selected={tab === key} tabIndex={tab === key ? 0 : -1} aria-controls={tab ? 'community-panel' : undefined} onClick={() => choose(key)}>{label}</button>)}

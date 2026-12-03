@@ -51,7 +51,7 @@ export default function AccountPage() {
   const noticeRef = useRef(null), [focusNotice, setFocusNotice] = useState(false);
   useEffect(() => { if (focusNotice && notice) { noticeRef.current?.focus(); setFocusNotice(false); } }, [focusNotice, notice]);
   useEffect(() => {
-    const syncTab = () => { if (window.location.hash === '#volunteers') setTab('volunteers'); if (window.location.hash === '#community') setTab('community'); if (window.location.hash === '#security') setTab('security'); };
+    const syncTab = () => { if (window.location.hash === '#profile') setTab('profile'); if (window.location.hash === '#volunteers') setTab('volunteers'); if (window.location.hash === '#community') setTab('community'); if (window.location.hash === '#security') setTab('security'); };
     syncTab(); window.addEventListener('hashchange', syncTab);
     return () => window.removeEventListener('hashchange', syncTab);
   }, []);

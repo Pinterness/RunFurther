@@ -16,7 +16,7 @@ export default function ChatSettings() {
   const [error, setError] = useState(''), [notice, setNotice] = useState('');
 
   function fail(failure) {
-    if (failure.status === 401) router.replace(loginHref('/account#community'));
+    if (failure.status === 401) router.replace(loginHref('/messages/settings'));
     else setError(failure.message);
   }
   async function load() {
@@ -36,10 +36,17 @@ export default function ChatSettings() {
   }
   const enable = () => run(async () => { setMe(await chat.giveChatConsent(me.consentText.version)); setAgreed(false); },
     'Đã bật nhắn tin. Bạn gửi được lời mời, và thành viên khác gửi được lời mời cho bạn.');
-  const disable = () => run(async () => { await chat.withdrawChatConsent(); setMe(current => ({ ...current, consent: false })); },
+  const disable = () => run(async () => { await chat.withdrawChatConsent(); setMe(current => ({ ...current, consent: false, marketplaceConsent: false })); },
     'Đã tắt nhắn tin. Bạn không gửi hay nhận tin mới nữa; tin cũ vẫn xem được.');
   const release = block => run(async () => { await chat.unblock(block.id); setBlocks(current => current.filter(item => item.id !== block.id)); },
     `Đã bỏ chặn ${block.displayName}.`);
+
+  const optIn = me && <form className="community-form" onSubmit={event => { event.preventDefault(); if (agreed) enable(); }}>
+    <p className="community-consent-text">{me.consentText.text}</p>
+    <p className="community-policy-link">Đọc đầy đủ trong <Link href="/chinh-sach-rieng-tu">Chính sách quyền riêng tư</Link>.</p>
+    <label className="community-check community-agree"><input type="checkbox" checked={agreed} onChange={event => setAgreed(event.target.checked)} /><span>Cho phép thành viên gửi lời mời nhắn tin từ Cộng đồng và Marketplace</span></label>
+    <div className="form-bottom"><button className="button-primary" disabled={!agreed || busy}>{busy ? 'Đang bật…' : me.consent ? 'Bật lời mời từ Marketplace' : 'Bật nhắn tin'}</button></div>
+  </form>;
 
   let body;
   if (!me) body = error ? <button type="button" className="button-dark" onClick={load}>Thử lại</button> : <p className="chat-state" role="status">Đang tải cài đặt tin nhắn…</p>;
@@ -47,14 +54,10 @@ export default function ChatSettings() {
   else if (me.consent) body = <div className="chat-settings-on">
     <p>Nhắn tin đang bật. Bạn xem các cuộc trò chuyện ở trang <Link href="/messages">Tin nhắn</Link>.</p>
     {me.locked && <p className="notice notice-error">Quyền nhắn tin của bạn đang bị khóa. Bạn vẫn đọc được các cuộc trò chuyện đã có.</p>}
+    {!me.marketplaceConsent && !me.locked && optIn}
     <button type="button" className="quiet-button" disabled={busy} onClick={disable}>Tắt nhắn tin</button>
   </div>;
-  else body = <form className="community-form" onSubmit={event => { event.preventDefault(); if (agreed) enable(); }}>
-    <p className="community-consent-text">{me.consentText.text}</p>
-    <p className="community-policy-link">Đọc đầy đủ trong <Link href="/chinh-sach-rieng-tu">Chính sách quyền riêng tư</Link>.</p>
-    <label className="community-check community-agree"><input type="checkbox" checked={agreed} onChange={event => setAgreed(event.target.checked)} /><span>Cho phép thành viên gửi lời mời nhắn tin cho tôi</span></label>
-    <div className="form-bottom"><button className="button-primary" disabled={!agreed || busy}>{busy ? 'Đang bật…' : 'Bật nhắn tin'}</button></div>
-  </form>;
+  else body = optIn;
 
   return <section className="community-settings chat-settings" aria-labelledby="chat-settings-title">
     <div className="section-heading"><h2 id="chat-settings-title">Tin nhắn</h2><p>Nhắn tin riêng với những người chạy khác qua lời mời. Bạn chặn được người đã mời hoặc đang nhắn với bạn, và người bị chặn không được báo.</p></div>

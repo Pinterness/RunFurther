@@ -17,6 +17,10 @@ exports.withdrawConsent = handle(async (req, res) => {
   res.status(204).end();
 });
 
+exports.target = handle(async (req, res) => {
+  res.json(await chat.openTarget(req.userId, req.query));
+});
+
 exports.invite = handle(async (req, res) => {
   const { status, conversation, message } = await chat.createInvite(req.userId, req.body);
   res.status(status).json({ conversation, message });

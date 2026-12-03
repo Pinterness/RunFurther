@@ -11,6 +11,13 @@ const { changeBalance } = require('../services/walletService');
 const transaction = require('../services/transaction');
 const { assert, escapeRegex } = require('../lib/errors');
 const { runnerDetails } = require('../services/runnerProfileService');
+const { attachImage, marketplaceImageUrl, queueImageRemoval, uploadContentImage } = require('../services/contentImages');
+
+function presentListing(listing) {
+  const { image, ...publicListing } = listing.toObject ? listing.toObject() : listing;
+  const imageUrl = marketplaceImageUrl(image);
+  return { ...publicListing, ...(imageUrl ? { imageUrl } : {}) };
+}
 
 async function listListings(req, res, next) {
   try {
@@ -26,7 +33,7 @@ async function listListings(req, res, next) {
       MarketplaceListing.find(filter).populate('sellerId', 'fullName').populate('eventId', 'name slug dateInfo location').sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
       MarketplaceListing.countDocuments(filter),
     ]);
-    res.json({ listings, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } });
+    res.json({ listings: listings.map(presentListing), pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } });
   } catch (error) { next(error); }
 }
 async function transferableEvent(eventId, session) {
@@ -36,12 +43,15 @@ async function transferableEvent(eventId, session) {
 }
 async function createListing(req, res, next) {
   try {
-    const { listingType, registrationId, title, description = '', price, images = [] } = req.body;
+    const { listingType, registrationId, title, description = '', price, imageData } = req.body;
     assert(['BIB_TRANSFER', 'GEAR'].includes(listingType), 400, 'Invalid listing type.');
     assert(typeof title === 'string' && title.trim(), 400, 'Title is required.');
     assert(Number.isSafeInteger(price) && price > 0, 400, 'Price must be a positive integer in VND.');
+    assert(title.trim().length <= 200 && typeof description === 'string' && description.length <= 2000, 400, 'Tiêu đề hoặc mô tả quá dài.');
+    assert(imageData == null || listingType === 'GEAR', 400, 'Chỉ tin đồ chạy bộ mới được kèm ảnh.');
+    const image = await uploadContentImage(imageData, 'marketplace');
     const listing = await transaction(async session => {
-      const data = { listingType, sellerId: req.userId, title, description, price, images, originalPrice: price };
+      const data = { listingType, sellerId: req.userId, title, description, price, originalPrice: price, ...(image ? { image } : {}) };
       if (listingType === 'BIB_TRANSFER') {
         const registration = await Registration.findOne({ _id: registrationId, userId: req.userId, status: 'CONFIRMED', 'logistics.hasCheckedIn': false, 'logistics.raceKitIssued': false }).populate('categoryId').session(session);
         assert(registration, 409, 'Ticket is not available for transfer.');
@@ -52,9 +62,10 @@ async function createListing(req, res, next) {
         registration.status = 'PENDING_TRANSFER';
         await registration.save({ session });
       }
+      await attachImage(image, session);
       return (await MarketplaceListing.create([data], { session }))[0];
     });
-    res.status(201).json({ listing, message: 'Đã đăng tin.' });
+    res.status(201).json({ listing: presentListing(listing), message: 'Đã đăng tin.' });
   } catch (error) { next(error); }
 }
 async function buyListing(req, res, next) {
@@ -105,7 +116,7 @@ async function buyListing(req, res, next) {
       await listing.save({ session });
       return listing;
     });
-    res.json({ listing, message: 'Thanh toán và chuyển quyền sở hữu thành công.' });
+    res.json({ listing: presentListing(listing), message: 'Thanh toán và chuyển quyền sở hữu thành công.' });
   } catch (error) { next(error); }
 }
 async function cancelListing(req, res, next) {
@@ -119,6 +130,7 @@ async function cancelListing(req, res, next) {
         const reg = await Registration.findOneAndUpdate({ _id: listing.registrationId, userId: req.userId, status: 'PENDING_TRANSFER' }, { status: 'CONFIRMED' }, { session });
         assert(reg, 409, 'Ticket ownership has changed.');
       }
+      if (listing.image?.publicId) await queueImageRemoval([listing.image.publicId], session);
       listing.status = 'CANCELLED';
       await listing.save({ session });
     });

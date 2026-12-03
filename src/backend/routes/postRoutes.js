@@ -12,7 +12,7 @@ router.use((_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); 
 router.use(createChatRateLimit());
 router.use(verifyUserToken);
 router.get('/', posts.feed);
-router.post('/', writes, posts.create);
+router.post('/', writes, require('../middlewares/contentImageBody').contentImageBody, posts.create);
 router.get('/by/:handle', posts.byHandle);
 // Theo dõi người chạy (P27).
 router.get('/follows/:handle', posts.followState);

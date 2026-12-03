@@ -13,7 +13,7 @@ const { pairKeyOf, LAST_TEXT_MAX } = require('../models/Conversation');
 const { TEXT_MAX } = require('../models/Message');
 const { CHAT_CONSENT } = require('../../lib/communityConsent.cjs');
 const { isAtLeastAge } = require('../lib/age');
-const { MIN_AGE, inviteTarget, checkPair, assertSelfEligible, unavailable } = require('./chatGate');
+const { MIN_AGE, chatTargetOwner, mayInvite, checkPair, assertSelfEligible, unavailable } = require('./chatGate');
 const { assertInviteQuota, assertDailyMessageQuota, messageQuotaError } = require('./chatLimits');
 const chatNotifier = require('./chatNotifier');
 const { isRealtimeOn } = require('./chatRealtimeSetting');
@@ -171,12 +171,13 @@ function presentMessage(message, userId) {
  */
 async function getMe(userId, { now = new Date() } = {}) {
   const [member, runner, realtime] = await Promise.all([
-    ChatMember.findOne({ userId }).select({ consentAt: 1, lockedAt: 1 }).lean(),
+    ChatMember.findOne({ userId }).select({ consentAt: 1, consentVersion: 1, lockedAt: 1 }).lean(),
     RunnerProfile.findOne({ userId }).select({ dob: 1 }).lean(),
     isRealtimeOn(),
   ]);
   return {
     consent: Boolean(member?.consentAt),
+    marketplaceConsent: Boolean(member?.consentAt && member.consentVersion === CHAT_CONSENT.version),
     consentText: CHAT_CONSENT,
     locked: Boolean(member?.lockedAt),
     eligible: isAtLeastAge(runner?.dob, MIN_AGE, now),
@@ -234,11 +235,24 @@ async function previousInvite(senderId, clientMessageId, targetId) {
   return { status: 200, conversation: await presentOne(conversation, senderId), message: presentMessage(message, senderId) };
 }
 
-// userId của chủ handle, chỉ để nhận ra lần gửi lại (không kiểm quyền; quyền do inviteTarget kiểm).
-async function handleOwner(handle) {
-  if (typeof handle !== 'string') return null;
-  const profile = await CommunityProfile.findOne({ handle: handle.trim().toLowerCase() }).select({ userId: 1 }).lean();
-  return profile ? String(profile.userId) : null;
+const targetNotFound = () => httpError(404, 'Không tìm thấy người nhận lời mời.', errorCodes.CHAT_TARGET_NOT_FOUND);
+
+async function assertMarketplaceConsent(userId, targetId) {
+  const [self, other] = await Promise.all([userId, targetId].map(id =>
+    ChatMember.exists({ userId: id, consentAt: { $ne: null }, consentVersion: CHAT_CONSENT.version, lockedAt: null })));
+  if (!self) throw httpError(403, 'Bật lời mời từ Marketplace trong Cài đặt tin nhắn để bắt đầu cuộc trò chuyện.', errorCodes.CHAT_CONSENT_REQUIRED);
+  if (!other) throw targetNotFound();
+}
+
+async function openTarget(userId, target, { now = new Date() } = {}) {
+  const targetId = await chatTargetOwner(target);
+  if (!targetId || same(userId, targetId)) throw targetNotFound();
+  const pair = await checkPair(userId, targetId, { now });
+  if (pair.selfError) throw pair.selfError;
+  if (!pair.open) throw targetNotFound();
+  const existing = await Conversation.findOne({ pairKey: pairKeyOf(userId, targetId) }).select('_id').lean();
+  if (!existing && target.listingId !== undefined) await assertMarketplaceConsent(userId, targetId);
+  return { conversationId: existing ? String(existing._id) : null };
 }
 
 /**
@@ -252,11 +266,10 @@ async function createInvite(senderId, body, { now = new Date() } = {}) {
   const { text, clientMessageId } = readMessageInput(body);
   await assertSelfEligible(senderId, { now });
 
-  const retried = await previousInvite(senderId, clientMessageId, await handleOwner(body?.handle));
+  const targetId = await chatTargetOwner(body);
+  const retried = await previousInvite(senderId, clientMessageId, targetId);
   if (retried) return retried;
-
-  const targetId = await inviteTarget(senderId, { handle: body?.handle }, { now });
-  if (!targetId) throw httpError(404, 'Không tìm thấy người nhận lời mời.', errorCodes.CHAT_TARGET_NOT_FOUND);
+  if (!(await mayInvite(senderId, targetId, { now }))) throw targetNotFound();
 
   const pairKey = pairKeyOf(senderId, targetId);
   const existing = await Conversation.findOne({ pairKey }).select({ _id: 1 }).lean();
@@ -268,6 +281,7 @@ async function createInvite(senderId, body, { now = new Date() } = {}) {
     throw conversationExists(existing._id);
   }
 
+  if (body?.listingId !== undefined) await assertMarketplaceConsent(senderId, targetId);
   await assertInviteQuota(senderId, now);
   await assertDailyMessageQuota(senderId, now);
 
@@ -648,5 +662,5 @@ module.exports = {
   getMe, giveConsent, withdrawConsent, createInvite, acceptConversation, declineConversation,
   sendMessage, listMessages, listConversations, blockConversation, listBlocks, unblock, markRead, unreadCount, getConversation,
   // dùng lại ở các task sau (gửi tin, lấy tin, chặn)
-  readMessageInput, findMine, otherOf, loadPeople, presentConversation, presentMessage, notFound, notActive,
+  openTarget, readMessageInput, findMine, otherOf, loadPeople, presentConversation, presentMessage, notFound, notActive,
 };

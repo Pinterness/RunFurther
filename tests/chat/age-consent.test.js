@@ -36,10 +36,10 @@ test('mốc ngày sinh muộn nhất khớp với isAtLeastAge, kể cả ngày 
 
 test('văn bản đồng ý có phiên bản và nêu đủ ý bắt buộc', () => {
   assert.equal(PROFILE_CONSENT.version, 'profile-v2');
-  assert.equal(CHAT_CONSENT.version, 'chat-v1');
+  assert.equal(CHAT_CONSENT.version, 'chat-v2');
   assert.match(CHAT_CONSENT.text, /12 tháng/);
   assert.match(CHAT_CONSENT.text, /báo cáo/);
-  assert.deepEqual(CONSENT_HISTORY.map(c => c.version), ['profile-v1', 'chat-v1', 'profile-v2']);
+  assert.deepEqual(CONSENT_HISTORY.map(c => c.version), ['profile-v1', 'chat-v1', 'profile-v2', 'chat-v2']);
 });
 
 test('văn bản đồng ý hồ sơ nêu trường hiện ra, ai xem được, tắt là xóa, ai giữ dữ liệu và quyền của người dùng', () => {

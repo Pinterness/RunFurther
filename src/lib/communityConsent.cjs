@@ -34,6 +34,13 @@ const PROFILE_V2 = Object.freeze({
     + 'Bên giữ và chịu trách nhiệm về dữ liệu này là nhóm RunFurther. Bạn có quyền xem, sửa và xóa hồ sơ của mình trong tab "Cộng đồng" của trang tài khoản.',
 });
 
-const CONSENT_HISTORY = Object.freeze([PROFILE_V1, CHAT_V1, PROFILE_V2]);
+const CHAT_V2 = Object.freeze({
+  version: 'chat-v2',
+  text: 'Khi đồng ý nhắn tin, bạn gửi và nhận lời mời từ hồ sơ Cộng đồng và tin đang bán trên Marketplace. '
+    + 'Hai nơi dùng chung cuộc trò chuyện của hai tài khoản. '
+    + CHAT_V1.text.slice(CHAT_V1.text.indexOf('Tin nhắn được lưu')),
+});
 
-module.exports = { PROFILE_CONSENT: PROFILE_V2, CHAT_CONSENT: CHAT_V1, CONSENT_HISTORY };
+const CONSENT_HISTORY = Object.freeze([PROFILE_V1, CHAT_V1, PROFILE_V2, CHAT_V2]);
+
+module.exports = { PROFILE_CONSENT: PROFILE_V2, CHAT_CONSENT: CHAT_V2, CONSENT_HISTORY };

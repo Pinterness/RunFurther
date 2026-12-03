@@ -25,6 +25,7 @@ const { blockedBetween } = require('./chatGate');
 const transaction = require('./transaction');
 const { isAtLeastAge } = require('../lib/age');
 const { avatarUrlOf } = require('./avatar');
+const { attachImage, postImageUrl, queueImageRemoval, uploadContentImage } = require('./contentImages');
 const { httpError } = require('../lib/errors');
 const errorCodes = require('../lib/errorCodes');
 
@@ -146,6 +147,7 @@ async function deletePost(userId, rawId) {
   await transaction(async session => {
     const deleted = await Post.findOneAndDelete({ _id: id, authorId: userId }, { session });
     if (!deleted) throw postNotFound();
+    if (deleted.image?.publicId) await queueImageRemoval([deleted.image.publicId], session);
     await PostLike.deleteMany({ postId: id }, { session });
     await PostComment.deleteMany({ postId: id }, { session });
   });
@@ -189,7 +191,9 @@ async function touchProfile(userId, now, session) {
  * @returns {{ id: string, text: string, createdAt: Date, likeCount: number, likedByMe: boolean, mine: boolean, author: object }}
  */
 function presentPost({ post, user, profile, viewerId, liked }) {
+  const imageUrl = postImageUrl(post.image);
   return {
+    ...(imageUrl ? { imageUrl } : {}),
     id: String(post._id),
     text: post.text,
     createdAt: post.createdAt,
@@ -210,10 +214,12 @@ async function createPost(userId, body, { now = new Date() } = {}) {
   const eventId = body?.eventId === undefined || body?.eventId === null ? null : readEventId(body.eventId);
   const eligible = await assertEligible(userId, now);
   if (eventId) await assertForumOpen(eventId);
+  const image = await uploadContentImage(body?.imageData, 'posts');
   const post = await transaction(async session => {
     await touchProfile(userId, now, session);
     await takeDailySlot(userId, now, session);
-    const [created] = await Post.create([{ authorId: userId, text, eventId }], { session });
+    await attachImage(image, session);
+    const [created] = await Post.create([{ authorId: userId, text, eventId, ...(image ? { image } : {}) }], { session });
     return created;
   });
   const shown = presentPost({ post, user: eligible.user, profile: eligible.profile, viewerId: userId, liked: false });

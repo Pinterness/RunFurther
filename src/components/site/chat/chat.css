@@ -135,3 +135,15 @@
 .chat-realtime-history-title { font-size: 14px; font-weight: 600; }
 .chat-realtime-history { margin: 0; padding-left: 20px; display: grid; gap: 4px; font-size: 13px; }
 @media (prefers-reduced-motion: reduce) { .chat-switch, .chat-switch span { transition: none; } }
+
+.chat-heading-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.chat-inbox-invites { margin: 0 0 12px; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
+.chat-inbox-invites h2 { padding: 8px 12px 4px; color: var(--forest); font-size: 13px; font-weight: 600; }
+.chat-invite-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.chat-invite-row .chat-row { min-width: 0; }
+.chat-quick-accept {
+  min-height: 44px; padding: 8px 10px; margin-inline-end: 8px; white-space: nowrap;
+  border-radius: var(--radius-control); background: var(--surface-muted); color: var(--forest); font-size: 12px; font-weight: 600;
+}
+.chat-quick-accept:hover { background: var(--forest); color: #fff; }
+.community-quick-message { min-height: 44px; margin-inline: 12px; }

@@ -25,16 +25,17 @@ const setDob = (user, dob) => RunnerProfile.updateOne({ userId: user.id }, { $se
 before(harness.start);
 after(harness.stop);
 
-test('GET /chat/me của người mới: chưa đồng ý, chưa khóa, có văn bản đồng ý chat-v1, realtime bật vì chưa ai tắt công tắc', async () => {
+test('GET /chat/me của người mới: chưa đồng ý, chưa khóa, có văn bản đồng ý chat-v2, realtime bật vì chưa ai tắt công tắc', async () => {
   const adult = await member({ consent: false, profile: false });
   const { status, body } = await request('/chat/me', { as: adult });
   assert.equal(status, 200);
-  assert.deepEqual(Object.keys(body).sort(), ['consent', 'consentText', 'eligible', 'locked', 'realtime']);
+  assert.deepEqual(Object.keys(body).sort(), ['consent', 'consentText', 'eligible', 'locked', 'marketplaceConsent', 'realtime']);
   assert.equal(body.consent, false);
+  assert.equal(body.marketplaceConsent, false);
   assert.equal(body.locked, false);
   assert.equal(body.eligible, true);
   assert.equal(body.realtime, true);
-  assert.equal(body.consentText.version, 'chat-v1');
+  assert.equal(body.consentText.version, 'chat-v2');
   assert.match(body.consentText.text, /12 tháng/);
 
   const child = await member({ dob: yearsAgo(15), consent: false, profile: false });
@@ -43,34 +44,34 @@ test('GET /chat/me của người mới: chưa đồng ý, chưa khóa, có văn
 
 test('khách chưa đăng nhập nhận 401', async () => {
   assert.equal((await request('/chat/me')).status, 401);
-  assert.equal((await request('/chat/me/consent', { method: 'PUT', body: { consentVersion: 'chat-v1' } })).status, 401);
+  assert.equal((await request('/chat/me/consent', { method: 'PUT', body: { consentVersion: 'chat-v2' } })).status, 401);
 });
 
 test('đồng ý chat cần đủ 16 tuổi và đúng phiên bản hiện hành', async () => {
   const child = await member({ dob: yearsAgo(15), consent: false, profile: false });
   const noDob = await member({ dob: null, consent: false, profile: false });
   for (const user of [child, noDob]) {
-    const r = await request('/chat/me/consent', { method: 'PUT', as: user, body: { consentVersion: 'chat-v1' } });
+    const r = await request('/chat/me/consent', { method: 'PUT', as: user, body: { consentVersion: 'chat-v2' } });
     assert.equal(r.status, 403);
     assert.equal(r.body.code, 'CHAT_AGE_REQUIRED');
   }
 
   const adult = await member({ consent: false, profile: false });
-  for (const body of [{ consentVersion: 'chat-v0' }, { consentVersion: 'profile-v1' }, {}, undefined]) {
+  for (const body of [{ consentVersion: 'chat-v0' }, { consentVersion: 'chat-v1' }, { consentVersion: 'profile-v1' }, {}, undefined]) {
     const r = await request('/chat/me/consent', { method: 'PUT', as: adult, body });
     assert.equal(r.status, 400, JSON.stringify(body));
     assert.equal(r.body.code, 'CHAT_CONSENT_REQUIRED');
   }
   assert.equal(await ChatMember.countDocuments({ userId: adult.id }), 0);
 
-  const ok = await request('/chat/me/consent', { method: 'PUT', as: adult, body: { consentVersion: 'chat-v1' } });
+  const ok = await request('/chat/me/consent', { method: 'PUT', as: adult, body: { consentVersion: 'chat-v2' } });
   assert.equal(ok.status, 200);
   assert.equal(ok.body.consent, true);
   const saved = await ChatMember.findOne({ userId: adult.id }).lean();
-  assert.equal(saved.consentVersion, 'chat-v1');
+  assert.equal(saved.consentVersion, 'chat-v2');
   assert.ok(saved.consentAt instanceof Date);
   // Đồng ý lần hai (hai tab) không tạo tài liệu thứ hai.
-  await request('/chat/me/consent', { method: 'PUT', as: adult, body: { consentVersion: 'chat-v1' } });
+  await request('/chat/me/consent', { method: 'PUT', as: adult, body: { consentVersion: 'chat-v2' } });
   assert.equal(await ChatMember.countDocuments({ userId: adult.id }), 1);
 });
 
