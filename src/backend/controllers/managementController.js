@@ -182,6 +182,62 @@ async function saveResult(req, res, next) {
     res.json({ registration });
   } catch (error) { next(error); }
 }
+// Nhập kết quả cả giải một lần (P25). rows: [{ bib, chipTime, gunTime, status }], tối đa 2.000 dòng.
+// dryRun: chỉ kiểm, trả lỗi theo số dòng (row đếm từ 1), không ghi gì. Ghi thật: kiểm lại từ đầu trong transaction,
+// còn một dòng lỗi thì không ghi dòng nào, để ban tổ chức không phải dò xem dòng nào đã vào, dòng nào chưa.
+const BULK_RESULT_LIMIT = 2000;
+const RESULT_TICKET_STATUSES = ['CONFIRMED', 'CHECKED_IN', 'KIT_COLLECTED'];
+// Kiểm cả bảng với các vé đang có của giải. Trả các dòng hợp lệ (kèm vé) và lỗi theo dòng.
+function checkBulkRows(rows, tickets) {
+  const byBib = new Map(tickets.map(ticket => [ticket.bibNumber, ticket]));
+  const firstRow = new Map(), errors = [], ready = [];
+  rows.forEach((input, index) => {
+    const row = index + 1;
+    const raw = input && typeof input === 'object' ? input : {};
+    const bib = typeof raw.bib === 'string' ? raw.bib.trim().toUpperCase() : '';
+    const fail = message => errors.push({ row, bib: bib || null, message });
+    if (!bib) return fail('Thiếu số BIB.');
+    if (firstRow.has(bib)) return fail(`BIB ${bib} trùng với dòng ${firstRow.get(bib)}.`);
+    firstRow.set(bib, row);
+    const ticket = byBib.get(bib);
+    if (!ticket) return fail(`Không có vé đang hiệu lực mang BIB ${bib} trong giải này.`);
+    const parsed = parseFinishResult(raw);
+    if (parsed.error) return fail(parsed.error);
+    ready.push({ ticket, finishResult: parsed.value });
+  });
+  return { ready, errors };
+}
+async function bulkSaveResults(req, res, next) {
+  try {
+    const { rows, dryRun = false } = req.body ?? {};
+    assert(Array.isArray(rows) && rows.length > 0, 400, 'Cần ít nhất một dòng kết quả.', errorCodes.RESULT_INVALID);
+    assert(rows.length <= BULK_RESULT_LIMIT, 400, `Mỗi lần nhập tối đa ${BULK_RESULT_LIMIT.toLocaleString('vi-VN')} dòng. Hãy chia bảng thành nhiều lần.`, errorCodes.RESULT_INVALID);
+    const eventId = req.params.eventId;
+    // Chỉ vé còn hiệu lực mới có kết quả; vé đã hủy hay đã chuyển nhượng coi như không có BIB đó.
+    const loadTickets = session => Registration.find({ eventId, status: { $in: RESULT_TICKET_STATUSES }, bibNumber: { $type: 'string' } })
+      .select('bibNumber finishResult').session(session ?? null).lean();
+    if (dryRun === true) {
+      const event = await Event.findById(eventId).select('status').lean();
+      assert(event?.status !== 'CANCELLED', 409, 'Giải đã hủy. Không nhập kết quả được.', 'EVENT_CANCELLED');
+      const { ready, errors } = checkBulkRows(rows, await loadTickets());
+      return res.json({ dryRun: true, valid: ready.length, replacing: ready.filter(item => item.ticket.finishResult).length, errors });
+    }
+    const saved = await transaction(async session => {
+      const event = await lockOperationalEvent(eventId, session);
+      assert(event.status !== 'CANCELLED', 409, 'Giải đã hủy. Không nhập kết quả được.', 'EVENT_CANCELLED');
+      // Kiểm lại trong transaction: giữa lúc bấm "Kiểm tra" và "Lưu" có thể có vé vừa bị hủy hay chuyển nhượng.
+      const { ready, errors } = checkBulkRows(rows, await loadTickets(session));
+      if (errors.length) throw Object.assign(httpError(400, `Có ${errors.length} dòng lỗi. Chưa ghi dòng nào.`, errorCodes.RESULT_INVALID), { details: { errors } });
+      const result = await Registration.bulkWrite(ready.map(({ ticket, finishResult }) => ({
+        updateOne: { filter: { _id: ticket._id, eventId, status: { $in: RESULT_TICKET_STATUSES } }, update: { $set: { finishResult } } },
+      })), { session, ordered: true });
+      // lockOperationalEvent đã chặn thao tác khác trên giải, nên số vé khớp phải bằng số dòng; lệch thì hủy cả lần ghi.
+      assert(result.matchedCount === ready.length, 409, 'Danh sách vé vừa thay đổi. Hãy bấm Kiểm tra lại.', errorCodes.RESULT_INVALID);
+      return ready.length;
+    });
+    res.json({ dryRun: false, saved });
+  } catch (error) { next(error); }
+}
 // Giải đã hủy: hoàn tiền mọi vé đã trả (P24). Chủ giải gọi qua /api/admin/events/:eventId, Super Admin qua
 // /api/admin/platform/events/:eventId. requireEventAdmin chặn Super Admin vận hành giải, nhưng hoàn tiền chỉ trả tiền
 // về cho người chạy, nên Super Admin được làm thay khi chủ giải không xử lý.
@@ -191,5 +247,5 @@ async function refundAll(req, res, next) {
 async function refundSummary(req, res, next) {
   try { res.json(await cancellation.refundSummary(req.params.eventId)); } catch (error) { next(error); }
 }
-module.exports = { createEvent, updateEvent, saveCategory, listRunners, exportRunners, revenueReport, saveResult, refundAll, refundSummary };
+module.exports = { createEvent, updateEvent, saveCategory, listRunners, exportRunners, revenueReport, saveResult, bulkSaveResults, refundAll, refundSummary };
 

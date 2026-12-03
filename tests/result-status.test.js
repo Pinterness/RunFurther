@@ -132,3 +132,121 @@ describe('Task 5 · File xuất người chạy có trạng thái kết quả', 
     assert.deepEqual(exported.body.rows.map(row => row.resultStatus), ['FINISHED', 'DNF', null]);
   });
 });
+
+describe('Task 6 · POST /api/admin/events/:eventId/results/bulk', () => {
+  const bulk = (f, body, as = f.owner) => request('/admin/events/' + f.event._id + '/results/bulk', { method: 'POST', as, body });
+  // BIB trùng nhau giữa các giải trong cùng DB test, nên luôn tìm theo cả giải.
+  const resultOf = async (f, bib) => (await Registration.findOne({ eventId: f.event._id, bibNumber: bib }).lean()).finishResult ?? null;
+  // Ba người chạy 21K chưa có kết quả, BIB 21K-0001 đến 21K-0003.
+  async function threeRunners() {
+    const f = await finishedRace();
+    for (const n of [1, 2, 3]) await runner(f, f.half, '21K-000' + n, 'Người chạy ' + n);
+    return f;
+  }
+  const good = [
+    { bib: '21K-0001', chipTime: '1:30:00', gunTime: '1:31:00' },
+    { bib: '21K-0002', status: 'DNF' },
+    { bib: '21K-0003', chipTime: '1:45:10', status: 'FINISHED' },
+  ];
+
+  it('3 dòng có 1 dòng sai BIB: dry-run báo đúng dòng 2 và không ghi gì; sửa xong thì ghi đủ 3 dòng', async () => {
+    const f = await threeRunners();
+    const rows = [good[0], { bib: '21K-9999', status: 'DNF' }, good[2]];
+    const checked = await bulk(f, { rows, dryRun: true });
+    assert.equal(checked.status, 200, JSON.stringify(checked.body));
+    assert.equal(checked.body.valid, 2);
+    assert.deepEqual(checked.body.errors.map(error => [error.row, error.bib]), [[2, '21K-9999']]);
+    assert.match(checked.body.errors[0].message, /BIB/);
+    for (const bib of ['21K-0001', '21K-0002', '21K-0003']) assert.equal(await resultOf(f, bib), null);
+
+    const fixed = await bulk(f, { rows: good });
+    assert.equal(fixed.status, 200, JSON.stringify(fixed.body));
+    assert.equal(fixed.body.saved, 3);
+    assert.deepEqual(await resultOf(f, '21K-0001'), { status: 'FINISHED', chipTime: '1:30:00', gunTime: '1:31:00' });
+    assert.deepEqual(await resultOf(f, '21K-0002'), { status: 'DNF' });
+    assert.deepEqual(await resultOf(f, '21K-0003'), { status: 'FINISHED', chipTime: '1:45:10' });
+  });
+
+  it('ghi thật mà còn một dòng lỗi thì không ghi dòng nào, trả 400 kèm lỗi theo dòng', async () => {
+    const f = await threeRunners();
+    const saved = await bulk(f, { rows: [good[0], good[1], { bib: '21K-0003', chipTime: '1:75:00' }] });
+    assert.equal(saved.status, 400);
+    assert.equal(saved.body.code, 'RESULT_INVALID');
+    assert.deepEqual(saved.body.details.errors.map(error => error.row), [3]);
+    for (const bib of ['21K-0001', '21K-0002', '21K-0003']) assert.equal(await resultOf(f, bib), null);
+  });
+
+  it('báo từng loại lỗi đúng dòng: giờ sai dạng, status lạ, DNS kèm giờ, BIB trống, BIB trùng, vé đã hủy', async () => {
+    const f = await threeRunners();
+    await runner(f, f.half, '21K-0004', 'Đã hủy').then(ticket => Registration.updateOne({ _id: ticket._id }, { status: 'CANCELLED' }));
+    const rows = [
+      { bib: '21K-0001', chipTime: '90 phút' }, { bib: '21K-0002', status: 'XONG' }, { bib: '21K-0003', status: 'DNS', chipTime: '1:00:00' },
+      { bib: '  ', chipTime: '1:00:00' }, { bib: '21k-0001', status: 'DNF' }, { bib: '21K-0004', status: 'DNF' },
+    ];
+    const checked = await bulk(f, { rows, dryRun: true });
+    assert.equal(checked.status, 200, JSON.stringify(checked.body));
+    assert.deepEqual(checked.body.errors.map(error => error.row), [1, 2, 3, 4, 5, 6]);
+    assert.match(checked.body.errors[4].message, /trùng.*dòng 1/);
+    assert.equal(checked.body.valid, 0);
+  });
+
+  it('BIB viết thường và có khoảng trắng vẫn khớp; dry-run đếm số người đã có kết quả sẽ bị ghi đè', async () => {
+    const f = await threeRunners();
+    await Registration.updateOne({ eventId: f.event._id, bibNumber: '21K-0001' }, { finishResult: { status: 'FINISHED', chipTime: '2:00:00' } });
+    const checked = await bulk(f, { rows: [{ bib: ' 21k-0001 ', chipTime: '1:59:00' }, { bib: '21K-0002', status: 'dns' }], dryRun: true });
+    assert.deepEqual(checked.body.errors, []);
+    assert.equal(checked.body.valid, 2);
+    assert.equal(checked.body.replacing, 1);
+    const saved = await bulk(f, { rows: [{ bib: ' 21k-0001 ', chipTime: '1:59:00' }, { bib: '21K-0002', status: 'dns' }] });
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+    assert.deepEqual(await resultOf(f, '21K-0001'), { status: 'FINISHED', chipTime: '1:59:00' });
+    assert.deepEqual(await resultOf(f, '21K-0002'), { status: 'DNS' });
+  });
+
+  it('không nhận BIB của giải khác', async () => {
+    const f = await threeRunners(), other = await finishedRace();
+    await runner(other, other.half, '21K-0777', 'Người giải khác');
+    const checked = await bulk(f, { rows: [{ bib: '21K-0777', status: 'DNF' }], dryRun: true });
+    assert.deepEqual(checked.body.errors.map(error => error.row), [1]);
+  });
+
+  it('nhận đủ 2.000 dòng (body lớn hơn giới hạn 100 KB mặc định), từ chối 2.001 dòng và danh sách rỗng', async () => {
+    const f = await finishedRace();
+    const docs = [];
+    for (let i = 1; i <= 2000; i++) {
+      docs.push({ userId: new mongoose.Types.ObjectId(), eventId: f.event._id, categoryId: f.half._id, bibNumber: '21K-' + String(i).padStart(5, '0'), qrToken: 'qr-bulk-' + seq + '-' + i,
+        status: 'CONFIRMED', runnerProfile: { fullName: 'Người ' + i, email: i + '@test.local', phone: '0900000000' }, payment: { bookingId: new mongoose.Types.ObjectId(), paidAmount: 0 } });
+    }
+    await Registration.insertMany(docs);
+    const rows = docs.map(doc => ({ bib: doc.bibNumber, chipTime: '2:00:00', gunTime: '2:01:30', status: 'FINISHED' }));
+    assert.ok(JSON.stringify({ rows }).length > 100 * 1024);
+    const saved = await bulk(f, { rows });
+    assert.equal(saved.status, 200, JSON.stringify(saved.body).slice(0, 300));
+    assert.equal(saved.body.saved, 2000);
+    assert.equal(await Registration.countDocuments({ eventId: f.event._id, 'finishResult.status': 'FINISHED' }), 2000);
+
+    const tooMany = await bulk(f, { rows: [...rows, rows[0]], dryRun: true });
+    assert.equal(tooMany.status, 400);
+    assert.equal(tooMany.body.code, 'RESULT_INVALID');
+    for (const body of [{ rows: [] }, { rows: 'abc' }, {}]) assert.equal((await bulk(f, body)).status, 400, JSON.stringify(body));
+  });
+
+  it('giải đã hủy thì không nhập được; chủ giải khác và Super Admin bị chặn', async () => {
+    const f = await threeRunners(), stranger = await finishedRace(), admin = await createUser({ role: 'SUPER_ADMIN' });
+    assert.equal((await bulk(f, { rows: good, dryRun: true }, stranger.owner)).status, 403);
+    assert.equal((await bulk(f, { rows: good, dryRun: true }, admin)).status, 403);
+    await Event.updateOne({ _id: f.event._id }, { status: 'CANCELLED' });
+    const saved = await bulk(f, { rows: good });
+    assert.equal(saved.status, 409);
+    assert.equal(saved.body.code, 'EVENT_CANCELLED');
+    assert.equal(await resultOf(f, '21K-0001'), null);
+  });
+});
+
+describe('Task 6 · Giới hạn body chỉ nới cho đường nhập hàng loạt', () => {
+  it('API khác của ban tổ chức vẫn từ chối body trên 100 KB', async () => {
+    const f = await finishedRace();
+    const big = await request('/admin/events/' + f.event._id + '/categories', { method: 'POST', as: f.owner, body: { name: 'x'.repeat(150 * 1024) } });
+    assert.equal(big.status, 413);
+  });
+});

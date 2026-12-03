@@ -26,6 +26,9 @@ app.use(helmet());
 app.use(cors(corsOptions(httpConfig)));
 // HMAC verification must see the original bytes, before express.json consumes the stream.
 app.use('/api/payments/webhooks/sepay', require('./controllers/sepayController').webhookRouter);
+// Nhập kết quả hàng loạt (P25) gửi tới 2.000 dòng, khoảng 150 KB, vượt giới hạn 100 KB mặc định. Chỉ nới cho đúng
+// đường này; body đã đọc ở đây thì express.json() bên dưới bỏ qua. Mọi API khác giữ 100 KB.
+app.use(/^\/api\/admin\/events\/[^/]+\/results\/bulk$/, express.json({ limit: '512kb' }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 const rateLimit = require('./middlewares/rateLimit');
