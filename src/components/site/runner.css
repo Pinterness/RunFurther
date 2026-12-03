@@ -230,3 +230,27 @@ button:hover .avatar-orbit { transform:rotate(0deg); }
 .csv-download small { font-size:12px; line-height:1.6; color:#637155; text-align:right; }
 .csv-download .notice { margin:0; }
 @media(max-width:700px) { .csv-download { align-items:flex-start; max-width:none; }.csv-download small { text-align:left; } }
+/* P25: khung nhập kết quả hàng loạt. Ba bước đánh số, ô dán chữ đều nét để cột tab thẳng hàng, bảng lỗi theo dòng. */
+.result-import { display:grid; gap:20px; max-width:960px; }
+.result-import-head { display:flex; justify-content:space-between; align-items:flex-start; gap:16px; }
+.result-import-head h2 { font-size:24px; letter-spacing:-.03em; margin-top:6px; }
+.result-import-steps { list-style:none; counter-reset:step; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin:0; padding:0; }
+.result-import-steps li { counter-increment:step; position:relative; padding:14px 14px 14px 52px; background:#f3f5ec; border-radius:12px; font-size:13px; line-height:1.6; color:#4d5a42; }
+.result-import-steps li::before { content:counter(step); position:absolute; left:14px; top:14px; width:26px; height:26px; display:grid; place-items:center; border-radius:50%; background:var(--forest); color:#fff; font-weight:700; font-size:13px; }
+.result-import-steps strong { color:#1f2a19; }
+.result-import-format summary { cursor:pointer; font-weight:600; font-size:14px; color:#3d4d32; }
+.result-import-format pre { margin:12px 0 8px; padding:14px; background:#1f2a19; color:#e9eddf; border-radius:10px; font-size:13px; line-height:1.7; overflow-x:auto; tab-size:14; }
+.result-import-format p { font-size:13px; line-height:1.7; color:#637155; }
+.result-import-input { display:grid; gap:8px; font-weight:600; font-size:14px; }
+.result-import-input textarea { width:100%; min-height:220px; padding:14px; border:1px solid #cdd3c2; border-radius:10px; background:#fffefa; font:13px/1.7 ui-monospace,SFMono-Regular,Consolas,monospace; tab-size:14; resize:vertical; white-space:pre; overflow-wrap:normal; overflow-x:auto; }
+.result-import-input textarea:focus-visible { outline:2px solid var(--accent-strong); outline-offset:2px; }
+.result-import-count { font-size:13px; color:#637155; margin:-8px 0 0; }
+.result-import-actions { display:flex; flex-wrap:wrap; gap:12px; }
+.result-import .notice { margin:0; }
+.result-import-ok { margin:0; padding:12px 14px; background:#e6f0dc; border-left:3px solid #4f7a3a; border-radius:0 8px 8px 0; font-size:14px; color:#2f4a22; }
+.result-import-errors { display:grid; gap:12px; }
+.result-import-errors > p { margin:0; padding:12px 14px; background:#fbe9e4; border-left:3px solid #b5432a; border-radius:0 8px 8px 0; font-size:14px; color:#6d2414; }
+.result-import .organizer-table { min-width:480px; }
+.result-import .organizer-table td:first-child { font-variant-numeric:tabular-nums; font-weight:700; width:72px; }
+@media(max-width:700px) { .result-import-head { flex-direction:column; }.result-import-steps { grid-template-columns:1fr; } }
+.result-import-feedback { display:grid; gap:12px; }.result-import-feedback:empty { display:none; }.result-import-feedback:focus { outline:none; }
