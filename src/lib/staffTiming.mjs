@@ -1,4 +1,13 @@
 const active = row => !row.undoneAt && !row.supersededBy;
+export function utcToVietnamTime(value) {
+  return new Date(Date.parse(value) + 7 * 3600000).toISOString().slice(0, -1).replace(/\.000$/, '');
+}
+export function vietnamTimeToUtc(value) {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?$/.test(value)) return null;
+  const milliseconds = Date.parse(`${value}+07:00`);
+  if (!Number.isFinite(milliseconds) || utcToVietnamTime(new Date(milliseconds).toISOString()).slice(0, 19) !== value.slice(0, 19)) return null;
+  return new Date(milliseconds).toISOString();
+}
 export const timingRows = rows => [...rows].sort((a, b) => b.seq - a.seq).slice(0, 20);
 export const waitingFinishes = (rows, categoryId, wave) => rows.filter(row => active(row) && !row.bibNumber && row.categoryId === categoryId && row.wave === wave).sort((a, b) => a.seq - b.seq);
 export const assignBibCommand = (row, bib) => ({ path: `/finish/${row._id}/assign-bib`, body: { bibNumber: bib.trim().toUpperCase(), expectedRevision: row.revision } });

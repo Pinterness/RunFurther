@@ -6,8 +6,9 @@ import { API_BASE_URL, readApiJson } from '../../lib/apiUrl';
 import { staffResponseMetadata, staffResponseError } from '../../lib/staffResponse.mjs';
 import './staff.css';
 import StationShell from './StationShell';
-import { staffCapabilities, staffStationScreens } from '../../lib/staffNavigation.mjs';
+import { staffCapabilities, staffStationScreens, keepStaffSession } from '../../lib/staffNavigation.mjs';
 import stationStyles from './StationShell.module.css';
+import { logoutAccount } from '../site/accountLogout.mjs';
 
 export const staffRoleNames = { EVENT_ADMIN: 'Chủ giải', STAFF_MANAGER: 'Quản lý nhân sự', CHECKIN: 'Điểm danh', RACE_KIT: 'Phát race kit', CHECKPOINT: 'Trạm kiểm soát', MARSHAL: 'Điều phối đường chạy', WATER_STATION: 'Tiếp nước', TIMING: 'Tính giờ', MEDICAL: 'Y tế', VOLUNTEER: 'Hỗ trợ chung' };
 const Context = createContext(null);
@@ -21,6 +22,8 @@ export default function StaffPortal({ eventSlug, children }) {
   const [refresh, setRefresh] = useState(0);
   const responseMeta = useRef(null);
   const queueRef = useRef(null), identityRef = useRef(null);
+  // Mất quyền trạm vẫn cần nhớ loại phiên để nút thoát đăng xuất đúng tài khoản site.
+  const authKind = useRef(null);
   const registerQueue = useCallback(queue => { if (queue) queueRef.current = queue; }, []);
   const request = useCallback(async (path, options = {}, id = eventId) => {
     let stored;
@@ -33,6 +36,7 @@ export default function StaffPortal({ eventSlug, children }) {
       throw Object.assign(Error('Tài khoản đã thay đổi. Đăng nhập lại đúng tài khoản để gửi hàng đợi.'), { status: 401 });
     }
     if (!pin && !token) throw Object.assign(new Error('Vui lòng đăng nhập nhân sự cho giải này.'), { status: 401 });
+    authKind.current = pin ? 'pin' : 'bearer';
     const startedAt = Date.now();
     // Header Date phải mới để thao tác mất sóng không dùng độ lệch từ phản hồi cache.
     const response = await fetch(`${API_BASE_URL}/staff/events/${id}${path}`, { ...fetchOptions, cache: 'no-store', headers: {
@@ -51,7 +55,7 @@ export default function StaffPortal({ eventSlug, children }) {
   }, [eventId]);
   useEffect(() => {
     const abort = new AbortController();
-    setData(null); setEventId(null); setError(''); identityRef.current = null; responseMeta.current = null;
+    setData(null); setEventId(null); setError(''); identityRef.current = null; authKind.current = null; responseMeta.current = null;
     (async () => {
       const response = await fetch(`${API_BASE_URL}/events/${encodeURIComponent(eventSlug)}`, { signal: abort.signal });
       const result = await readApiJson(response);
@@ -66,7 +70,7 @@ export default function StaffPortal({ eventSlug, children }) {
     async function load() {
       if (document.hidden) return;
       try { const result = await request('/session', { signal: abort.signal }); if (!abort.signal.aborted) { setData(result); setError(''); } }
-      catch (e) { if (!abort.signal.aborted) { setData(null); setError(e.message); } }
+      catch (e) { if (!abort.signal.aborted) { if (!keepStaffSession(e)) { queueRef.current?.stop(); identityRef.current = null; setData(null); } setError(e.message); } }
     }
     load(); const timer = setInterval(load, 60000);
     window.addEventListener('focus', load);
@@ -80,16 +84,19 @@ export default function StaffPortal({ eventSlug, children }) {
   const { canTime, canOps } = staffCapabilities(data || {});
   return <main className={`staff-workspace ${usesShell ? stationStyles.workspace : ''}`}>
     <header className="staff-topbar"><Link href={base}>RunFurther · Nhân sự</Link><button className="quiet-button" onClick={async () => {
+      const bearer = authKind.current === 'bearer';
       try {
         const lastQueue = queueRef.current;
         const queue = lastQueue?.eventId === eventId && (!data?.staff?.id || lastQueue.accountId === data.staff.id) ? lastQueue : null;
-        if (queue?.items().length && !window.confirm('Còn mục chưa gửi. Thoát sẽ xóa hàng đợi trên máy của tài khoản này. Bạn vẫn muốn thoát?')) return;
+        if (bearer ? !window.confirm('Thoát sẽ đăng xuất tài khoản RunFurther trên máy này và xóa hàng đợi.') : queue?.items().length && !window.confirm('Còn mục chưa gửi. Thoát sẽ xóa hàng đợi trên máy của tài khoản này. Bạn vẫn muốn thoát?')) return;
         if (queue) { queue.stop(); await queue.clear(); }
       } catch (e) { setError(e.message); return; }
+      if (bearer) logoutAccount();
       identityRef.current = null;
       sessionStorage.removeItem('rf_staff'); setData(null); router.replace(`/events/${eventSlug}/staff-login`);
     }}>Thoát cổng nhân sự</button></header>
-    {error ? <section className="staff-panel"><h1>Chưa thể mở cổng nhân sự</h1><p role="alert">{error}</p><div className="staff-actions"><button className="quiet-button" onClick={reload}>Thử lại</button><Link className="button-primary" href={`/events/${eventSlug}/staff-login`}>Đăng nhập nhân sự</Link></div></section> : !data ? <p role="status">Đang kiểm tra phân công...</p> : <>
+    {error && data && <p role="alert" className="notice">Chưa kiểm tra lại được phiên trực: {error}</p>}
+    {error && !data ? <section className="staff-panel"><h1>Chưa thể mở cổng nhân sự</h1><p role="alert">{error}</p><div className="staff-actions"><button className="quiet-button" onClick={reload}>Thử lại</button><Link className="button-primary" href={`/events/${eventSlug}/staff-login`}>Đăng nhập nhân sự</Link></div></section> : !data ? <p role="status">Đang kiểm tra phân công...</p> : <>
       <div className="staff-heading"><p>{data.event.name}</p><h1>{data.staff.employeeName}</h1><p>{staffRoleNames[role] || role}</p></div>
       <nav className="staff-actions" aria-label="Nghiệp vụ nhân sự"><Link className="quiet-button" href={base}>Phân công của tôi</Link>{data.operational && canCheckin(role) && <Link className="quiet-button" href={base + '/checkin'}>Điểm danh</Link>}{data.operational && canIssueKit(role) && <Link className="quiet-button" href={base + '/race-kit'}>Phát race kit</Link>}{canTime && staffStationScreens.includes('timing') && <Link className="quiet-button" href={base + '/timing'}>Tính giờ</Link>}{canOps && <Link className="quiet-button" href={base + '/ops'}>Phòng điều hành</Link>}</nav>
       {hasGrace && <p role="status" className="notice">Giải đã kết thúc. Bạn chỉ còn quyền {[data.raceOps.canEditFinish && 'sửa giờ về đích', data.raceOps.canCloseMedical && 'đóng ca y tế'].filter(Boolean).join(' và ')} trong thời hạn 72 giờ. Điểm danh và phát race kit đã khóa.</p>}

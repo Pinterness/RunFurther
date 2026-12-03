@@ -15,7 +15,7 @@ async function main() {
     await page.goto(WEB + '/events/p30-ui/staff/ops');
     await expect(page.getByRole('heading', { name: 'Phòng điều hành', exact: true })).toBeVisible();
     await expect(page.getByLabel('Thống kê ngày đua')).toContainText('58');
-    await expect(page.getByLabel('Thống kê ngày đua')).toContainText('DNF chờ xác nhận chưa bị trừ');
+    await expect(page.getByLabel('Thống kê ngày đua')).toContainText('Bỏ cuộc (DNF) chờ xác nhận chưa bị trừ');
     await expect(page).toHaveTitle(/BÁO KHẨN/);
     await page.getByRole('button', { name: 'Bật âm báo', exact: true }).click();
     await expect(page.getByRole('img', { name: /Dải km các trạm/ })).toBeVisible();
@@ -27,17 +27,21 @@ async function main() {
     await page.getByRole('combobox', { name: 'Lọc mức độ', exact: true }).selectOption('HIGH');
     await page.getByRole('combobox', { name: 'Lọc theo trạm', exact: true }).selectOption(state.stations[0]._id);
     const urgent = stream.locator(`[data-report-id="${ids.report}"]`);
+    state.reports[0].acknowledgedByName = 'Lan điều hành'; state.reports[0].acknowledgedAt = at;
     await urgent.getByRole('button', { name: 'Đã nhận', exact: true }).click();
     await expect(urgent.getByRole('heading')).toContainText('Đã nhận', { timeout: 20000 });
+    await expect(urgent).toContainText('Đã nhận: Lan điều hành, lúc');
+    state.reports[0].closedByName = 'Bình chủ giải'; state.reports[0].closedAt = at;
     await urgent.getByRole('button', { name: 'Đóng', exact: true }).click();
     await expect(urgent.getByRole('heading')).toContainText('Đã đóng', { timeout: 20000 });
+    await expect(urgent).toContainText('Đã đóng: Bình chủ giải, lúc');
     await expect(page).not.toHaveTitle(/BÁO KHẨN/);
     await page.getByRole('combobox', { name: 'Đối tượng nhận', exact: true }).selectOption('MEDICAL');
     await page.getByLabel('Nội dung bảng tin', { exact: true }).fill('Đội y tế kiểm tra trạm nước');
     await page.getByRole('button', { name: 'Gửi bảng tin', exact: true }).click();
     await expect.poll(() => state.broadcasts.length).toBe(1);
     assert.deepEqual(state.broadcasts[0].audience, ['MEDICAL']);
-    const dnf = page.getByLabel('DNF chờ xác nhận', { exact: true });
+    const dnf = page.getByLabel('Bỏ cuộc (DNF) chờ xác nhận', { exact: true });
     page.once('dialog', dialog => dialog.accept());
     await dnf.getByRole('button', { name: 'Xác nhận DNF', exact: true }).click();
     await expect(dnf.getByText('Không có báo cáo DNF đang chờ.', { exact: true })).toBeVisible({ timeout: 20000 });
@@ -45,7 +49,7 @@ async function main() {
     assert.deepEqual(Object.keys(confirm.body), ['clientId']);
     state.role = 'STAFF_MANAGER'; state.reports[1].status = 'OPEN';
     await page.reload();
-    await expect(page.getByLabel('DNF chờ xác nhận', { exact: true })).toContainText('Chỉ Chủ giải có quyền xác nhận DNF');
+    await expect(page.getByLabel('Bỏ cuộc (DNF) chờ xác nhận', { exact: true })).toContainText('Chỉ Chủ giải có quyền xác nhận DNF');
     await expect(page.getByRole('button', { name: 'Xác nhận DNF', exact: true })).toHaveCount(0);
     await page.emulateMedia({ reducedMotion: 'reduce' });
     state.reports[0].status = 'OPEN'; await page.reload();
@@ -54,6 +58,14 @@ async function main() {
     await expect.poll(() => alertDot.count()).toBeGreaterThan(0);
     assert.equal(await page.locator('circle[class]').first().evaluate(node => getComputedStyle(node).animationName), 'none');
     await expect(page.getByLabel('Thống kê ngày đua')).toContainText('58');
+    await expect(page.getByLabel('Thống kê ngày đua')).toContainText('Bỏ cuộc (DNF) đã xác nhận');
+    const now = Date.now();
+    for (const report of state.reports.filter(row => row.kind === 'SWEEP')) report.occurredAt = new Date(now - 120000).toISOString();
+    state.reports.push({ ...base, _id: '3'.repeat(24), kind: 'SWEEP', stationId: state.stations[0]._id, occurredAt: new Date(now - 60000).toISOString(), createdAt: new Date(now).toISOString() },
+      { ...base, _id: '4'.repeat(24), kind: 'SWEEP', stationId: state.stations[2]._id, occurredAt: new Date(now - 30000).toISOString(), createdAt: new Date(now - 20000).toISOString() });
+    await page.reload();
+    await expect(page.getByText('Xe chốt cuối đã qua Vạch đích · km 21', { exact: true })).toBeVisible();
+    await screenshots(page, 'sua-hoi-dong-ops', '.codex-scratch/p30-a');
     await page.clock.install();
     await page.evaluate(() => Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }));
     const before = state.statsRequests; await page.clock.fastForward(30000); assert.equal(state.statsRequests, before, 'Tab ẩn không được thăm dò');

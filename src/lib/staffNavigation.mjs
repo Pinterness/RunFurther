@@ -19,3 +19,4 @@ export function staffAssignmentDestination(session, screens = staffStationScreen
   if (['EVENT_ADMIN', 'STAFF_MANAGER'].includes(session.staff?.accountType)) return '';
   return staffDestination(session, screens);
 }
+export const keepStaffSession = error => ![401, 403, 404].includes(error?.status);

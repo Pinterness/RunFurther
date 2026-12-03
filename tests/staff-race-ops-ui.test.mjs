@@ -1,5 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+const source = path => readFileSync(new URL(path, import.meta.url), 'utf8');
+function stationFunction(name, context) {
+  const text = source('../src/components/staff/StationShell.jsx');
+  const start = text.search(new RegExp(`(?:async )?function ${name}\\(`));
+  assert.ok(start >= 0, `Chưa có xử lý ${name} trong màn trạm`);
+  const declaration = text.slice(start, text.indexOf('\n  }', start) + 4);
+  return new Function(...Object.keys(context), `${declaration}; return ${name};`)(...Object.values(context));
+}
+const logout = await import('../src/components/site/accountLogout.mjs').catch(() => ({}));
 import { staffResponseMetadata, staffResponseError } from '../src/lib/staffResponse.mjs';
 
 const queue = await import('../src/lib/staffQueue.mjs').catch(() => ({}));
@@ -135,7 +145,163 @@ test('Task 9 · lọc theo trạm và mức độ, xe chốt cuối dùng trạm
 
 const navigation = await import('../src/lib/staffNavigation.mjs').catch(() => ({}));
 
+test('F1 · mất mạng, 5xx và 429 giữ màn trạm; chỉ mất quyền mới xóa phiên', () => {
+  assert.equal(typeof navigation.keepStaffSession, 'function', 'Mất mạng đang xóa phiên trực');
+  for (const status of [undefined, 500, 503, 429, 400]) assert.equal(navigation.keepStaffSession({ status }), true);
+  for (const status of [401, 403, 404]) assert.equal(navigation.keepStaffSession({ status }), false);
+});
+
 const timing = await import('../src/lib/staffTiming.mjs').catch(() => ({}));
+test('F2 · mục lỗi không chặn báo khẩn, nhưng giữ lệnh cùng lần về và ghi đè cùng BIB', async () => {
+  const sent = [], id = 'f'.repeat(24);
+  const q = hangDoi(async (path, options) => {
+    const body = JSON.parse(options.body); sent.push(body.label);
+    if (body.label === 'lỗi') throw Object.assign(Error('Xung đột'), { status: 409 });
+    return {};
+  });
+  const commands = [
+    [`/finish/${id}/assign-bib`, { label: 'lỗi', bibNumber: '21K-001' }],
+    [`/finish/${id}/undo`, { label: 'cùng lần về' }],
+    ['/finish', { label: 'ghi đè cùng BIB', bibNumber: '21k-001', overwrite: true }],
+    ['/finish', { label: 'BIB khác', bibNumber: '21K-002' }],
+    ['/reports', { label: 'báo khẩn', kind: 'URGENT', bibNumber: '21K-001' }],
+  ];
+  for (const [path, body] of commands) await q.enqueue(path, body);
+  await q.drain();
+  assert.deepEqual(sent, ['lỗi', 'BIB khác', 'báo khẩn']);
+  assert.deepEqual(q.items().map(row => row.body.label), ['lỗi', 'cùng lần về', 'ghi đè cùng BIB']);
+  await q.discard(q.items()[0].clientId); await q.drain(); assert.equal(q.items().length, 0);
+});
+
+test('F2 · thêm mục khi đang gửi vẫn phân biệt đang gửi và chờ gửi, không lưu trạng thái gửi dở', async () => {
+  let release, visible;
+  const q = hangDoi(() => new Promise(resolve => { release = resolve; }), { onChange: rows => visible = rows });
+  await q.enqueue('/reports', {}, { clientId }); const sending = q.drain();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(visible[0].state, 'sending');
+  await q.enqueue('/reports', {});
+  assert.deepEqual(visible.map(row => row.state), ['sending', 'pending']);
+  assert.deepEqual(q.snapshot().map(row => row.state), ['sending', 'pending']);
+  assert.deepEqual(q.items().map(row => row.state), ['pending', 'pending']);
+  q.stop(); release({}); await sending;
+});
+
+test('F3 · thoát Bearer dùng chung đăng xuất site, xóa token và báo đổi tài khoản', () => {
+  assert.equal(typeof logout.logoutAccount, 'function', 'Thoát cổng vẫn giữ rf_token');
+  const storage = kho(), events = [];
+  storage.setItem('rf_token', 'token-cu'); storage.setItem('rf_user', '{}');
+  logout.logoutAccount(storage, event => events.push(event.type));
+  assert.equal(storage.getItem('rf_token'), null); assert.equal(storage.getItem('rf_user'), null);
+  assert.deepEqual(events, ['rf-auth']);
+  for (const file of ['StaffPortal', '../site/SiteHeader']) assert.match(source(`../src/components/staff/${file}.jsx`), /logoutAccount\(/);
+  assert.ok(source('../src/components/staff/StaffPortal.jsx').includes('Thoát sẽ đăng xuất tài khoản RunFurther trên máy này và xóa hàng đợi.'));
+});
+
+test('F3 · Bearer vừa bị từ chối quyền vẫn đăng xuất site khi thoát; phiên PIN giữ tài khoản site', async () => {
+  const text = source('../src/components/staff/StaffPortal.jsx'), marker = 'onClick={async () => {';
+  const start = text.indexOf(marker), end = text.indexOf('}}>Thoát cổng nhân sự', start);
+  assert.ok(start >= 0 && end > start);
+  for (const pin of [false, true]) {
+    const storage = kho(), sessionStorage = kho(), messages = [], routes = [];
+    storage.setItem('rf_token', 'tai-khoan-site'); storage.setItem('rf_user', '{}');
+    let cleared = false;
+    const context = { identityRef: { current: pin ? { credential: 'pin:FIXTURE' } : null }, authKind: { current: pin ? 'pin' : 'bearer' },
+      queueRef: { current: { eventId, accountId, items: () => [{}], stop() {}, clear: async () => { cleared = true; } } },
+      eventId, eventSlug: 'giai', data: null, sessionStorage, window: { confirm: message => { messages.push(message); return true; } },
+      logoutAccount: () => logout.logoutAccount(storage, () => {}), setData() {}, setError: message => assert.fail(message), router: { replace: path => routes.push(path) } };
+    const exit = new Function(...Object.keys(context), `return async () => {${text.slice(start + marker.length, end)}};`)(...Object.values(context));
+    await exit();
+    assert.equal(storage.getItem('rf_token'), pin ? 'tai-khoan-site' : null);
+    assert.equal(cleared, true); assert.deepEqual(routes, ['/events/giai/staff-login']);
+    if (!pin) assert.deepEqual(messages, ['Thoát sẽ đăng xuất tài khoản RunFurther trên máy này và xóa hàng đợi.']);
+  }
+});
+
+test('F4 · báo cáo giữ giờ bấm đã chỉnh server; xe chốt cuối theo giờ bấm thay vì giờ gửi', async () => {
+  const q = hangDoi(async () => ({}));
+  await q.enqueue('/reports', { kind: 'SWEEP' }, { clientId, clockOffsetMs: 700 });
+  assert.equal(q.items()[0].body.occurredAt, '2027-01-15T08:00:00.700Z');
+  const rows = [
+    { _id: 'a', kind: 'SWEEP', stationId: 'km21', occurredAt: '2026-12-03T01:00:00Z', createdAt: '2026-12-03T03:00:00Z' },
+    { _id: 'b', kind: 'SWEEP', stationId: 'km42', occurredAt: '2026-12-03T02:00:00Z', createdAt: '2026-12-03T02:00:01Z' },
+  ];
+  assert.equal(ops.latestSweep(rows).stationId, 'km42');
+  assert.equal(ops.latestSweep([{ ...rows[0], occurredAt: undefined }, rows[1]]).stationId, 'km21');
+});
+
+test('F5 · điều hành thấy tên và giờ người nhận, người đóng; bản cũ không lộ mã tài khoản', () => {
+  assert.equal(typeof ops.reportHandling, 'function', 'Báo cáo chưa hiện người nhận và người đóng');
+  const report = { acknowledgedByName: 'Lan', acknowledgedAt: '2026-12-03T01:00:00Z', closedByName: 'Bình', closedAt: '2026-12-03T02:00:00Z' };
+  assert.deepEqual(ops.reportHandling(report), ['Đã nhận: Lan, lúc 08:00:00 3/12/2026', 'Đã đóng: Bình, lúc 09:00:00 3/12/2026']);
+  assert.deepEqual(ops.reportHandling({}), []);
+  assert.match(ops.reportHandling({ acknowledgedAt: report.acknowledgedAt })[0], /Đã nhận: Chưa có tên, lúc/);
+  assert.match(source('../src/components/staff/OpsRoom.jsx'), /reportHandling\(report\)/);
+});
+
+test('F6 · gỡ BIB quá 60 giây giữ revision, lý do và gửi lại cùng lệnh qua hàng đợi', async () => {
+  const id = 'f'.repeat(24), sent = []; let lost = true;
+  const q = hangDoi(async (path, options) => { sent.push([path, JSON.parse(options.body)]); if (lost) throw Error('Mất phản hồi'); return {}; });
+  await q.enqueue(`/finish/${id}/unassign-bib`, { expectedRevision: 3, reason: 'Đọc nhầm BIB' }, { clientId });
+  await q.drain(); lost = false; await q.retry(clientId); await q.drain();
+  assert.deepEqual(sent[0], sent[1]); assert.equal(q.items().length, 0);
+  assert.deepEqual(timing.waitingFinishes([{ _id: id, categoryId: 'c', wave: '', bibNumber: null, revision: 4 }], 'c', '').map(row => row._id), [id]);
+  const ui = source('../src/components/staff/TimingStation.jsx');
+  assert.ok(ui.includes('unassign-bib') && ui.includes('Lý do gỡ BIB'), 'Chưa có biểu mẫu gỡ BIB có lý do');
+});
+
+test('F7 · nhập giờ Việt Nam có giây, đổi UTC đúng dù máy dùng múi giờ khác', () => {
+  assert.equal(typeof timing.vietnamTimeToUtc, 'function', 'Ô sửa giờ vẫn bắt nhập ISO UTC');
+  assert.equal(timing.vietnamTimeToUtc('2026-12-03T08:09:10'), '2026-12-03T01:09:10.000Z');
+  assert.equal(timing.vietnamTimeToUtc('2026-01-01T00:00:01'), '2025-12-31T17:00:01.000Z');
+  assert.equal(timing.utcToVietnamTime('2026-12-03T01:09:10.123Z'), '2026-12-03T08:09:10.123');
+  for (const value of ['2026-02-30T08:09:10', '2026-12-03T08:09', '2026-12-03T25:00:00', '']) assert.equal(timing.vietnamTimeToUtc(value), null);
+});
+
+test('F8 · lưu hoặc hủy báo cáo trả focus về đúng nút đã mở', async () => {
+  let focus = 0, kind, reason, bib;
+  const reportOpener = { current: null }, button = { focus: () => focus++ };
+  const context = { reportOpener, setKind: value => kind = value, setReason: value => reason = value, setBib: value => bib = value };
+  const open = stationFunction('openReport', context), closeReport = stationFunction('closeReport', context);
+  open('SWEEP', 'Xe đã qua', button); assert.equal(kind, 'SWEEP'); assert.equal(reason, 'Xe đã qua'); assert.equal(bib, '');
+  closeReport(); assert.equal(kind, null); assert.equal(focus, 1);
+  open('URGENT', '', button);
+  const send = stationFunction('sendReport', { ...context, kind: 'URGENT', bib: '', reason: 'Cần trợ giúp', submit: async () => {}, setBusy: () => {}, setError: () => {}, closeReport });
+  await send({ preventDefault() {} }); assert.equal(focus, 2);
+  const ui = source('../src/components/staff/StationShell.jsx');
+  assert.match(ui, /onClick=\{closeReport\}>Hủy/);
+  assert.equal((ui.match(/openReport\([^\n]*?e.currentTarget/g) || []).length, 3);
+});
+
+test('F9 · mỗi lần lưu mất sóng thông báo số mục mới, không phụ thuộc nhịp đồng hồ', async () => {
+  const notices = [], q = hangDoi(async () => ({}));
+  const submit = stationFunction('submit', { queue: q, offset: { current: 0 }, setNotice: value => notices.push(value), setError: () => {}, navigator: { onLine: false } });
+  await submit('/reports', { kind: 'URGENT' }); await submit('/reports', { kind: 'URGENT' });
+  assert.deepEqual(notices, ['Đã lưu trên máy, chờ gửi (1 mục)', 'Đã lưu trên máy, chờ gửi (2 mục)']);
+  const text = source('../src/components/staff/StationShell.jsx');
+  assert.match(text, /aria-atomic="true"/);
+  assert.equal(text.slice(text.indexOf('const tick ='), text.indexOf('const connection =')).includes('setNotice'), false);
+});
+
+test('F10 · nút hoàn tác quá hạn nối tới giải thích 60 giây và cách sửa', () => {
+  const text = source('../src/components/staff/TimingStation.jsx');
+  assert.ok(text.includes('Đã quá 60 giây nên không hoàn tác được. Dùng Sửa giờ hoặc Gỡ BIB.'), 'Hoàn tác bị khóa chưa có giải thích');
+  assert.match(text, /aria-describedby=\{[^}]*`undo-expired-\$\{row\._id\}`/);
+  assert.match(text, /id=\{`undo-expired-\$\{row\._id\}`\}/);
+});
+
+test('F11 · liên kết đầu cổng nhân sự có vùng bấm tối thiểu 44px', () => {
+  const css = source('../src/components/staff/staff.css');
+  const rule = css.match(/\.staff-topbar\s*>\s*a\s*\{([^}]+)\}/)?.[1] || '';
+  assert.match(rule, /min-height:\s*44px/, 'Liên kết đầu cổng chỉ cao khoảng một dòng chữ');
+  assert.match(rule, /min-width:\s*44px/);
+});
+
+test('F12 · giải thích Bỏ cuộc và cách tính giờ súng, thời gian chip bằng tiếng Việt', () => {
+  const ui = source('../src/components/staff/OpsRoom.jsx');
+  assert.ok(ui.includes('Bỏ cuộc (DNF) đã xác nhận'), 'Số liệu còn dùng DNF đã xác nhận');
+  assert.ok(ui.includes('Bỏ cuộc (DNF) chờ xác nhận'));
+  assert.ok(source('../src/app/(site)/events/[eventSlug]/results/page.jsx').includes('Giờ súng tính từ lúc bấm súng xuất phát của cự ly; thời gian chip tính từ lúc người chạy qua thảm xuất phát.'));
+});
 test('Task 8 · nhận hết trang trước khi chọn 20 số thứ tự mới nhất, cập nhật không thành lần về mới', async () => {
   assert.equal(typeof timing.timingRows, 'function', 'Chưa có danh sách vạch đích theo số thứ tự');
   const rows = Array.from({ length: 205 }, (_, i) => ({ _id: String(i), seq: i + 1, categoryId: 'c', wave: 'B', revision: 1 }));

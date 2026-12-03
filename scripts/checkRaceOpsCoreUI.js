@@ -202,6 +202,7 @@ async function checkTask6(browser) {
       }
     }
     await page.goto(WEB_URL + '/events/ui-gio-sung/results');
+    await expect(page.locator('.results-header')).toContainText('Giờ súng tính từ lúc bấm súng xuất phát của cự ly; thời gian chip tính từ lúc người chạy qua thảm xuất phát.');
     await expect(page.getByRole('row').filter({ hasText: '21K-0001' })).toContainText('1:00:00');
     await expect(page.getByRole('row').filter({ hasText: '21K-0001' })).toContainText('Giờ súng');
     await checkViewports('ket-qua');
@@ -341,7 +342,7 @@ async function checkTask12(browser) {
     assert.equal(new Set(queued.map(row => row.clientId)).size, 2);
     assert.ok(queued.every(row => row.path === '/finish' && row.body.clientId === row.clientId));
     // Dòng tóm tắt của màn Tính giờ cũng chứa cụm này, nên so khớp nguyên văn thông báo của khung trạm.
-    await expect(page.getByRole('status').filter({ hasText: /^Đã lưu trên máy, chờ gửi$/ })).toBeVisible();
+    await expect(page.getByRole('status').filter({ hasText: /^Đã lưu trên máy, chờ gửi \(\d+ mục\)$/ })).toBeVisible();
     const api = async () => {
       const response = await harness.request(root.slice(4) + '/finish', { as: owner });
       assert.equal(response.status, 200, JSON.stringify(response.body));

@@ -4,10 +4,10 @@ import { Timer, Flag } from 'lucide-react';
 import { useStaff } from './StaffPortal';
 import { useStation } from './StationShell';
 import { readStaffFeed } from '../../lib/staffFeed.mjs';
-import { timingRows, waitingFinishes, assignBibCommand, canUndoFinish, timingGun, elapsedTime, bibAssignmentTarget, mergeTimingRows } from '../../lib/staffTiming.mjs';
+import { timingRows, waitingFinishes, assignBibCommand, canUndoFinish, timingGun, elapsedTime, bibAssignmentTarget, mergeTimingRows, utcToVietnamTime, vietnamTimeToUtc } from '../../lib/staffTiming.mjs';
 import styles from './TimingStation.module.css';
 
-const actionNames = { FINISH: 'Ghi về đích', ASSIGN_BIB: 'Gán BIB', OVERWRITE: 'Ghi đè', SUPERSEDE: 'Được thay thế', UNDO: 'Hoàn tác', RESTORE: 'Khôi phục' };
+const actionNames = { FINISH: 'Ghi về đích', ASSIGN_BIB: 'Gán BIB', OVERWRITE: 'Ghi đè', SUPERSEDE: 'Được thay thế', UNASSIGN: 'Gỡ BIB', unassign: 'Gỡ BIB', UNDO: 'Hoàn tác', RESTORE: 'Khôi phục' };
 const time = value => new Date(value).toLocaleTimeString('vi-VN');
 
 export default function TimingStation() {
@@ -23,6 +23,7 @@ function TimingContent({ session, station }) {
   const [bib, setBib] = useState(''), [selectedId, setSelectedId] = useState(''), [error, setError] = useState('');
   const [bibTarget, setBibTarget] = useState(null);
   const [busy, setBusy] = useState(false), [now, setNow] = useState(null), [correction, setCorrection] = useState(null);
+  const [unassigning, setUnassigning] = useState(null);
   const [reason, setReason] = useState(''), [correctedAt, setCorrectedAt] = useState('');
   const since = useRef(null), rows = useRef([]), refresh = useRef(null), writing = useRef(false), bibInput = useRef(null);
   useEffect(() => {
@@ -102,7 +103,7 @@ function TimingContent({ session, station }) {
     perform(async () => { await submit(command.path, command.body); setBib(''); setSelectedId(''); setBibTarget(null); bibInput.current?.focus(); });
   }
   function openCorrection(row, conflict = null) {
-    setCorrection({ row, conflict }); setCorrectedAt(row.tappedAt); setReason('');
+    setCorrection({ row, conflict }); setCorrectedAt(utcToVietnamTime(row.tappedAt)); setReason('');
   }
   function changeScope(nextCategory, nextWave) {
     setCategoryId(nextCategory); setWave(nextWave); setSelectedId(''); setBibTarget(null); setBib('');
@@ -118,7 +119,8 @@ function TimingContent({ session, station }) {
   }
   function overwrite(e) {
     e.preventDefault();
-    const tappedAt = new Date(correctedAt).toISOString();
+    const tappedAt = vietnamTimeToUtc(correctedAt);
+    if (!tappedAt) { setError('Giờ Việt Nam không hợp lệ. Vui lòng nhập đủ giây.'); return; }
     if (!window.confirm(`Ghi đè giờ của BIB ${correction.row.bibNumber}? Kết quả cũ được giữ trong lịch sử.`)) return;
     perform(async () => {
       await submit('/finish', { bibNumber: correction.row.bibNumber, tappedAt, overwrite: true,
@@ -140,7 +142,8 @@ function TimingContent({ session, station }) {
       <p role="status" aria-live="polite">{waiting.length} lượt chờ BIB trong cự ly/đợt này · {timingPending.length} lệnh tính giờ đã lưu trên máy, chờ gửi. Số thứ tự toàn giải chỉ có sau khi server nhận.</p>
     </section>
     {pending.filter(row => row.path === '/finish' && row.error?.code === 'FINISH_EXISTS' && row.error.details && 'finishLogId' in row.error.details).map(row => <section className={styles.panel} key={row.clientId} aria-label="Đối chiếu BIB đã có kết quả"><h3>BIB {row.body.bibNumber} đã có kết quả</h3><p>Kết quả hiện có: {row.error.details.finishResult?.gunTime || row.error.details.finishResult?.chipTime || row.error.details.finishResult?.status}. Giờ vừa bấm: {time(row.body.tappedAt)}.</p><button disabled={busy} onClick={() => openCorrection(row.body, row)}>Đối chiếu và ghi đè</button></section>)}
-    {correction && <form className={styles.panel} aria-label="Sửa giờ về đích" onSubmit={overwrite}><h3>Ghi đè BIB {correction.row.bibNumber}</h3><label>Giờ về đích (ISO UTC)<input required value={correctedAt} onChange={e => setCorrectedAt(e.target.value)} pattern="\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z" /></label><label>Lý do sửa giờ<textarea required maxLength={500} value={reason} onChange={e => setReason(e.target.value)} /></label><div className={styles.actions}><button disabled={busy || !reason.trim() || !Number.isFinite(Date.parse(correctedAt))}>Xác nhận ghi đè</button><button type="button" onClick={() => setCorrection(null)}>Hủy sửa giờ</button></div></form>}
-    <section className={styles.panel} aria-label="20 lượt về đích gần nhất"><h3>20 lượt về đích gần nhất</h3><p>Dữ liệu thăm dò mỗi 15 giây, thống kê và súng mỗi 30 giây. Mất mạng vẫn giữ giờ lúc bấm.</p>{timingRows(logs).map(row => <article key={row._id} className={styles.log} data-finish-seq={row.seq}><h4>#{row.seq} · {row.bibNumber || 'Chưa rõ BIB'}</h4><strong className={styles.result}>{row.gunTime} · Giờ súng</strong><p>{stats?.categories.find(c => c.categoryId === row.categoryId)?.name} · Đợt {row.wave || 'cả cự ly'} · Bấm {time(row.tappedAt)} · Server nhận {time(row.receivedAt)}</p>{row.cutOffExceeded && <p>Quá giờ khống chế · Chờ Chủ giải xét, kết quả vẫn được lưu.</p>}{row.undoneAt ? <p>Đã hoàn tác</p> : row.supersededBy ? <p>Đã được thay thế bởi lần sửa khác</p> : <div className={styles.actions}><button disabled={busy || !canUndoFinish(row, now ?? 0) || pending.some(item => item.path.startsWith(`/finish/${row._id}/`))} onClick={() => perform(() => submit(`/finish/${row._id}/undo`, { expectedRevision: row.revision }))}>Hoàn tác #{row.seq}</button>{!row.bibNumber ? <button disabled={hasCommand(`/finish/${row._id}/assign-bib`)} onClick={() => chooseFinish(row)}>Gán BIB #{row.seq}</button> : <button disabled={busy || hasCommand('/finish')} onClick={() => openCorrection(row)}>Sửa giờ #{row.seq}</button>}</div>}<details><summary>Lịch sử #{row.seq} · Phiên bản {row.revision}</summary>{row.history?.map((item, i) => <div key={i}><p>{actionNames[item.action] || item.action} · {time(item.at)} · Người sửa {item.accountId}{item.reason && ` · ${item.reason}`}</p><pre>Trước: {JSON.stringify(item.before)}{'\n'}Sau: {JSON.stringify(item.after)}</pre></div>)}</details></article>)}{!logs.length && <p>Chưa có lần về đích được server ghi nhận.</p>}</section>
+    {unassigning && <form className={styles.panel} aria-label="Gỡ BIB" onSubmit={e => { e.preventDefault(); perform(async () => { await submit(`/finish/${unassigning._id}/unassign-bib`, { expectedRevision: unassigning.revision, reason: reason.trim() }); setUnassigning(null); }); }}><h3>Gỡ BIB {unassigning.bibNumber} khỏi #{unassigning.seq}</h3><label>Lý do gỡ BIB<textarea required maxLength={500} value={reason} onChange={e => setReason(e.target.value)} /></label><div className={styles.actions}><button disabled={busy || !reason.trim()}>Xác nhận gỡ BIB</button><button type="button" onClick={() => setUnassigning(null)}>Hủy gỡ BIB</button></div></form>}
+    {correction && <form className={styles.panel} aria-label="Sửa giờ về đích" onSubmit={overwrite}><h3>Ghi đè BIB {correction.row.bibNumber}</h3><label>Giờ về đích (giờ Việt Nam)<input type="datetime-local" step="0.001" required value={correctedAt} onChange={e => setCorrectedAt(e.target.value.length === 16 ? `${e.target.value}:00` : e.target.value)} /></label><label>Lý do sửa giờ<textarea required maxLength={500} value={reason} onChange={e => setReason(e.target.value)} /></label><div className={styles.actions}><button disabled={busy || !reason.trim() || !vietnamTimeToUtc(correctedAt)}>Xác nhận ghi đè</button><button type="button" onClick={() => setCorrection(null)}>Hủy sửa giờ</button></div></form>}
+    <section className={styles.panel} aria-label="20 lượt về đích gần nhất"><h3>20 lượt về đích gần nhất</h3><p>Dữ liệu thăm dò mỗi 15 giây, thống kê và súng mỗi 30 giây. Mất mạng vẫn giữ giờ lúc bấm.</p>{timingRows(logs).map(row => <article key={row._id} className={styles.log} data-finish-seq={row.seq}><h4>#{row.seq} · {row.bibNumber || 'Chưa rõ BIB'}</h4><strong className={styles.result}>{row.gunTime} · Giờ súng</strong><p>{stats?.categories.find(c => c.categoryId === row.categoryId)?.name} · Đợt {row.wave || 'cả cự ly'} · Bấm {time(row.tappedAt)} · Server nhận {time(row.receivedAt)}</p>{row.cutOffExceeded && <p>Quá giờ khống chế · Chờ Chủ giải xét, kết quả vẫn được lưu.</p>}{row.undoneAt ? <p>Đã hoàn tác</p> : row.supersededBy ? <p>Đã được thay thế bởi lần sửa khác</p> : <div className={styles.actions}><button aria-describedby={!canUndoFinish(row, now ?? 0) ? `undo-expired-${row._id}` : undefined} disabled={busy || !canUndoFinish(row, now ?? 0) || pending.some(item => item.path.startsWith(`/finish/${row._id}/`))} onClick={() => perform(() => submit(`/finish/${row._id}/undo`, { expectedRevision: row.revision }))}>Hoàn tác #{row.seq}</button>{!canUndoFinish(row, now ?? 0) && <p id={`undo-expired-${row._id}`}>Đã quá 60 giây nên không hoàn tác được. Dùng Sửa giờ hoặc Gỡ BIB.</p>}{!row.bibNumber ? <button disabled={hasCommand(`/finish/${row._id}/assign-bib`)} onClick={() => chooseFinish(row)}>Gán BIB #{row.seq}</button> : <><button disabled={busy || hasCommand('/finish')} onClick={() => { setUnassigning(null); openCorrection(row); }}>Sửa giờ #{row.seq}</button><button disabled={busy || pending.some(item => item.path.startsWith(`/finish/${row._id}/`))} onClick={() => { setCorrection(null); setUnassigning(row); setReason(''); }}>Gỡ BIB #{row.seq}</button></>}</div>}<details><summary>Lịch sử #{row.seq} · Phiên bản {row.revision}</summary>{row.history?.map((item, i) => <div key={i}><p>{actionNames[item.action] || item.action} · {time(item.at)} · Người sửa {item.accountId}{item.reason && ` · ${item.reason}`}</p><pre>Trước: {JSON.stringify(item.before)}{'\n'}Sau: {JSON.stringify(item.after)}</pre></div>)}</details></article>)}{!logs.length && <p>Chưa có lần về đích được server ghi nhận.</p>}</section>
   </div>;
 }

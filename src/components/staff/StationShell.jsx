@@ -30,6 +30,8 @@ export default function StationShell({ children, registerQueue }) {
   const [lastSent, setLastSent] = useState(null);
   const [kind, setKind] = useState(null), [reason, setReason] = useState(''), [bib, setBib] = useState(''), [busy, setBusy] = useState(false);
   const offset = useRef(0), readSince = useRef(null), requestRef = useRef(request);
+  const queueDetails = useRef(null);
+  const reportOpener = useRef(null);
   requestRef.current = request;
   useEffect(() => {
     readSince.current = null; setBroadcasts([]);
@@ -44,7 +46,7 @@ export default function StationShell({ children, registerQueue }) {
       onSent: (result, row) => { setNotice('Đã gửi'); setLastSent({ result, row }); setSentRevision(n => n + 1); navigator.vibrate?.(60); } });
     setQueue(q); registerQueue(q);
     q.resumeAuthenticated().catch(e => setError(e.message));
-    const refresh = () => { try { setPending(q.items()); } catch (e) { setError(e.message); } };
+    const refresh = () => { try { setPending(q.snapshot()); } catch (e) { setError(e.message); } };
     const drain = () => { if (navigator.onLine) q.drain().catch(e => setError(e.message)); };
     const tick = () => {
       const measured = responseMeta.current?.clockOffsetMs;
@@ -82,19 +84,28 @@ export default function StationShell({ children, registerQueue }) {
   async function submit(path, body) {
     if (!queue) throw Error('Đang chuẩn bị hàng đợi. Vui lòng thử lại.');
     const row = await queue.enqueue(path, body, { clockOffsetMs: offset.current });
-    setNotice('Đã lưu trên máy, chờ gửi'); setError('');
+    setNotice(`Đã lưu trên máy, chờ gửi (${queue.items().length} mục)`); setError('');
     if (navigator.onLine) queue.drain().catch(e => setError(e.message));
     return row;
+  }
+  function openReport(nextKind, nextReason, button) {
+    reportOpener.current = button;
+    setKind(nextKind); setReason(nextReason); setBib('');
+  }
+  function closeReport() {
+    setKind(null); setReason(''); setBib('');
+    reportOpener.current?.focus();
   }
   async function sendReport(e) {
     e.preventDefault(); setBusy(true);
     try {
       await submit('/reports', { kind, severity: kind === 'URGENT' ? 'HIGH' : 'LOW',
         ...(bib.trim() ? { bibNumber: bib.trim().toUpperCase() } : {}), payload: { reason: reason.trim() } });
-      setKind(null); setReason(''); setBib('');
+      closeReport();
     } catch (e) { setError(e.message); } finally { setBusy(false); }
   }
   const toggleNight = () => { const value = !night; setNight(value); try { localStorage.setItem('rf_station_night', value ? '1' : '0'); } catch { /* Đổi thủ công vẫn có hiệu lực khi không lưu được lựa chọn. */ } };
+  const blockedCount = pending.filter(row => row.state === 'blocked').length;
   return <Context.Provider value={{ submit, queue, pending, lastSent, sentRevision, clockOffsetMs: offset.current, tappedAt: () => new Date(Date.now() + offset.current).toISOString() }}>
     <section className={styles.shell} data-night={night} data-station={identities[identityRole] ? identityRole : 'OPS'}>
       <header className={styles.header}>
@@ -104,12 +115,13 @@ export default function StationShell({ children, registerQueue }) {
         {!Number.isFinite(responseMeta.current?.clockOffsetMs) && <p>Chưa đo được độ lệch đồng hồ server.</p>}
       </header>
       <div className={styles.content}>
-        <div role="status" aria-live="polite">{notice}</div>{error && <p role="alert">{error}</p>}
+        <div role="status" aria-live="polite" aria-atomic="true">{notice}</div>{error && <p role="alert">{error}</p>}
         {event.status === 'COMPLETED' && <p>Cảm ơn bạn đã đồng hành cùng ngày đua. Các quyền còn lại tuân theo thời hạn của giải.</p>}
-        {!!pending.length && <details className={styles.panel}><summary>Kiểm tra {pending.length} mục chờ gửi</summary><ul>{pending.map(row => <li key={row.clientId}><strong>{row.path}</strong> · {row.state === 'blocked' ? 'Cần xử lý thủ công' : 'Chờ gửi'}{row.error && <p>{row.error.status} {row.error.code} · {row.error.message}{row.error.details && <span> · Chi tiết: {JSON.stringify(row.error.details)}</span>}</p>}{row.error?.status === 401 && <p>Đăng nhập lại đúng tài khoản để tiếp tục.</p>}{row.error?.status === 403 && <p>Đã mất quyền. Liên hệ ban tổ chức.</p>}{row.error?.status === 409 && <p>Không tự xác nhận hoặc ghi đè. Kiểm tra dữ liệu mới trước khi tạo lệnh khác.</p>}<button onClick={async () => { if (window.confirm('Bỏ mục chờ gửi này? Mục đã gửi có thể đã được server lưu.')) { try { await queue.discard(row.clientId); } catch (e) { setError(e.message); } } }}>Bỏ mục chờ gửi</button></li>)}</ul></details>}
+        {!!blockedCount && <p role="alert">Có {blockedCount} mục lỗi cần xử lý. Các mục khác vẫn tiếp tục gửi. <button onClick={() => { if (queueDetails.current) { queueDetails.current.open = true; queueDetails.current.querySelector('summary')?.focus(); } }}>Mở chi tiết</button></p>}
+        {!!pending.length && <details ref={queueDetails} className={styles.panel}><summary>Kiểm tra {pending.length} mục chờ gửi</summary><ul>{pending.map(row => <li key={row.clientId}><strong>{row.path}</strong> · {row.state === 'blocked' ? 'Cần xử lý thủ công' : row.state === 'sending' ? 'Đang gửi' : 'Chờ gửi'}{row.error && <p>{row.error.status} {row.error.code} · {row.error.message}{row.error.details && <span> · Chi tiết: {JSON.stringify(row.error.details)}</span>}</p>}{row.error?.status === 401 && <p>Đăng nhập lại đúng tài khoản để tiếp tục.</p>}{row.error?.status === 403 && <p>Đã mất quyền. Liên hệ ban tổ chức.</p>}{row.error?.status === 409 && <p>Không tự xác nhận hoặc ghi đè. Kiểm tra dữ liệu mới trước khi tạo lệnh khác.</p>}<button onClick={async () => { if (window.confirm('Bỏ mục chờ gửi này? Mục đã gửi có thể đã được server lưu.')) { try { await queue.discard(row.clientId); } catch (e) { setError(e.message); } } }}>Bỏ mục chờ gửi</button></li>)}</ul></details>}
         {broadcasts.length > 0 && <section className={styles.panel} aria-label="Bảng tin điều hành"><h3>Bảng tin điều hành</h3>{[...broadcasts].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map(item => <article key={item._id}><p>{item.message}</p>{item.read ? <strong>Đã đọc</strong> : <button disabled={pending.some(row => row.path === `/broadcasts/${item._id}/read`)} onClick={() => submit(`/broadcasts/${item._id}/read`, {}).catch(e => setError(e.message))}>Đã đọc</button>}</article>)}</section>}
-        <div className={styles.actions}><button disabled={!raceOps.canCreateReport} onClick={() => { setKind('URGENT'); setReason(''); setBib(''); }}><TriangleAlert aria-hidden="true" />Báo khẩn</button>{identities[role] && <><button disabled={!raceOps.canCreateReport} onClick={() => { setKind('DNF_PENDING'); setReason(''); setBib(''); }}>Người chạy bỏ cuộc</button><button disabled={!raceOps.canCreateReport} onClick={() => { setKind('SWEEP'); setReason('Xe chốt cuối đã qua'); setBib(''); }}><Flag aria-hidden="true" />Xe chốt cuối đã qua</button></>}</div>
-        {kind && <form className={styles.panel} aria-label="Gửi báo cáo trạm" onSubmit={sendReport}><h3>{kind === 'URGENT' ? 'Báo khẩn tới Phòng điều hành' : kind === 'DNF_PENDING' ? 'DNF chờ Chủ giải xác nhận' : 'Xe chốt cuối đã qua trạm'}</h3><label>BIB{kind === 'DNF_PENDING' ? ' (bắt buộc)' : ' (nếu biết)'}<input required={kind === 'DNF_PENDING'} maxLength={30} value={bib} onChange={e => setBib(e.target.value)} /></label><label>Lý do<textarea required maxLength={2000} value={reason} onChange={e => setReason(e.target.value)} /></label><div className={styles.actions}><button disabled={busy}>Lưu báo cáo</button><button type="button" onClick={() => setKind(null)}>Hủy</button></div></form>}
+        <div className={styles.actions}><button disabled={!raceOps.canCreateReport} onClick={e => openReport('URGENT', '', e.currentTarget)}><TriangleAlert aria-hidden="true" />Báo khẩn</button>{identities[role] && <><button disabled={!raceOps.canCreateReport} onClick={e => openReport('DNF_PENDING', '', e.currentTarget)}>Người chạy bỏ cuộc</button><button disabled={!raceOps.canCreateReport} onClick={e => openReport('SWEEP', 'Xe chốt cuối đã qua', e.currentTarget)}><Flag aria-hidden="true" />Xe chốt cuối đã qua</button></>}</div>
+        {kind && <form className={styles.panel} aria-label="Gửi báo cáo trạm" onSubmit={sendReport}><h3>{kind === 'URGENT' ? 'Báo khẩn tới Phòng điều hành' : kind === 'DNF_PENDING' ? 'DNF chờ Chủ giải xác nhận' : 'Xe chốt cuối đã qua trạm'}</h3><label>BIB{kind === 'DNF_PENDING' ? ' (bắt buộc)' : ' (nếu biết)'}<input required={kind === 'DNF_PENDING'} maxLength={30} value={bib} onChange={e => setBib(e.target.value)} /></label><label>Lý do<textarea required maxLength={2000} value={reason} onChange={e => setReason(e.target.value)} /></label><div className={styles.actions}><button disabled={busy}>Lưu báo cáo</button><button type="button" onClick={closeReport}>Hủy</button></div></form>}
         {children}
       </div>
     </section>

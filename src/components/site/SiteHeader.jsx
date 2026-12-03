@@ -1,4 +1,5 @@
 'use client';
+import { logoutAccount } from './accountLogout.mjs';
 import { API_BASE_URL, readApiJson } from '../../lib/apiUrl';
 
 import Link from 'next/link';
@@ -91,8 +92,7 @@ export default function SiteHeader() {
   }, [menuOpen, accountOpen]);
 
   function logout() {
-    localStorage.removeItem('rf_token');
-    localStorage.removeItem('rf_user');
+    logoutAccount();
     setUser(null); setOrganizerStatus(null); setAccountOpen(false); setMenuOpen(false);
     router.push('/login'); router.refresh();
   }
