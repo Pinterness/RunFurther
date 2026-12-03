@@ -4,6 +4,8 @@ import { toCsv } from './csv.js';
 import { ticketStatuses } from './statusLabels.js';
 
 const yesNo = value => (value ? 'Có' : 'Chưa');
+// Giữ nguyên chữ DNF/DNS mà giới chạy bộ quen dùng, kèm nghĩa tiếng Việt. Chưa nhập kết quả thì để ô trống.
+export const RESULT_LABELS = { FINISHED: 'Về đích', DNF: 'DNF (bỏ cuộc)', DNS: 'DNS (không xuất phát)' };
 
 const RUNNER_COLUMNS = [
   { label: 'BIB', value: row => row.bibNumber },
@@ -16,6 +18,7 @@ const RUNNER_COLUMNS = [
   { label: 'Trạng thái vé', value: row => ticketStatuses[row.status] || row.status },
   { label: 'Check-in', value: row => yesNo(row.checkedIn) },
   { label: 'Nhận kit', value: row => yesNo(row.kitCollected) },
+  { label: 'Kết quả', value: row => RESULT_LABELS[row.resultStatus] ?? '' },
   { label: 'Chip time', value: row => row.chipTime },
   { label: 'Gun time', value: row => row.gunTime },
 ];

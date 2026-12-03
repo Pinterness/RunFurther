@@ -75,7 +75,7 @@ describe('Task 2 · GET /api/admin/events/:eventId/runners/export', () => {
     assert.equal(result.body.truncated, false);
     assert.deepEqual(result.body.rows[0], {
       bibNumber: '21K-0001', fullName: 'Nguyễn Thị Ánh', category: 'Bán marathon', distance: 21, gender: 'Nữ', shirtSize: 'S',
-      phone: '0912345678', status: 'KIT_COLLECTED', checkedIn: true, kitCollected: true, chipTime: '1:52:07', gunTime: '1:53:10',
+      phone: '0912345678', status: 'KIT_COLLECTED', checkedIn: true, kitCollected: true, resultStatus: 'FINISHED', chipTime: '1:52:07', gunTime: '1:53:10',
     });
   });
 

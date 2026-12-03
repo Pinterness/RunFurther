@@ -7,6 +7,7 @@ const EventCategory = require("../models/EventCategory");
 const Registration = require('./../models/Registration');
 const { assert, escapeRegex } = require('../lib/errors');
 const { optionalObjectId, optionalEnum } = require('../lib/queryParams');
+const { RESULT_TIME } = require('../lib/finishResult');
 
 const PUBLIC_EVENT_STATUSES = [
   "PUBLISHED",
@@ -192,7 +193,11 @@ async function listResults(req, res, next) {
   try {
     const event = await Event.findOne({ slug: req.params.slug, ...availableEvent, status: { $in: PUBLIC_EVENT_STATUSES } }).lean();
     assert(event, 404, 'Event not found.');
-    const filter = { eventId: event._id, status: { $in: ['CONFIRMED', 'CHECKED_IN', 'KIT_COLLECTED'] }, 'finishResult.chipTime': { $regex: '^\\d{1,3}:[0-5]\\d:[0-5]\\d$' } };
+    // Người về đích (FINISHED, hoặc kết quả cũ chưa có status) cần chip time đúng dạng; DNF và DNS không có giờ (P25).
+    const filter = { eventId: event._id, status: { $in: ['CONFIRMED', 'CHECKED_IN', 'KIT_COLLECTED'] }, $or: [
+      { 'finishResult.status': { $in: ['DNF', 'DNS'] } },
+      { 'finishResult.status': { $nin: ['DNF', 'DNS'] }, 'finishResult.chipTime': { $regex: RESULT_TIME } },
+    ] };
     const categoryId = optionalObjectId(req.query.categoryId, 'Cự ly');
     // Chữ có dấu gõ kiểu tổ hợp (NFD) vẫn là "Nữ": chuẩn hóa về NFC trước khi so.
     const gender = optionalEnum(typeof req.query.gender === 'string' ? req.query.gender.normalize('NFC') : req.query.gender, ['Nam', 'Nữ', 'Khác'], 'Giới tính');
@@ -205,24 +210,32 @@ async function listResults(req, res, next) {
     const categories = await EventCategory.find({ eventId: event._id }).select('name code distance').sort({ distance: -1, code: 1 }).lean();
     // Chuẩn hóa NFC như tên đã lưu, để chữ có dấu gõ kiểu tổ hợp vẫn tìm ra.
     const search = typeof req.query.search === 'string' ? escapeRegex(req.query.search.normalize('NFC').trim().slice(0, 120)) : '';
-    // chipTime đã được lọc đúng dạng H:MM:SS ở $match, nên tách ra giây an toàn.
+    // chipTime của người về đích đã được lọc đúng dạng H:MM:SS ở $match, nên tách ra giây an toàn.
     const part = index => ({ $toInt: { $arrayElemAt: [{ $split: ['$finishResult.chipTime', ':'] }, index] } });
     const [facet] = await Registration.aggregate([
       { $match: filter },
-      { $addFields: { chipSeconds: { $add: [{ $multiply: [part(0), 3600] }, { $multiply: [part(1), 60] }, part(2)] } } },
+      // resultOrder: 0 về đích, 1 DNF, 2 DNS. Trong mỗi cự ly, DNF rồi DNS đứng sau mọi người về đích.
+      { $addFields: { resultOrder: { $switch: { branches: [
+        { case: { $eq: ['$finishResult.status', 'DNF'] }, then: 1 }, { case: { $eq: ['$finishResult.status', 'DNS'] }, then: 2 },
+      ], default: 0 } } } },
+      // $cond chỉ tính nhánh được chọn, nên DNF/DNS (không có chip time) không bị tách giờ.
+      { $addFields: { chipSeconds: { $cond: [{ $eq: ['$resultOrder', 0] }, { $add: [{ $multiply: [part(0), 3600] }, { $multiply: [part(1), 60] }, part(2)] }, null] } } },
       // Hạng tính trong từng cự ly (và trong giới tính nếu đang lọc), trước khi tìm kiếm và phân trang,
-      // để người về nhất 5K và người về nhất 21K đều hạng 1, và tìm tên không làm đổi hạng.
-      { $setWindowFields: { partitionBy: '$categoryId', sortBy: { chipSeconds: 1, _id: 1 }, output: { rank: { $sum: 1, window: { documents: ['unbounded', 'current'] } } } } },
+      // để người về nhất 5K và người về nhất 21K đều hạng 1, và tìm tên không làm đổi hạng. Chia nhóm theo cả
+      // resultOrder để DNF/DNS không chiếm chỗ trong thứ hạng; sau đó bỏ hạng của họ.
+      { $setWindowFields: { partitionBy: { categoryId: '$categoryId', resultOrder: '$resultOrder' }, sortBy: { chipSeconds: 1, _id: 1 }, output: { rank: { $sum: 1, window: { documents: ['unbounded', 'current'] } } } } },
+      { $addFields: { rank: { $cond: [{ $eq: ['$resultOrder', 0] }, '$rank', null] } } },
       ...(search ? [{ $match: { $or: [
         { 'runnerProfile.fullName': { $regex: search, $options: 'i' } }, { bibNumber: { $regex: search, $options: 'i' } },
       ] } }] : []),
       // Vé thuộc cự ly không còn tồn tại xuống cuối bảng; thêm categoryId và _id để thứ tự giữa các trang ổn định.
       { $addFields: { categoryOrder: { $let: { vars: { index: { $indexOfArray: [categories.map(category => category._id), '$categoryId'] } },
         in: { $cond: [{ $lt: ['$$index', 0] }, categories.length, '$$index'] } } } } },
-      { $sort: { categoryOrder: 1, categoryId: 1, rank: 1, _id: 1 } },
+      { $sort: { categoryOrder: 1, categoryId: 1, resultOrder: 1, rank: 1, bibNumber: 1, _id: 1 } },
       { $facet: {
         rows: [{ $skip: (page - 1) * limit }, { $limit: limit },
-          { $project: { rank: 1, bibNumber: 1, categoryId: 1, fullName: '$runnerProfile.fullName', gender: '$runnerProfile.gender', chipTime: '$finishResult.chipTime', gunTime: '$finishResult.gunTime' } }],
+          { $project: { rank: 1, bibNumber: 1, categoryId: 1, fullName: '$runnerProfile.fullName', gender: '$runnerProfile.gender', chipTime: '$finishResult.chipTime', gunTime: '$finishResult.gunTime',
+            resultStatus: { $arrayElemAt: [['FINISHED', 'DNF', 'DNS'], '$resultOrder'] } } }],
         total: [{ $count: 'count' }],
       } },
     ]);

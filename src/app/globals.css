@@ -177,6 +177,9 @@ body .birthday-confirmation input[type="checkbox"] { appearance: auto; width: 18
 .results-table th, .results-table td { padding: 14px 12px; text-align: left; font-size: 12px; border-bottom: 1px solid var(--surface-muted); }
 .results-table th { color: var(--muted); background: var(--background); font-weight: 600; }
 .results-table .highlight { background: #fbe8dc; }
+/* P25: người DNF/DNS nhạt hơn người về đích; chữ viết tắt có gạch chấm để biết rê chuột xem nghĩa. */
+.results-table .result-unranked td { color: var(--muted); }
+.results-table abbr { text-decoration: underline dotted; cursor: help; }
 .podium { padding: 22px; }
 .podium-runner { display: flex; align-items: center; gap: 10px; padding: 18px 0; border-bottom: 1px solid var(--surface-muted); font-size: 12px; }
 .podium-runner img { width: 40px; height: 40px; border-radius: 50%; object-fit: cover; }

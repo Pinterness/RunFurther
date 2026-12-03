@@ -14,6 +14,7 @@ const { EVENT_STATUSES, canChangeEventStatus, nextEventStatuses } = require('../
 const { bankSettingsPatch, listBanks } = require('../services/bankService');
 const { validateImages } = require('./imageController');
 const cancellation = require('../services/cancellationService');
+const { parseFinishResult } = require('../lib/finishResult');
 function pick(body, keys) { return Object.fromEntries(keys.filter(key => body[key] !== undefined).map(key => [key, body[key]])); }
 function validateDates(dates) {
   const { registrationStart, registrationEnd, raceDate } = dates;
@@ -108,12 +109,14 @@ async function listRunners(req, res, next) {
 // Xuất danh sách người chạy cho ban tổ chức (P25). Trả JSON, trang ban tổ chức tự dựng CSV bằng src/lib/csv.js.
 // Không chia trang như listRunners, nhưng chặn ở 5.000 dòng để một lần tải không kéo quá nhiều dữ liệu từ Atlas Free.
 const EXPORT_LIMIT = 5000;
+// Kết quả cũ (trước P25) không có status: có chip time thì là về đích, chưa có gì thì là chưa nhập (null).
+const resultStatusOf = result => result?.status ?? (result?.chipTime ? 'FINISHED' : null);
 async function exportRunners(req, res, next) {
   try {
     const filter = { eventId: req.params.eventId };
     const [registrations, total] = await Promise.all([
       Registration.find(filter)
-        .select('bibNumber status categoryId runnerProfile.fullName runnerProfile.gender runnerProfile.phone logistics.shirtSize logistics.hasCheckedIn logistics.raceKitIssued finishResult.chipTime finishResult.gunTime')
+        .select('bibNumber status categoryId runnerProfile.fullName runnerProfile.gender runnerProfile.phone logistics.shirtSize logistics.hasCheckedIn logistics.raceKitIssued finishResult.status finishResult.chipTime finishResult.gunTime')
         .populate('categoryId', 'name distance').sort({ bibNumber: 1, _id: 1 }).limit(EXPORT_LIMIT).lean(),
       Registration.countDocuments(filter),
     ]);
@@ -123,6 +126,7 @@ async function exportRunners(req, res, next) {
       category: item.categoryId?.name ?? null, distance: item.categoryId?.distance ?? null,
       gender: item.runnerProfile.gender ?? null, shirtSize: item.logistics?.shirtSize ?? null, phone: item.runnerProfile.phone,
       status: item.status, checkedIn: Boolean(item.logistics?.hasCheckedIn), kitCollected: Boolean(item.logistics?.raceKitIssued),
+      resultStatus: resultStatusOf(item.finishResult),
       chipTime: item.finishResult?.chipTime ?? null, gunTime: item.finishResult?.gunTime ?? null,
     }));
     res.json({ rows, total, truncated: total > rows.length });
@@ -163,9 +167,10 @@ async function revenueReport(req, res, next) {
 }
 async function saveResult(req, res, next) {
   try {
-    const data = pick(req.body, ['chipTime', 'gunTime']);
-    assert(typeof data.chipTime === 'string' && /^\d{1,3}:[0-5]\d:[0-5]\d$/.test(data.chipTime), 400, 'chipTime must be HHH:MM:SS.');
-    if (data.gunTime) assert(/^\d{1,3}:[0-5]\d:[0-5]\d$/.test(data.gunTime), 400, 'Invalid gunTime.');
+    // Không gửi status thì là FINISHED như trước P25. DNF/DNS ghi đè cả object nên chip time cũ (nếu có) bị xóa.
+    const parsed = parseFinishResult(pick(req.body, ['status', 'chipTime', 'gunTime']));
+    assert(!parsed.error, 400, parsed.error, errorCodes.RESULT_INVALID);
+    const data = parsed.value;
     const registration = await transaction(async session => {
     const event = await lockOperationalEvent(req.params.eventId, session);
     // Giải đã hủy thì không có kết quả để công bố (soát 29-11).
