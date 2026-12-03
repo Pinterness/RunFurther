@@ -4,9 +4,9 @@
 // 5 giây một lần (ChatThread). Sửa theo phản biện 26-11: bỏ phản hồi danh sách cũ, mở liên kết ?c= qua API, giữ focus.
 // P14: khi công tắc realtime bật, trang nối Socket.IO; đang nối thì tắt cả hai nhịp polling, nhận tín hiệu thì làm mới
 // danh sách và lấy tin của khung đang mở. Mất socket thì polling tự chạy lại.
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import ConversationList from '../../../components/site/chat/ConversationList';
 import ChatThread from '../../../components/site/chat/ChatThread';
 import * as chat from '../../../lib/chatClient';
@@ -17,12 +17,20 @@ const LIST_POLL_MS = 30000;
 const emptyList = () => ({ items: [], hasMore: false, loading: true, error: '' });
 
 export default function MessagesPage() {
+  return <Suspense fallback={<p className="chat-shell" role="status">Đang mở hộp thư…</p>}><Inbox /></Suspense>;
+}
+
+function Inbox() {
   const router = useRouter();
+  const wanted = useSearchParams().get('c');
   const [box, setBox] = useState('chats');
   const [lists, setLists] = useState({ chats: emptyList(), invites: emptyList() });
   const [selected, setSelected] = useState(null);
   const [openedByUser, setOpenedByUser] = useState(false);
+  const [composeId, setComposeId] = useState(null);
   const [notice, setNotice] = useState('');
+  const [accepting, setAccepting] = useState(null);
+  const [acceptError, setAcceptError] = useState('');
   const [me, setMe] = useState(null);
   // Công tắc realtime theo server (GET /chat/me và mỗi lần tải danh sách), và số lần cần lấy bù của khung đang mở.
   const [realtime, setRealtime] = useState(false);
@@ -38,7 +46,7 @@ export default function MessagesPage() {
 
   function expired() {
     alive.current = false;
-    router.replace(loginHref('/messages'));
+    router.replace(loginHref(window.location.pathname + window.location.search));
   }
 
   async function load(which, reset = true) {
@@ -93,30 +101,58 @@ export default function MessagesPage() {
   liveRef.current = live;
 
   useEffect(() => {
-    if (!localStorage.getItem('rf_token')) { router.replace(loginHref('/messages')); return undefined; }
+    if (!localStorage.getItem('rf_token')) { router.replace(loginHref(window.location.pathname + window.location.search)); return undefined; }
     alive.current = true;
     chat.chatMe().then(data => { if (alive.current) { setMe(data); setRealtime(data.realtime === true); } }).catch(error => { if (error.status === 401) expired(); });
     refresh();
-    // Mở thẳng một cuộc từ liên kết /messages?c=<id> (ví dụ từ nút "Nhắn tin" ở P13.3), kể cả cuộc không nằm ở trang
-    // đầu hay cuộc người nhận đã từ chối.
-    const wanted = new URLSearchParams(window.location.search).get('c');
-    if (wanted) {
-      chat.getConversation(wanted).then(data => {
-        if (!alive.current) return;
-        setSelected(data.conversation);
-        if (data.conversation.status === 'REQUEST' && !data.conversation.isRequester) setBox('invites');
-      }).catch(error => {
-        if (!alive.current) return;
-        if (error.status === 401) expired();
-        else { setNotice('Không tìm thấy cuộc trò chuyện này.'); window.history.replaceState(null, '', '/messages'); }
-      });
-    }
     const timer = setInterval(() => { if (document.visibilityState === 'visible' && !liveRef.current) refresh(); }, LIST_POLL_MS);
     return () => { alive.current = false; clearInterval(timer); };
   }, []);
 
-  function open(conversation) {
+  // React to links to another thread while this page is already mounted.
+  useEffect(() => {
+    if (!wanted) { setSelected(null); return; }
+    if (!localStorage.getItem('rf_token') || selectedRef.current?.id === wanted) return;
+    let active = true;
     setNotice('');
+    setSelected(null);
+    chat.getConversation(wanted).then(({ conversation }) => {
+      if (!active || !alive.current) return;
+      setOpenedByUser(true);
+      setSelected(conversation);
+      if (conversation.status === 'REQUEST' && !conversation.isRequester) setBox('invites');
+    }).catch(error => {
+      if (!active || !alive.current) return;
+      if (error.status === 401) expired();
+      else {
+        setNotice(error.status === 404 ? 'Không tìm thấy cuộc trò chuyện này.' : 'Chưa mở được cuộc trò chuyện. Vui lòng thử lại.');
+        window.history.replaceState(null, '', '/messages');
+      }
+    });
+    return () => { active = false; };
+  }, [wanted]);
+
+  async function acceptFromList(conversation) {
+    if (accepting) return;
+    setAccepting(conversation.id);
+    setAcceptError('');
+    try {
+      const result = await chat.accept(conversation.id);
+      if (!alive.current) return;
+      setBox('chats');
+      open(result.conversation, true);
+      chat.notifyChatChanged();
+      refresh();
+    } catch (error) {
+      if (!alive.current) return;
+      if (error.status === 401) expired();
+      else setAcceptError(error.message);
+    } finally { if (alive.current) setAccepting(null); }
+  }
+
+  function open(conversation, startReply = false) {
+    setNotice('');
+    setComposeId(startReply ? conversation.id : null);
     setOpenedByUser(true);
     setSelected(conversation);
     window.history.replaceState(null, '', '/messages?c=' + encodeURIComponent(conversation.id));
@@ -143,14 +179,20 @@ export default function MessagesPage() {
   else if (me && !me.consent) gate = <p className="notice">Bạn cần bật “Cho phép nhắn tin” trong <Link href="/messages/settings">Cài đặt tin nhắn</Link> trước khi gửi tin.</p>;
 
   return <div className="chat-shell">
-    <div className="runner-page-heading chat-heading"><div><p className="section-index">Tin nhắn RunFurther</p><h1>Tin nhắn</h1></div><Link className="text-action" href="/messages/settings">Cài đặt tin nhắn</Link></div>
+    <div className="runner-page-heading chat-heading">
+      <h1>Tin nhắn</h1>
+      <div className="chat-heading-actions">
+        <Link className="text-action" href="/community?tab=nguoi-chay">Tìm người chạy</Link>
+        <Link className="text-action" href="/messages/settings">Cài đặt tin nhắn</Link>
+      </div>
+    </div>
     {gate}
     {notice && <p className="notice notice-error" role="alert">{notice}</p>}
     <div className={'chat-layout' + (selected ? ' has-open' : '')}>
       <ConversationList box={box} onBox={setBox} lists={lists} selectedId={selected?.id} onOpen={open}
-        onMore={(which, reset) => load(which, Boolean(reset))} />
+        onMore={(which, reset) => load(which, Boolean(reset))} onAccept={acceptFromList} accepting={accepting} acceptError={acceptError} canAccept={Boolean(me?.eligible && me.consent && !me.locked)} />
       {selected
-        ? <ChatThread key={selected.id} conversation={selected} live={live} syncKey={sync.key} syncSeq={sync.seq} onChanged={changed} onBack={() => back()} onExpired={expired} focusOnOpen={openedByUser} />
+        ? <ChatThread key={selected.id} conversation={selected} live={live} syncKey={sync.key} syncSeq={sync.seq} onChanged={changed} onBack={() => back()} onExpired={expired} focusOnOpen={openedByUser} focusComposer={composeId === selected.id} />
         : <section className="chat-panel chat-thread" aria-label="Khung trò chuyện"><div className="chat-empty-thread"><p>Chọn một cuộc trò chuyện để xem tin nhắn.</p></div></section>}
     </div>
   </div>;

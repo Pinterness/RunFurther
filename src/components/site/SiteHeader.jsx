@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import NotificationBell from './NotificationBell';
+import MessageShortcut from './MessageShortcut';
 import RunnerAvatar from './RunnerAvatar';
 
 const navigation = [
@@ -112,7 +113,10 @@ export default function SiteHeader() {
         <Link className="mobile-register" href="/register">Tạo tài khoản</Link>
       </nav>
       <div className="app-user">
-        {user && <NotificationBell userId={user.id || user._id} />}
+        {user && <>
+          <MessageShortcut key={'chat-' + (user.id || user._id)} insideInbox={pathname === '/messages' || pathname.startsWith('/messages/')} />
+          <NotificationBell key={user.id || user._id} userId={user.id || user._id} />
+        </>}
         {user ? <div className="account-control" ref={accountRef}>
           <button ref={accountButtonRef} className="account-trigger" onClick={() => setAccountOpen(!accountOpen)} aria-expanded={accountOpen} aria-controls="account-dropdown" aria-label={user.fullName}>
             <RunnerAvatar name={user.fullName} theme={user.avatarTheme} src={user.avatarUrl} />

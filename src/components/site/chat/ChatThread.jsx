@@ -18,7 +18,7 @@ const visible = () => typeof document === 'undefined' || document.visibilityStat
 // Chữ chỉ dành cho trình đọc màn hình.
 const SR_ONLY = { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' };
 
-export default function ChatThread({ conversation, onChanged, onBack, onExpired, focusOnOpen, live = false, syncKey = 0, syncSeq = null }) {
+export default function ChatThread({ conversation, onChanged, onBack, onExpired, focusOnOpen, focusComposer = false, live = false, syncKey = 0, syncSeq = null }) {
   const id = conversation.id;
   const [messages, setMessages] = useState([]);
   const [hasOlder, setHasOlder] = useState(false);
@@ -57,7 +57,10 @@ export default function ChatThread({ conversation, onChanged, onBack, onExpired,
 
   useEffect(() => { alive.current = true; return () => { alive.current = false; clearTimeout(retryRef.current); }; }, []);
   // Mở cuộc từ danh sách: đưa focus tới tên cuộc, để bàn phím và trình đọc màn hình bắt đầu từ khung chat.
-  useEffect(() => { if (focusOnOpen) headingRef.current?.focus(); }, [id]);
+  useEffect(() => {
+    if (focusComposer && inputRef.current && !inputRef.current.disabled) inputRef.current.focus();
+    else if (focusOnOpen) headingRef.current?.focus();
+  }, [id, focusComposer]);
 
   // Đếm ngược khi đang bị giới hạn gửi. Hết giờ thì bỏ câu báo 429 và mở lại nút Gửi.
   const coolingDown = cooldown > 0;

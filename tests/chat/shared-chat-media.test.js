@@ -80,6 +80,38 @@ test('Marketplace chat works for a seller without a public community profile', a
   assert.equal((await open(buyer, product)).status, 404, 'no entry from a cancelled listing');
 });
 
+test('notification receipts and unread chat are independent and point to the exact thread', async () => {
+  const sender = await member(), receiver = await member(), outsider = await member();
+  const first = await invite(sender, { handle: receiver.handle });
+  assert.equal(first.status, 201);
+  const id = first.body.conversation.id;
+  const notices = async as => (await request('/notifications', { as })).body.notifications.filter(item => item.key.startsWith('chat:'));
+  assert.deepEqual(await notices(outsider), []);
+  assert.deepEqual(await notices(sender), []);
+  const [pending] = await notices(receiver);
+  assert.equal(pending.title, 'Lời mời nhắn tin');
+  assert.equal(pending.href, '/messages?c=' + id);
+  assert.equal(pending.read, false);
+  assert.ok(!JSON.stringify(pending).includes(first.body.message.text));
+  const mark = await request('/notifications/read', { as: receiver, method: 'POST', body: { keys: [pending.key] } });
+  assert.equal(mark.status, 200);
+  assert.equal((await notices(receiver))[0].read, true);
+  assert.equal((await request('/chat/unread', { as: receiver })).body.count, 1);
+
+  assert.equal((await request('/chat/conversations/' + id + '/accept', { as: receiver, method: 'POST' })).status, 200);
+  await request('/chat/conversations/' + id + '/read', { as: receiver, method: 'POST', body: { upToSeq: 1 } });
+  assert.deepEqual(await notices(receiver), []);
+  const next = await request('/chat/conversations/' + id + '/messages', { as: sender, method: 'POST',
+    body: { text: 'Tin tiếp theo', clientMessageId: randomUUID() },
+  });
+  assert.equal(next.status, 201);
+  const [message] = await notices(receiver);
+  assert.equal(message.title, 'Tin nhắn mới');
+  assert.equal(message.href, pending.href);
+  assert.notEqual(message.key, pending.key);
+  assert.equal(message.read, false);
+});
+
 test('images are normalized, kept private for posts, and queued for deletion when removed', async t => {
   const { CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET } = process.env;
   Object.assign(process.env, {
