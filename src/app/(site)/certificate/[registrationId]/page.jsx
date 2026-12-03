@@ -2,7 +2,7 @@
 import { use, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { api } from '../../../../lib/clientApi';
-import { certificateState, DID_NOT_FINISH_LABELS } from '../../../../lib/certificate';
+import { certificateState, certificateTime, DID_NOT_FINISH_LABELS } from '../../../../lib/certificate';
 import { distanceNote, formatDate } from '../../../../lib/format';
 import '../../../../components/site/certificate.css';
 
@@ -55,10 +55,11 @@ export default function CertificatePage({ params }) {
   if (phase === 'blocked') return <div className="runner-shell certificate-message"><h1>Không xem được chứng nhận này</h1><p>Chứng nhận chỉ hiện với chủ vé. Hãy mở từ Vé của tôi trong trang tài khoản. Muốn kiểm tra thành tích của người khác, tra BIB trên trang kết quả công khai của giải.</p><Link className="button-dark" href="/account">Về Vé của tôi</Link></div>;
   if (phase === 'error') return <div className="runner-shell certificate-message"><h1>Chưa tải được chứng nhận</h1><p role="alert" className="notice notice-error">{state.message}</p><Link className="button-dark" href="/account">Về Vé của tôi</Link></div>;
   if (phase === 'DID_NOT_FINISH') return <div className="runner-shell certificate-message"><h1>Vé này không có chứng nhận hoàn thành</h1><p>Ban tổ chức giải {event?.name} ghi nhận vé {registration.bibNumber ? `BIB ${registration.bibNumber} ` : ''}là {DID_NOT_FINISH_LABELS[registration.finishResult.status]}. Nếu kết quả này chưa đúng, hãy liên hệ ban tổ chức để họ sửa lại.</p><Link className="button-dark" href="/account">Về Vé của tôi</Link></div>;
-  if (phase === 'NO_RESULT') return <div className="runner-shell certificate-message"><h1>Chưa có chứng nhận</h1><p>Vé {registration.bibNumber ? `BIB ${registration.bibNumber} ` : ''}của giải {event?.name} chưa có thời gian chip. Chứng nhận sẽ có sau khi ban tổ chức nhập kết quả.</p><Link className="button-dark" href="/account">Về Vé của tôi</Link></div>;
+  if (phase === 'NO_RESULT') return <div className="runner-shell certificate-message"><h1>Chưa có chứng nhận</h1><p>Vé {registration.bibNumber ? `BIB ${registration.bibNumber} ` : ''}của giải {event?.name} chưa có thời gian về đích. Chứng nhận sẽ có sau khi ban tổ chức nhập kết quả.</p><Link className="button-dark" href="/account">Về Vé của tôi</Link></div>;
   if (phase === 'UNAVAILABLE') return <div className="runner-shell certificate-message"><h1>Vé này không có chứng nhận</h1><p>Vé đã hủy, đang hoặc đã chuyển nhượng, hoặc giải đã hủy, nên không cấp chứng nhận hoàn thành.</p><Link className="button-dark" href="/account">Về Vé của tôi</Link></div>;
 
   const result = registration.finishResult;
+  const time = certificateTime(registration);
   const category = registration.categoryId;
   const place = [event?.location?.venue, event?.location?.city].filter(Boolean).join(', ');
   // Đường dẫn kết quả công khai để người xem bản in tự đối chiếu BIB (trang chỉ hiện khi đã tải xong, nên có window).
@@ -79,7 +80,7 @@ export default function CertificatePage({ params }) {
         <p className="certificate-when">{formatDate(event?.dateInfo?.raceDate)}{place ? ` · ${place}` : ''}</p>
       </div>
       <dl className="certificate-stats">
-        <Stat label="Thời gian chip" value={result.chipTime} />
+        <Stat label={time.label} value={time.value} />
         <Stat label="Hạng chung" value={result.overallRank} />
         <Stat label="Hạng cự ly" value={result.categoryRank} />
         <Stat label="Hạng giới tính" value={result.genderRank} />

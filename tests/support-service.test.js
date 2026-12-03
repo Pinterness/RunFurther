@@ -120,7 +120,11 @@ test('mọi truy vấn tác vụ lọc theo userId của token, có giới hạn
   assert.deepEqual(queries[6].filter, queries[5].filter);
   assert.deepEqual([queries[7].filter, queries[7].sort], [{ userId: 'token-user' }, { updatedAt: -1 }]);
   // Kết quả chạy: cùng điều kiện với trang kết quả công khai (listResults trong eventController); chỉ chọn thời gian.
-  assert.deepEqual(queries[8].filter, { userId: 'token-user', status: { $in: ['CONFIRMED', 'CHECKED_IN', 'KIT_COLLECTED'] }, 'finishResult.chipTime': { $regex: '^\\d{1,3}:[0-5]\\d:[0-5]\\d$' } });
+  assert.deepEqual(queries[8].filter, { userId: 'token-user', status: { $in: ['CONFIRMED', 'CHECKED_IN', 'KIT_COLLECTED'] },
+    'finishResult.status': { $nin: ['DNF', 'DNS'] }, $or: [
+      { 'finishResult.chipTime': { $regex: '^\\d{1,3}:[0-5]\\d:[0-5]\\d$' } },
+      { 'finishResult.gunTime': { $regex: '^\\d{1,3}:[0-5]\\d:[0-5]\\d$' } },
+    ] });
   assert.equal(queries[8].select, 'eventId categoryId finishResult.chipTime finishResult.gunTime');
   // RunPoints: chỉ đọc số điểm, không đọc lịch sử tích và dùng điểm.
   assert.deepEqual([queries[9].filter, queries[9].select], [{ userId: 'token-user' }, 'balance']);
