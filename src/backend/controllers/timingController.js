@@ -15,7 +15,10 @@ function editFinish(undo) {
     try { const { status, body } = await finish.editFinish(req, undo); res.set('Cache-Control', 'no-store').status(status).json(body); } catch (error) { next(error); }
   };
 }
+async function unassignBib(req, res, next) {
+  try { const { status, body } = await finish.unassignBib(req); res.set('Cache-Control', 'no-store').status(status).json(body); } catch (error) { next(error); }
+}
 async function listFinishes(req, res, next) {
   try { res.set('Cache-Control', 'no-store').json(await finish.listFinishes(req)); } catch (error) { next(error); }
 }
-module.exports = { saveStart, listStarts, saveFinish, listFinishes, assignBib: editFinish(false), undoFinish: editFinish(true) };
+module.exports = { saveStart, listStarts, saveFinish, listFinishes, assignBib: editFinish(false), unassignBib, undoFinish: editFinish(true) };

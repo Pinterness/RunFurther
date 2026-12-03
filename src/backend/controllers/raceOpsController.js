@@ -1,13 +1,28 @@
 const StationReport = require('../models/StationReport');
 const Station = require('../models/Station');
 const Registration = require('../models/Registration');
+const EventAccount = require('../models/EventAccount');
+const User = require('../models/User');
 const { assert } = require('../lib/errors');
-const { UUID } = require('../lib/raceOpsFields');
+const { UUID, validReportPayload, validReportOccurredAt } = require('../lib/raceOpsFields');
 const { raceOpsContext } = require('../services/raceOpsPolicy');
 const { raceOpsFeed } = require('../services/raceOpsFeed');
 const { stats } = require('../services/raceOpsStats');
 const { confirmDnf } = require('../services/raceOpsDnf');
 function objectId(value, name) { assert(typeof value === 'string' && /^[a-f\d]{24}$/i.test(value), 400, name + ' không hợp lệ.', 'RACE_OPS_INVALID'); return value; }
+async function presentReports(reports) {
+  const values = reports.map(report => report.toObject ? report.toObject() : report);
+  const ids = [...new Set(values.flatMap(value => [value.acknowledgedBy, value.closedBy]).filter(Boolean).map(String))];
+  const accounts = ids.length ? await EventAccount.find({ eventId: values[0].eventId, _id: { $in: ids } }).select('employeeName userId').lean() : [];
+  const userIds = [...new Set(accounts.map(account => account.userId).filter(Boolean).map(String))];
+  const users = userIds.length ? await User.find({ _id: { $in: userIds } }).select('fullName').lean() : [];
+  const userNames = new Map(users.map(user => [String(user._id), user.fullName]));
+  const names = new Map(accounts.map(account => [String(account._id), userNames.get(String(account.userId)) || account.employeeName || null]));
+  // Báo cáo trước khi có giờ bấm vẫn phải có mốc để các máy chọn đúng vị trí xe chốt cuối.
+  return values.map(value => ({ ...value, occurredAt: value.occurredAt || value.createdAt,
+    acknowledgedByName: names.get(String(value.acknowledgedBy)) || null, closedByName: names.get(String(value.closedBy)) || null }));
+}
+async function presentReport(report) { return (await presentReports([report]))[0]; }
 async function createReport(req, res, next) {
   try {
     const { actor } = await raceOpsContext(req, 'REPORT_CREATE');
@@ -18,8 +33,12 @@ async function createReport(req, res, next) {
     const previous = await StationReport.findOne({ eventId: req.params.eventId, clientId }).lean();
     if (previous) {
       assert(String(previous.accountId) === String(actor._id), 409, 'Mã gửi lại đã được dùng bởi tài khoản khác.', 'REPORT_CLIENT_ID_CONFLICT');
-      return res.status(200).json({ report: previous });
+      return res.status(200).json({ report: await presentReport(previous) });
     }
+    assert(validReportPayload(payload === undefined ? {} : payload), 400, 'Nội dung báo cáo phải là object, chuỗi tối đa 2000 ký tự và JSON tối đa 4096 byte.', 'RACE_OPS_INVALID');
+    const createdAt = new Date();
+    assert(req.body.occurredAt === undefined || validReportOccurredAt(req.body.occurredAt, createdAt), 400, 'Giờ báo cáo phải là ISO hợp lệ trong 72 giờ qua, không vượt giờ máy chủ quá hai phút.', 'RACE_OPS_INVALID');
+    const occurredAt = req.body.occurredAt === undefined ? createdAt : new Date(req.body.occurredAt);
     assert(actor.assignment?.stationId, 409, 'Phân công chưa có trạm hợp lệ. Liên hệ ban tổ chức.', 'STATION_REQUIRED');
     const station = await Station.findOne({ _id: actor.assignment?.stationId, eventId: req.params.eventId, kind: actor.accountType }).lean();
     assert(station, 409, 'Phân công chưa có trạm hợp lệ. Liên hệ ban tổ chức.', 'STATION_REQUIRED');
@@ -32,21 +51,21 @@ async function createReport(req, res, next) {
     let report;
     try {
       report = await StationReport.create({ eventId: req.params.eventId, accountId: actor._id, role: actor.accountType, stationId: station._id,
-        kind, severity, payload, bibNumber, registrationId, clientId });
+        kind, severity, payload, bibNumber, registrationId, clientId, occurredAt, createdAt });
     } catch (error) {
       if (error.code !== 11000 || !error.keyPattern?.clientId) throw error;
       report = await StationReport.findOne({ eventId: req.params.eventId, clientId }).lean();
       assert(report && String(report.accountId) === String(actor._id), 409, 'Mã gửi lại đã được dùng bởi tài khoản khác.', 'REPORT_CLIENT_ID_CONFLICT');
-      return res.status(200).json({ report });
+      return res.status(200).json({ report: await presentReport(report) });
     }
-    res.status(201).json({ report });
+    res.status(201).json({ report: await presentReport(report) });
   } catch (error) { next(error); }
 }
 async function listReports(req, res, next) {
   try {
     await raceOpsContext(req, 'REPORT_READ');
     const { rows: reports, ...cursor } = await raceOpsFeed(StationReport, { eventId: req.params.eventId }, req.query);
-    res.set('Cache-Control', 'no-store').json({ reports, ...cursor });
+    res.set('Cache-Control', 'no-store').json({ reports: await presentReports(reports), ...cursor });
   } catch (error) { next(error); }
 }
 function manageReport(close) {
@@ -60,7 +79,7 @@ function manageReport(close) {
         : { status: 'ACKNOWLEDGED', acknowledgedBy: actor._id, acknowledgedAt: new Date() } }, { new: true, runValidators: true });
       const current = report || await StationReport.findOne(filter).lean();
       assert(current, 404, 'Không tìm thấy báo cáo trong giải này.');
-      res.json({ report: current });
+      res.json({ report: await presentReport(current) });
     } catch (error) { next(error); }
   };
 }

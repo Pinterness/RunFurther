@@ -73,6 +73,22 @@ async function currentLog(req, data, session) {
   }
   return log;
 }
+async function restoreRegistration(log, clientId, accountId, session) {
+  if (!log.registrationId) return null;
+  const eventId = log.eventId;
+  let reg = await Registration.findOne({ _id: log.registrationId, eventId }).select(privateRegistration).session(session).lean();
+  if (!reg || !ELIGIBLE.includes(reg.status) || String(reg.finishLogId) !== String(log._id) || reg.finishRevision !== log.resultRevision || !isDeepStrictEqual(reg.finishResult, resultFor(log))) await conflict('FINISH_CHANGED', reg, session);
+  reg = await writeRegistration(reg, log.previousResult, log.previousFinishLogId, session);
+  if (log.previousFinishLogId) {
+    const restored = await FinishLog.findOne({ _id: log.previousFinishLogId, eventId, supersededBy: log._id, undoneAt: null }).select(privateLog).session(session);
+    assert(restored, 409, 'Kết quả trước đó đã thay đổi.', 'FINISH_CHANGED');
+    const oldBefore = snapshot(restored, log.previousResult);
+    restored.supersededBy = null; restored.revision += 1; restored.resultRevision = reg.finishRevision;
+    history(restored, 'RESTORE', clientId, accountId, oldBefore, snapshot(restored, log.previousResult));
+    await restored.save({ session });
+  }
+  return reg;
+}
 async function saveFinish(req) {
   const overwrite = req.body.overwrite === undefined ? false : req.body.overwrite;
   fields.invalid(typeof overwrite === 'boolean', 'Ghi đè phải là true hoặc false.');
@@ -148,19 +164,7 @@ async function editFinish(req, undo = false) {
       log.bibNumber = data.bibNumber; log.registrationId = reg._id; log.resultRevision = reg.finishRevision;
     } else {
       assert(Date.now() <= +log.receivedAt + 60000, 409, 'Đã quá 60 giây kể từ khi máy chủ nhận lần về đích.', 'UNDO_EXPIRED');
-      if (log.registrationId) {
-        reg = await Registration.findOne({ _id: log.registrationId, eventId }).select(privateRegistration).session(session).lean();
-        if (!reg || !ELIGIBLE.includes(reg.status) || String(reg.finishLogId) !== String(log._id) || reg.finishRevision !== log.resultRevision || !isDeepStrictEqual(reg.finishResult, resultFor(log))) await conflict('FINISH_CHANGED', reg, session);
-        reg = await writeRegistration(reg, log.previousResult, log.previousFinishLogId, session);
-        if (log.previousFinishLogId) {
-          const restored = await FinishLog.findOne({ _id: log.previousFinishLogId, eventId, supersededBy: log._id, undoneAt: null }).select(privateLog).session(session);
-          assert(restored, 409, 'Kết quả trước đó đã thay đổi.', 'FINISH_CHANGED');
-          const oldBefore = snapshot(restored, log.previousResult);
-          restored.supersededBy = null; restored.revision += 1; restored.resultRevision = reg.finishRevision;
-          history(restored, 'RESTORE', clientId, actor._id, oldBefore, snapshot(restored, log.previousResult));
-          await restored.save({ session });
-        }
-      }
+      reg = await restoreRegistration(log, clientId, actor._id, session);
       log.undoneAt = new Date(); log.undoneBy = actor._id;
     }
     log.revision += 1;
@@ -169,9 +173,30 @@ async function editFinish(req, undo = false) {
     return { status: 200, body: { finishLog: publicLog(log), registration: publicRegistration(reg) } };
   });
 }
+async function unassignBib(req) {
+  const { actor } = await raceOpsContext(req, 'FINISH_EDIT'), eventId = req.params.eventId;
+  const data = { finishId: fields.objectId(req.params.finishId, 'Mã lần về đích'), expectedRevision: req.body.expectedRevision };
+  fields.invalid(Number.isSafeInteger(data.expectedRevision) && data.expectedRevision >= 1, 'Revision phải là số nguyên từ 1.');
+  fields.invalid(typeof req.body.reason === 'string' && req.body.reason.trim().length >= 1 && req.body.reason.trim().length <= 500, 'Lý do gỡ BIB phải từ 1 đến 500 ký tự.');
+  data.reason = req.body.reason.trim();
+  const clientId = fields.clientId(req.body.clientId);
+  return timingCommand({ eventId, accountId: actor._id, clientId, action: 'UNASSIGN_BIB', target: data.finishId, payload: data }, async session => {
+    await raceOpsContext(req, 'FINISH_EDIT', session);
+    const log = await currentLog(req, data, session);
+    assert(log.registrationId && log.bibNumber, 409, 'Lần về đích chưa được gán BIB.', 'FINISH_NOT_ASSIGNED');
+    const before = snapshot(log, resultFor(log));
+    await restoreRegistration(log, clientId, actor._id, session);
+    log.bibNumber = null; log.registrationId = null;
+    log.previousResult = null; log.previousFinishLogId = null; log.resultRevision = null;
+    log.revision += 1;
+    history(log, 'unassign', clientId, actor._id, before, snapshot(log), data.reason);
+    await log.save({ session });
+    return { status: 200, body: { finishLog: publicLog(log), registration: null } };
+  });
+}
 async function listFinishes(req) {
   await raceOpsContext(req, 'FINISH_READ'); fields.queryKeys(req.query, ['since', 'afterId']);
   const { rows, ...cursor } = await raceOpsFeed(FinishLog, { eventId: req.params.eventId }, req.query);
   return { finishLogs: rows.map(publicLog), ...cursor };
 }
-module.exports = { saveFinish, editFinish, listFinishes };
+module.exports = { saveFinish, editFinish, unassignBib, listFinishes };

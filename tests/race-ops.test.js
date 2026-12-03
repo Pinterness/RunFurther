@@ -259,6 +259,124 @@ describe('Task 3 · API báo cáo và quyền ngày đua', () => {
     assert.equal((await sendReport(f, who)).status, 401);
     assert.equal(await (await reportModel()).countDocuments({ eventId: f.event._id }), 0);
   });
+  it('B2 · báo cáo sai kiểu hoặc quá giới hạn bị từ chối trước khi lưu', async () => {
+    const f = await race(), who = await actor(f);
+    for (const payload of [{ reason: { text: 'Cần nước' } }, { message: 42 }, { reason: 'a'.repeat(90000) },
+      { detail: { text: 'a'.repeat(2001) } }, { items: ['a'.repeat(2001)] }, { reason: 'ế'.repeat(1400) },
+      { first: 'a'.repeat(2000), second: 'b'.repeat(2000), third: 'c'.repeat(2000) }, [], null, 'ghi chú']) {
+      const response = await sendReport(f, who, { payload });
+      assert.equal(response.status, 400, 'Payload không hợp lệ vẫn được lưu');
+      assert.equal(response.body.code, 'RACE_OPS_INVALID');
+    }
+    assert.equal(await (await reportModel()).countDocuments({ eventId: f.event._id }), 0);
+  });
+  it('B2 · nhận nội dung trạm hợp lệ tới đúng 4096 byte và giới hạn cả chuỗi lồng nhau', async () => {
+    const f = await race(), who = await actor(f);
+    const boundary = { reason: 'a'.repeat(2000), message: 'b'.repeat(2000), extra: '' };
+    boundary.extra = 'c'.repeat(4096 - Buffer.byteLength(JSON.stringify(boundary), 'utf8'));
+    assert.equal(Buffer.byteLength(JSON.stringify(boundary), 'utf8'), 4096);
+    for (const payload of [{ reason: 'Xe chốt cuối đã qua' }, { message: 'Đã nhận ca' },
+      { detail: { km: 21, checked: true, notes: ['Cần thêm nước', null] } }, { reason: 'ế'.repeat(1300) }, boundary]) {
+      const sent = await sendReport(f, who, { payload });
+      assert.equal(sent.status, 201, JSON.stringify(sent.body)); assert.deepEqual(sent.body.report.payload, payload);
+    }
+    const tooLarge = await sendReport(f, who, { payload: { ...boundary, extra: boundary.extra + 'c' } });
+    assert.equal(tooLarge.status, 400, 'Payload 4097 byte vẫn được lưu'); assert.equal(tooLarge.body.code, 'RACE_OPS_INVALID');
+  });
+  it('B2 · không lưu chuỗi báo cáo 90.000 ký tự', async () => {
+    const f = await race(), who = await actor(f);
+    const response = await sendReport(f, who, { payload: { reason: 'a'.repeat(90000) } });
+    assert.equal(response.status, 400, 'Chuỗi 90.000 ký tự vẫn được lưu'); assert.equal(response.body.code, 'RACE_OPS_INVALID');
+  });
+  it('B4 · giữ giờ bấm báo cáo qua tạo, gửi lại, danh sách, nhận và đóng', async () => {
+    const f = await race(), who = await actor(f), manager = await actor(f, 'STAFF_MANAGER');
+    const occurredAt = new Date(Date.now() - 3600000).toISOString(), clientId = randomUUID();
+    const sent = await sendReport(f, who, { occurredAt, clientId });
+    assert.equal(sent.status, 201); assert.equal(sent.body.report.occurredAt, occurredAt, 'Phản hồi chưa giữ giờ bấm báo cáo');
+    const id = sent.body.report._id;
+    assert.equal((await (await reportModel()).findById(id).lean()).occurredAt.toISOString(), occurredAt);
+    const replay = await sendReport(f, who, { occurredAt, clientId });
+    assert.equal(replay.status, 200); assert.equal(replay.body.report.occurredAt, occurredAt);
+    const feed = await request(f.staff + '/reports', { headers: manager.headers });
+    assert.equal(feed.status, 200); assert.equal(feed.body.reports.find(row => row._id === id).occurredAt, occurredAt);
+    for (const action of ['ack', 'close']) {
+      const changed = await request(f.staff + '/reports/' + id + '/' + action, { method: 'POST', headers: manager.headers });
+      assert.equal(changed.status, 200); assert.equal(changed.body.report.occurredAt, occurredAt);
+    }
+  });
+  it('B4 · bỏ giờ bấm thì lưu đúng createdAt; báo cáo cũ thiếu trường vẫn trả giờ dự phòng', async () => {
+    const f = await race(), who = await actor(f), clientId = randomUUID();
+    const sent = await sendReport(f, who, { clientId }), report = sent.body.report;
+    assert.equal(sent.status, 201); assert.equal(report.occurredAt, report.createdAt, 'Báo cáo chưa mặc định giờ bấm bằng giờ tạo');
+    const Model = await reportModel(), stored = await Model.findById(report._id).lean();
+    assert.equal(stored.occurredAt.toISOString(), report.createdAt);
+    await Model.collection.updateOne({ _id: stored._id }, { $unset: { occurredAt: '' } });
+    const replay = await sendReport(f, who, { clientId });
+    assert.equal(replay.body.report.occurredAt, report.createdAt);
+    const feed = await request(f.staff + '/reports', { as: f.owner });
+    assert.equal(feed.body.reports.find(row => row._id === report._id).occurredAt, report.createdAt);
+    for (const action of ['ack', 'close']) {
+      const changed = await request(f.staff + '/reports/' + report._id + '/' + action, { method: 'POST', as: f.owner });
+      assert.equal(changed.status, 200); assert.equal(changed.body.report.occurredAt, report.createdAt);
+    }
+  });
+  it('B4 · chỉ nhận giờ báo cáo ISO có thật trong 72 giờ qua tới hai phút sắp tới', async () => {
+    const f = await race(), who = await actor(f);
+    for (const occurredAt of [null, 123, {}, 'khong-phai-ngay', '2026-02-30T00:00:00.000Z', '2026-12-03',
+      new Date(Date.now() + 121000).toISOString(), new Date(Date.now() - 72 * 3600000 - 5000).toISOString()]) {
+      const response = await sendReport(f, who, { occurredAt });
+      assert.equal(response.status, 400, 'Giờ báo cáo không hợp lệ vẫn được nhận'); assert.equal(response.body.code, 'RACE_OPS_INVALID');
+    }
+    assert.equal(await (await reportModel()).countDocuments({ eventId: f.event._id }), 0);
+    for (const occurredAt of [new Date(Date.now() + 119000).toISOString(), new Date(Date.now() - 72 * 3600000 + 5000).toISOString(), new Date().toISOString().replace('Z', '+00:00')]) {
+      const response = await sendReport(f, who, { occurredAt });
+      assert.equal(response.status, 201, JSON.stringify(response.body)); assert.equal(response.body.report.occurredAt, new Date(occurredAt).toISOString());
+    }
+  });
+  it('B5 · báo cáo trả tên người nhận và đóng qua tạo, gửi lại và danh sách', async () => {
+    const f = await race(), who = await actor(f), manager = await actor(f, 'STAFF_MANAGER'), clientId = randomUUID();
+    const sent = await sendReport(f, who, { clientId }), report = sent.body.report;
+    assert.equal(sent.status, 201); assert.equal(report.acknowledgedByName, null, 'Phản hồi thiếu tên người nhận báo cáo'); assert.equal(report.closedByName, null);
+    const ack = await request(f.staff + '/reports/' + report._id + '/ack', { method: 'POST', headers: manager.headers });
+    assert.equal(ack.status, 200); assert.equal(ack.body.report.acknowledgedByName, manager.account.employeeName); assert.equal(ack.body.report.closedByName, null);
+    assert.equal(ack.body.report.acknowledgedBy, String(manager.account._id)); assert.ok(ack.body.report.acknowledgedAt);
+    const closed = await request(f.staff + '/reports/' + report._id + '/close', { method: 'POST', as: f.owner });
+    assert.equal(closed.status, 200); assert.equal(closed.body.report.acknowledgedByName, manager.account.employeeName); assert.equal(closed.body.report.closedByName, f.owner.fullName); assert.ok(closed.body.report.closedAt);
+    const again = await request(f.staff + '/reports/' + report._id + '/ack', { method: 'POST', as: f.owner });
+    assert.deepEqual(again.body.report, closed.body.report);
+    const replay = await sendReport(f, who, { clientId });
+    assert.equal(replay.status, 200); assert.deepEqual(replay.body.report, closed.body.report);
+    const feed = await request(f.staff + '/reports', { as: f.owner });
+    assert.deepEqual(feed.body.reports.find(row => row._id === report._id), closed.body.report);
+    for (const value of [ack.body, closed.body, replay.body, feed.body]) {
+      const json = JSON.stringify(value);
+      assert.ok(!json.includes(f.owner.email)); assert.ok(!json.includes(manager.account.loginCode));
+      assert.equal(Object.hasOwn(value.report || value.reports[0], 'email'), false); assert.equal(Object.hasOwn(value.report || value.reports[0], 'phone'), false);
+    }
+  });
+  it('B5 · nhân sự gắn tài khoản cá nhân hiện fullName và không lộ thông tin liên hệ', async () => {
+    const f = await race(), who = await actor(f), manager = await actor(f, 'STAFF_MANAGER'), user = await createUser({ fullName: 'Lê Điều Hành' });
+    await EventAccount.updateOne({ _id: manager.account._id }, { userId: user.id });
+    await require('../src/backend/models/User').collection.updateOne({ _id: new mongoose.Types.ObjectId(user.id) }, { $set: { phone: '0912345678' } });
+    const sent = await sendReport(f, who), id = sent.body.report._id;
+    for (const action of ['ack', 'close']) {
+      const response = await request(f.staff + '/reports/' + id + '/' + action, { method: 'POST', as: user });
+      assert.equal(response.status, 200); assert.equal(response.body.report[action === 'ack' ? 'acknowledgedByName' : 'closedByName'], user.fullName, 'Chưa hiện tên tài khoản cá nhân');
+      assert.ok(!JSON.stringify(response.body).includes(user.email)); assert.ok(!JSON.stringify(response.body).includes('0912345678'));
+    }
+  });
+  it('B5 · báo cáo không mất khi người xử lý bị xóa và không lấy tên người của giải khác', async () => {
+    const f = await race(), other = await race(), who = await actor(f), manager = await actor(f, 'STAFF_MANAGER'), foreign = await actor(other, 'STAFF_MANAGER');
+    const sent = await sendReport(f, who), id = sent.body.report._id;
+    assert.equal((await request(f.staff + '/reports/' + id + '/ack', { method: 'POST', headers: manager.headers })).status, 200);
+    await EventAccount.deleteOne({ _id: manager.account._id });
+    let feed = await request(f.staff + '/reports', { as: f.owner });
+    assert.equal(feed.status, 200); assert.equal(feed.body.reports[0].acknowledgedByName, null, 'Tên người nhận đã xóa chưa có giá trị dự phòng');
+    await (await reportModel()).collection.updateOne({ _id: new mongoose.Types.ObjectId(id) }, { $set: { acknowledgedBy: foreign.account._id, closedBy: new mongoose.Types.ObjectId() } });
+    feed = await request(f.staff + '/reports', { as: f.owner });
+    assert.equal(feed.body.reports[0].acknowledgedByName, null); assert.equal(feed.body.reports[0].closedByName, null);
+    assert.ok(!JSON.stringify(feed.body).includes(foreign.account.employeeName));
+  });
   it('UUID đã thuộc người trực khác không làm lộ bản ghi cũ', async () => {
     const f = await race(), first = await actor(f), second = await actor(f), clientId = randomUUID();
     assert.equal((await sendReport(f, first, { clientId })).status, 201);
@@ -296,9 +414,9 @@ describe('Task 3 · API báo cáo và quyền ngày đua', () => {
     }
     assert.equal(await (await reportModel()).countDocuments({ eventId: f.event._id }), 310);
   });
-  it('một tài khoản vượt 30 yêu cầu nhận 429 và Retry-After; tài khoản khác vẫn gửi được', async () => {
+  it('một tài khoản gửi đủ 60 báo cáo mỗi phút; vượt trần có Retry-After và tài khoản khác vẫn gửi được', async () => {
     const f = await race(), first = await actor(f), second = await actor(f);
-    for (let i = 0; i < 30; i++) assert.equal((await sendReport(f, first)).status, 201);
+    for (let i = 0; i < 60; i++) assert.equal((await sendReport(f, first)).status, 201, 'Báo cáo thứ ' + (i + 1));
     const response = await fetch(harness.baseUrl() + f.staff + '/reports', { method: 'POST', headers: { ...first.headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ clientId: randomUUID(), kind: 'NOTE' }) });
     assert.equal(response.status, 429); assert.match(response.headers.get('retry-after'), /^\d+$/);
     assert.equal((await sendReport(f, second)).status, 201);
@@ -407,6 +525,12 @@ describe('Task 2 · Lưu báo cáo trạm', () => {
       await assert.rejects(Model.create(reportData({ [key]: value })), error => Boolean(error.errors?.[key]));
     }
     for (const kind of ['URGENT', 'SUPPLY', 'INCIDENT', 'NOTE', 'DNF_PENDING', 'SWEEP']) await Model.create(reportData({ kind }));
+  });
+  it('B2 · model cũng chặn payload sai kiểu, chuỗi dài và JSON quá 4096 byte', async () => {
+    const Model = await reportModel();
+    for (const payload of [{ reason: {} }, { message: null }, { nested: ['a'.repeat(2001)] }, { reason: 'ế'.repeat(1400) }, null, new Date()]) {
+      await assert.rejects(Model.create(reportData({ payload })), error => Boolean(error.errors?.payload), 'Model vẫn lưu payload không hợp lệ');
+    }
   });
   it('lưu được BIB, mã vé và người/giờ đã nhận; có index cho hàng báo cáo đang mở', async () => {
     const Model = await reportModel(), acknowledgedBy = new mongoose.Types.ObjectId(), acknowledgedAt = new Date();

@@ -255,6 +255,120 @@ describe('Task 6 · Ghi đích, ghép BIB và sửa kết quả', () => {
     const missing = await edit(f, log, 'assign-bib', { bibNumber: 'KHONG-CO' });
     assert.equal(missing.status, 404); assert.equal(missing.body.code, 'BIB_NOT_FOUND');
   });
+  it('B3 · gỡ BIB sau 60 giây xóa kết quả người sai, giữ giờ và gán lại đúng người', async () => {
+    const f = await race(), wrong = await ticket(f), right = await ticket(f), who = await actor(f); await start(f);
+    const tapped = (await finish(f, {}, who)).body.finishLog;
+    const assigned = await edit(f, tapped, 'assign-bib', { bibNumber: wrong.bibNumber }, who), log = assigned.body.finishLog;
+    assert.equal(assigned.status, 200);
+    await mongoose.connection.collection('finishlogs').updateOne({ _id: new mongoose.Types.ObjectId(log._id) }, { $set: { receivedAt: new Date(Date.now() - 61000) } });
+    const expired = await edit(f, log, 'undo', {}, who);
+    assert.equal(expired.status, 409); assert.equal(expired.body.code, 'UNDO_EXPIRED');
+    const before = await request('/events/' + f.event.slug + '/results');
+    assert.deepEqual(before.body.results.map(row => [row.bibNumber, row.rank]), [[wrong.bibNumber, 1]]);
+    const clientId = randomUUID(), command = { clientId, reason: '  Đọc nhầm số áo  ' };
+    const removed = await edit(f, log, 'unassign-bib', command, who);
+    assert.equal(removed.status, 200, 'Không gỡ được BIB sau 60 giây');
+    const free = removed.body.finishLog;
+    assert.equal(free.bibNumber, null); assert.equal(free.registrationId, null); assert.equal(removed.body.registration, null);
+    assert.equal(free.seq, log.seq); assert.equal(free.tappedAt, log.tappedAt); assert.equal(free.gunTime, log.gunTime); assert.equal(free.gunTimeSec, log.gunTimeSec);
+    assert.equal(free.undoneAt, null); assert.equal(free.supersededBy, null); assert.equal(free.revision, log.revision + 1);
+    const entry = free.history.at(-1);
+    assert.equal(entry.action, 'unassign'); assert.equal(entry.clientId, clientId); assert.equal(entry.accountId, String(who.account._id)); assert.ok(entry.at);
+    assert.equal(entry.reason, 'Đọc nhầm số áo'); assert.equal(entry.before.bibNumber, wrong.bibNumber); assert.equal(entry.after.bibNumber, null); assert.equal(entry.after.registrationId, null);
+    assert.equal(await resultOf(wrong), null);
+    assert.deepEqual((await request('/events/' + f.event.slug + '/results')).body.results, []);
+    const corrected = await edit(f, free, 'assign-bib', { bibNumber: right.bibNumber }, who);
+    assert.equal(corrected.status, 200, JSON.stringify(corrected.body)); assert.equal(corrected.body.finishLog.bibNumber, right.bibNumber);
+    const after = await request('/events/' + f.event.slug + '/results');
+    assert.deepEqual(after.body.results.map(row => [row.bibNumber, row.rank]), [[right.bibNumber, 1]]);
+    const replay = await edit(f, log, 'unassign-bib', command, who);
+    assert.equal(replay.status, 200); assert.deepEqual(replay.body, removed.body);
+    assert.equal((await storedLog(log._id)).history.filter(row => row.action === 'unassign').length, 1);
+    assert.equal((await resultOf(right)).status, 'FINISHED');
+    const listed = (await request(f.path + '/finish', { headers: who.headers })).body.finishLogs.find(row => row._id === log._id);
+    assert.equal(listed.bibNumber, right.bibNumber);
+  });
+  it('B3 · gỡ BIB khôi phục kết quả nhập tay và log trước, gán lại không khôi phục nhầm người cũ', async () => {
+    const f = await race(); await start(f);
+    for (const previous of [{ chipTime: '0:58:00', gunTime: '0:59:00', overallRank: 3 }, { status: 'DNF' }]) {
+      const reg = await ticket(f, { finishResult: previous });
+      const overwritten = await finish(f, { bibNumber: reg.bibNumber, overwrite: true, expectedFinishLogId: null, reason: 'Đối chiếu BIB' });
+      const removed = await edit(f, overwritten.body.finishLog, 'unassign-bib', { reason: 'Gán nhầm người' });
+      assert.equal(removed.status, 200, JSON.stringify(removed.body)); assert.deepEqual(await resultOf(reg), previous);
+    }
+    const wrong = await ticket(f), right = await ticket(f);
+    const first = await finish(f, { bibNumber: wrong.bibNumber });
+    const second = await finish(f, { bibNumber: wrong.bibNumber, overwrite: true, expectedFinishLogId: first.body.finishLog._id, reason: 'Đối chiếu lượt đích' });
+    const removed = await edit(f, second.body.finishLog, 'unassign-bib', { reason: 'Lượt này của người khác' });
+    assert.equal(removed.status, 200, JSON.stringify(removed.body)); assert.deepEqual(await resultOf(wrong), first.body.registration.finishResult);
+    const restored = await storedLog(first.body.finishLog._id);
+    assert.equal(restored.supersededBy, null); assert.equal(restored.history.at(-1).action, 'RESTORE');
+    const corrected = await edit(f, removed.body.finishLog, 'assign-bib', { bibNumber: right.bibNumber });
+    assert.equal(corrected.status, 200);
+    assert.equal((await edit(f, corrected.body.finishLog, 'undo')).status, 200);
+    assert.equal(await resultOf(right), null); assert.deepEqual(await resultOf(wrong), first.body.registration.finishResult);
+    assert.equal((await edit(f, restored, 'undo')).status, 200); assert.equal(await resultOf(wrong), null);
+  });
+  it('B3 · gỡ BIB kiểm lý do, revision, log hiện hành, phạm vi giải và vai trò', async () => {
+    const f = await race(), other = await race(), reg = await ticket(f), who = await actor(f), manager = await actor(f, 'STAFF_MANAGER'); await start(f);
+    const log = (await finish(f, { bibNumber: reg.bibNumber }, who)).body.finishLog;
+    for (const change of [{ reason: undefined }, { reason: null }, { reason: {} }, { reason: '   ' }, { reason: 'a'.repeat(501) }, { expectedRevision: undefined }, { expectedRevision: '1' }, { expectedRevision: 0 }, { clientId: 'sai' }]) {
+      const response = await edit(f, log, 'unassign-bib', { reason: 'Nhầm BIB', ...change }, who);
+      assert.equal(response.status, 400, 'Lệnh gỡ BIB không hợp lệ chưa bị chặn'); assert.equal(response.body.code, 'RACE_OPS_INVALID');
+    }
+    const stale = await edit(f, log, 'unassign-bib', { reason: 'Nhầm BIB', expectedRevision: log.revision + 1 }, who);
+    assert.equal(stale.status, 409); assert.equal(stale.body.code, 'FINISH_CHANGED');
+    for (const target of [log, { ...log, _id: new mongoose.Types.ObjectId().toString() }]) {
+      const missing = await edit(other, target, 'unassign-bib', { reason: 'Nhầm BIB' });
+      assert.equal(missing.status, 404); assert.equal(missing.body.code, 'FINISH_NOT_FOUND');
+    }
+    const denied = await edit(f, log, 'unassign-bib', { reason: 'Nhầm BIB' }, manager);
+    assert.equal(denied.status, 403);
+    const free = (await finish(f, {}, who)).body.finishLog;
+    const notAssigned = await edit(f, free, 'unassign-bib', { reason: 'Nhầm BIB' }, who);
+    assert.equal(notAssigned.status, 409); assert.equal(notAssigned.body.code, 'FINISH_NOT_ASSIGNED');
+    const undone = await edit(f, free, 'undo', {}, who);
+    const inactive = await edit(f, undone.body.finishLog, 'unassign-bib', { reason: 'Nhầm BIB' }, who);
+    assert.equal(inactive.status, 409); assert.equal(inactive.body.code, 'FINISH_CHANGED');
+    const replaced = await finish(f, { bibNumber: reg.bibNumber, overwrite: true, expectedFinishLogId: log._id, reason: 'Đối chiếu' }, who);
+    const superseded = await edit(f, await storedLog(log._id), 'unassign-bib', { reason: 'Nhầm BIB' }, who);
+    assert.equal(superseded.status, 409); assert.equal(superseded.body.code, 'FINISH_CHANGED');
+    assert.equal((await resultOf(reg)).gunTime, replaced.body.finishLog.gunTime);
+  });
+  it('B3 · gỡ BIB không xóa kết quả đã được máy khác sửa kể cả cùng nội dung', async () => {
+    const f = await race(); await start(f);
+    for (const same of [false, true]) {
+      const reg = await ticket(f), sent = await finish(f, { bibNumber: reg.bibNumber }), log = sent.body.finishLog;
+      const gunTime = same ? log.gunTime : '0:55:00';
+      const changed = await request('/admin/events/' + f.event._id + '/registrations/' + reg._id + '/result', { method: 'PUT', as: f.owner, body: { gunTime } });
+      assert.equal(changed.status, 200);
+      const removed = await edit(f, log, 'unassign-bib', { reason: 'Nhầm BIB' });
+      assert.equal(removed.status, 409); assert.equal(removed.body.code, 'FINISH_CHANGED');
+      assert.deepEqual(await resultOf(reg), { status: 'FINISHED', gunTime }); assert.equal((await storedLog(log._id)).bibNumber, reg.bibNumber);
+    }
+  });
+  it('B3 · gỡ BIB đồng thời chỉ lưu một lần và hai máy sửa cùng log chỉ một máy thắng', async () => {
+    const f = await race(), reg = await ticket(f); await start(f);
+    const log = (await finish(f, { bibNumber: reg.bibNumber })).body.finishLog, clientId = randomUUID();
+    const sent = await Promise.all(Array.from({ length: 3 }, () => edit(f, log, 'unassign-bib', { clientId, reason: 'Nhầm BIB' })));
+    assert.deepEqual(sent.map(row => row.status), [200, 200, 200]); sent.forEach(row => assert.deepEqual(row.body, sent[0].body));
+    assert.equal((await storedLog(log._id)).history.filter(row => row.action === 'unassign').length, 1);
+    const assigned = await edit(f, sent[0].body.finishLog, 'assign-bib', { bibNumber: reg.bibNumber });
+    const raced = await Promise.all(Array.from({ length: 2 }, () => edit(f, assigned.body.finishLog, 'unassign-bib', { reason: 'Nhầm BIB' })));
+    assert.deepEqual(raced.map(row => row.status).sort(), [200, 409]); assert.equal(raced.find(row => row.status === 409).body.code, 'FINISH_CHANGED');
+    assert.equal(await resultOf(reg), null);
+  });
+  it('B3 · gỡ BIB trong cửa sổ sửa 72 giờ và khóa đúng mã khi hết hạn', async () => {
+    const f = await race(), who = await actor(f), one = await ticket(f), two = await ticket(f); await start(f);
+    const first = (await finish(f, { bibNumber: one.bibNumber }, who)).body.finishLog;
+    const second = (await finish(f, { bibNumber: two.bibNumber }, who)).body.finishLog;
+    await Event.updateOne({ _id: f.event._id }, { status: 'COMPLETED', completedAt: new Date(Date.now() - HOUR) });
+    const removed = await edit(f, first, 'unassign-bib', { reason: 'Đối chiếu sau giải' }, who);
+    assert.equal(removed.status, 200, JSON.stringify(removed.body));
+    await Event.updateOne({ _id: f.event._id }, { completedAt: new Date(Date.now() - 72 * HOUR) });
+    const expired = await edit(f, second, 'unassign-bib', { reason: 'Đối chiếu sau giải' }, who);
+    assert.equal(expired.status, 409); assert.equal(expired.body.code, 'RACE_OPS_CLOSED'); assert.equal((await resultOf(two)).status, 'FINISHED');
+  });
   it('ghi đè tạo log mới có lý do, giữ log cũ, hoàn tác khôi phục đúng kết quả và log trước', async () => {
     const f = await race(), reg = await ticket(f); await start(f);
     const first = await finish(f, { bibNumber: reg.bibNumber }), old = first.body.finishLog;
@@ -377,7 +491,7 @@ describe('Task 6 · Ghi đích, ghép BIB và sửa kết quả', () => {
     assert.equal((await request(f.path + '/finish', { headers: who.headers })).status, 409);
     assert.equal((await edit(f, replaced.body.finishLog, 'undo', {}, who)).status, 409);
   });
-  it('chỉ T được ghi/đọc/sửa đích, bộ đếm yêu cầu dùng chung cho GET và POST, không ghi khóa Event', async () => {
+  it('chỉ T được ghi/đọc/sửa đích và không ghi khóa Event', async () => {
     const f = await race(), manager = await actor(f, 'STAFF_MANAGER'), who = await actor(f); await start(f);
     assert.equal((await finish(f, {}, manager)).status, 403);
     assert.equal((await request(f.path + '/finish', { headers: manager.headers })).status, 403);
@@ -389,7 +503,32 @@ describe('Task 6 · Ghi đích, ghép BIB và sửa kết quả', () => {
       assert.equal((await edit(f, sent.body.finishLog, 'undo', {}, who)).status, 200);
     } finally { client.off('commandStarted', observe); }
     assert.deepEqual(writes, []);
-    for (let i = 0; i < 28; i++) assert.equal((await request(f.path + '/finish', { headers: who.headers })).status, 200);
-    assert.equal((await finish(f, {}, who)).status, 429);
+  });
+  it('ghi 60 lượt đích vẫn đọc được bảng tin; chạm trần 240 lệnh ghi vẫn gửi được báo khẩn', async () => {
+    const f = await race(), who = await actor(f);
+    const station = await require('../src/backend/models/Station').create({ eventId: f.event._id, name: 'Vạch đích', kind: 'TIMING', km: 21 });
+    await EventAccount.updateOne({ _id: who.account._id }, { assignment: { stationId: station._id, locationName: station.name, km: station.km } });
+    await start(f);
+    const command = { clientId: randomUUID() };
+    for (let i = 0; i < 60; i++) {
+      const response = await finish(f, i === 0 ? command : {}, who);
+      assert.equal(response.status, 201, 'Lượt đích thứ ' + (i + 1));
+    }
+    for (const path of ['/finish', '/broadcasts']) assert.equal((await request(f.path + path, { headers: who.headers })).status, 200);
+    for (let i = 60; i < 240; i++) assert.equal((await finish(f, command, who)).status, 200, 'Lệnh ghi thứ ' + (i + 1));
+    const limited = await fetch(harness.baseUrl() + f.path + '/finish', { method: 'POST', headers: { ...who.headers, 'Content-Type': 'application/json' }, body: JSON.stringify(command) });
+    assert.equal(limited.status, 429); assert.match(limited.headers.get('retry-after'), /^\d+$/);
+    const urgent = await request(f.path + '/reports', { method: 'POST', headers: who.headers, body: { clientId: randomUUID(), kind: 'URGENT', payload: { message: 'Cần y tế ở đích' } } });
+    assert.equal(urgent.status, 201, JSON.stringify(urgent.body));
+    assert.equal((await request(f.path + '/finish', { headers: who.headers })).status, 200);
+  });
+  it('đọc đủ 300 lần mỗi phút theo tài khoản; thăm dò chung trần đọc và không chặn ghi đích', async () => {
+    const f = await race(), who = await actor(f), other = await actor(f); await start(f);
+    for (let i = 0; i < 298; i++) assert.equal((await request(f.path + '/finish', { headers: who.headers })).status, 200, 'Lượt đọc thứ ' + (i + 1));
+    for (const path of ['/start', '/broadcasts']) assert.equal((await request(f.path + path, { headers: who.headers })).status, 200);
+    const limited = await fetch(harness.baseUrl() + f.path + '/race-ops/stats', { headers: who.headers });
+    assert.equal(limited.status, 429); assert.match(limited.headers.get('retry-after'), /^\d+$/);
+    assert.equal((await request(f.path + '/finish', { headers: other.headers })).status, 200);
+    assert.equal((await finish(f, {}, who)).status, 201);
   });
 });

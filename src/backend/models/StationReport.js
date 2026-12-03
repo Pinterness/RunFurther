@@ -1,6 +1,6 @@
 const mongoose = require('mongoose');
 const { STATION_KINDS } = require('../../lib/stationKinds.cjs');
-const { UUID } = require('../lib/raceOpsFields');
+const { UUID, validReportPayload } = require('../lib/raceOpsFields');
 
 const stationReportSchema = new mongoose.Schema({
   eventId: { type: mongoose.Schema.Types.ObjectId, ref: 'Event', required: true },
@@ -12,8 +12,9 @@ const stationReportSchema = new mongoose.Schema({
   registrationId: { type: mongoose.Schema.Types.ObjectId, ref: 'Registration' },
   severity: { type: String, enum: ['LOW', 'MEDIUM', 'HIGH'], default: 'LOW' },
   payload: { type: mongoose.Schema.Types.Mixed, default: () => ({}), validate: {
-    validator: value => value !== null && typeof value === 'object' && !Array.isArray(value), message: 'Nội dung báo cáo phải là object.',
+    validator: validReportPayload, message: 'Nội dung báo cáo phải là object, chuỗi tối đa 2000 ký tự và JSON tối đa 4096 byte.',
   } },
+  occurredAt: { type: Date },
   status: { type: String, enum: ['OPEN', 'ACKNOWLEDGED', 'CLOSED'], default: 'OPEN' },
   acknowledgedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'EventAccount', default: null },
   acknowledgedAt: { type: Date, default: null },
