@@ -1,0 +1,65 @@
+const StationReport = require('../models/StationReport');
+const Station = require('../models/Station');
+const Registration = require('../models/Registration');
+const { assert } = require('../lib/errors');
+const { UUID } = require('../lib/raceOpsFields');
+const { raceOpsContext } = require('../services/raceOpsPolicy');
+const { raceOpsFeed } = require('../services/raceOpsFeed');
+function objectId(value, name) { assert(typeof value === 'string' && /^[a-f\d]{24}$/i.test(value), 400, name + ' không hợp lệ.', 'RACE_OPS_INVALID'); return value; }
+async function createReport(req, res, next) {
+  try {
+    const { actor } = await raceOpsContext(req, 'REPORT_CREATE');
+    const { kind, severity, payload, bibNumber, registrationId } = req.body;
+    assert(typeof req.body.clientId === 'string' && UUID.test(req.body.clientId.trim()), 400, 'Mã gửi lại phải là UUID hợp lệ.', 'RACE_OPS_INVALID');
+    const clientId = req.body.clientId.trim().toLowerCase();
+    // Biên nhận đã lưu phải được xác nhận dù người trực vừa đổi trạm sau lần gửi mất phản hồi.
+    const previous = await StationReport.findOne({ eventId: req.params.eventId, clientId }).lean();
+    if (previous) {
+      assert(String(previous.accountId) === String(actor._id), 409, 'Mã gửi lại đã được dùng bởi tài khoản khác.', 'REPORT_CLIENT_ID_CONFLICT');
+      return res.status(200).json({ report: previous });
+    }
+    assert(actor.assignment?.stationId, 409, 'Phân công chưa có trạm hợp lệ. Liên hệ ban tổ chức.', 'STATION_REQUIRED');
+    const station = await Station.findOne({ _id: actor.assignment?.stationId, eventId: req.params.eventId, kind: actor.accountType }).lean();
+    assert(station, 409, 'Phân công chưa có trạm hợp lệ. Liên hệ ban tổ chức.', 'STATION_REQUIRED');
+    if (req.body.stationId !== undefined) assert(req.body.stationId === String(station._id), 400, 'Trạm không khớp phân công hiện tại.', 'STATION_MISMATCH');
+    if (bibNumber !== undefined) assert(typeof bibNumber === 'string' && bibNumber.trim() && bibNumber.trim().length <= 30, 400, 'BIB không hợp lệ.', 'RACE_OPS_INVALID');
+    if (registrationId !== undefined) {
+      objectId(registrationId, 'Mã vé');
+      assert(await Registration.exists({ _id: registrationId, eventId: req.params.eventId, ...(bibNumber ? { bibNumber: bibNumber.trim().toUpperCase() } : {}) }), 404, 'Không tìm thấy vé trong giải này.');
+    }
+    let report;
+    try {
+      report = await StationReport.create({ eventId: req.params.eventId, accountId: actor._id, role: actor.accountType, stationId: station._id,
+        kind, severity, payload, bibNumber, registrationId, clientId });
+    } catch (error) {
+      if (error.code !== 11000 || !error.keyPattern?.clientId) throw error;
+      report = await StationReport.findOne({ eventId: req.params.eventId, clientId }).lean();
+      assert(report && String(report.accountId) === String(actor._id), 409, 'Mã gửi lại đã được dùng bởi tài khoản khác.', 'REPORT_CLIENT_ID_CONFLICT');
+      return res.status(200).json({ report });
+    }
+    res.status(201).json({ report });
+  } catch (error) { next(error); }
+}
+async function listReports(req, res, next) {
+  try {
+    await raceOpsContext(req, 'REPORT_READ');
+    const { rows: reports, ...cursor } = await raceOpsFeed(StationReport, { eventId: req.params.eventId }, req.query);
+    res.set('Cache-Control', 'no-store').json({ reports, ...cursor });
+  } catch (error) { next(error); }
+}
+function manageReport(close) {
+  return async (req, res, next) => {
+    try {
+      const { actor } = await raceOpsContext(req, 'REPORT_MANAGE');
+      objectId(req.params.reportId, 'Mã báo cáo');
+      const filter = { _id: req.params.reportId, eventId: req.params.eventId };
+      const report = await StationReport.findOneAndUpdate({ ...filter, status: { $in: close ? ['OPEN', 'ACKNOWLEDGED'] : ['OPEN'] } }, { $set: close
+        ? { status: 'CLOSED', closedBy: actor._id, closedAt: new Date() }
+        : { status: 'ACKNOWLEDGED', acknowledgedBy: actor._id, acknowledgedAt: new Date() } }, { new: true, runValidators: true });
+      const current = report || await StationReport.findOne(filter).lean();
+      assert(current, 404, 'Không tìm thấy báo cáo trong giải này.');
+      res.json({ report: current });
+    } catch (error) { next(error); }
+  };
+}
+module.exports = { createReport, listReports, acknowledgeReport: manageReport(false), closeReport: manageReport(true) };

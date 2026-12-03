@@ -64,6 +64,8 @@ async function updateEvent(req, res, next) {
       if (data.status === 'COMPLETED' && event.status !== 'COMPLETED') {
         assert(new Date(data.dateInfo?.raceDate ?? event.dateInfo.raceDate) <= new Date(), 409,
           'Chỉ kết thúc giải sau ngày đua. Muốn ngừng bán vé, hãy chọn "Đóng đăng ký".', errorCodes.EVENT_STATUS_INVALID);
+        // Chỉ server mở cửa sổ xử lý sau giải, không kéo dài nó khi chủ giải sửa thông tin sau này.
+        if (!event.completedAt) event.completedAt = new Date();
       }
     }
     if (req.body.status === 'REGISTRATION_OPEN' && event.status !== 'REGISTRATION_OPEN') {

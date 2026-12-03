@@ -18,6 +18,20 @@ const {
 } = require("../controllers/staffController");
 
 const router = express.Router();
+const raceOps = require('../controllers/raceOpsController');
+const { reportRoles, opsRoles } = require('../services/raceOpsPolicy');
+const raceOpsLimit = require('../middlewares/rateLimit')(30, 60000, req => String(req.staffAccount?._id || req.ip));
+const broadcasts = require('../controllers/opsBroadcastController');
+router.post('/events/:eventId/broadcasts', requireEventRoles(opsRoles), raceOpsLimit, broadcasts.createBroadcast);
+router.get('/events/:eventId/broadcasts', requireEventRoles(require('../services/staffPolicy').staffRoles), raceOpsLimit, broadcasts.listBroadcasts);
+router.post('/events/:eventId/broadcasts/:broadcastId/read', requireEventRoles(require('../services/staffPolicy').staffRoles), raceOpsLimit, broadcasts.readBroadcast);
+router.post('/events/:eventId/reports', requireEventRoles(reportRoles), raceOpsLimit, raceOps.createReport);
+router.get('/events/:eventId/reports', requireEventRoles(opsRoles), raceOpsLimit, raceOps.listReports);
+router.post('/events/:eventId/reports/:reportId/ack', requireEventRoles(opsRoles), raceOpsLimit, raceOps.acknowledgeReport);
+router.post('/events/:eventId/reports/:reportId/close', requireEventRoles(opsRoles), raceOpsLimit, raceOps.closeReport);
+const stations = require('../controllers/stationController');
+router.get('/events/:eventId/stations', requireEventRoles(['EVENT_ADMIN', 'STAFF_MANAGER']), stations.listStations);
+router.post('/events/:eventId/stations', requireEventRoles(['EVENT_ADMIN', 'STAFF_MANAGER']), stations.createStation);
 router.get('/volunteers/me', verifyUserToken, listMyVolunteerApplications);
 
 // Staff Login with PIN
