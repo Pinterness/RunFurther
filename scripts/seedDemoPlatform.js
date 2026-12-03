@@ -17,9 +17,8 @@
 //   ghi "Demo" theo quyết định 30-11). Email hay slug demo đã thuộc người khác thì dừng. Không tạo Super Admin.
 // - Chạy lại không nhân đôi: từng phần tự kiểm "đã có chưa".
 //
-// Dùng (sao lưu Atlas trước, DEPLOYMENT.md mục 9):
+// Chỉ dùng DB dev trên máy; rào kết nối chạy trước mọi lần kết nối và mọi thao tác của seed.
 //   node scripts/seedDemoPlatform.js [--apply]                              (database dev trong .env)
-//   node --env-file=.env.atlas.local scripts/seedDemoPlatform.js [--apply]  (Atlas)
 // Biến môi trường khi --apply: DEMO_PASSWORD (mật khẩu chung, ít nhất 12 ký tự), SEED_ADMIN_EMAIL và
 // SEED_ADMIN_PASSWORD (tài khoản Super Admin có sẵn, để duyệt đơn ban tổ chức, ẩn một giải và trả lời phiếu hỗ trợ).
 const crypto = require('node:crypto');
@@ -32,9 +31,36 @@ const PASSWORD_MIN_LENGTH = 12;
 const { DEMO_BANNERS } = require('../src/lib/imageCredits.cjs');
 const bannerPath = slug => path.join(__dirname, 'demo-assets', slug + '.webp');
 // Trạng thái cổng nhân sự nhận phát kit/check-in (khớp operatingStatuses của backend).
+const { canChangeEventStatus } = require('../src/lib/eventStatus.cjs');
 const OPERATING_STATUSES = Object.freeze(['PUBLISHED', 'REGISTRATION_OPEN', 'REGISTRATION_CLOSED']);
 const DAY = 24 * 3600 * 1000;
 const HOUR = 3600 * 1000;
+
+function assertDemoDevUri(uri) {
+  const refusal = () => { throw new Error('Chỉ cho phép host 127.0.0.1 hoặc localhost và DB runfurther_dev.'); };
+  if (typeof uri !== 'string' || /\s/.test(uri) || !/^mongodb:\/\/(?:[^@/?#]+@)?(?:127\.0\.0\.1|localhost)(?::[0-9]+)?\/runfurther_dev(?:\?[^#]*)?$/.test(uri)) refusal();
+  let parsed;
+  try { parsed = new URL(uri); } catch { refusal(); }
+  const allowed = new Set(['replicaset', 'authsource', 'authmechanism', 'directconnection', 'retrywrites', 'w']);
+  for (const key of parsed.searchParams.keys()) if (!allowed.has(key.toLowerCase())) refusal();
+}
+
+async function connectDemoDatabase(uri, { connect = mongoose.connect.bind(mongoose) } = {}) {
+  assertDemoDevUri(uri);
+  // Tắt tự tạo collection và index để chạy thử không có cả lệnh ghi cấu trúc.
+  return connect(uri, { autoIndex: false, autoCreate: false });
+}
+
+function demoEventContent(item, raceDate) {
+  const clock = new Date(new Date(raceDate).getTime() + 7 * HOUR).toISOString().slice(11, 16);
+  return {
+    description: `${item.name} đưa người chạy khám phá ${item.city}.\nCùng nhau tận hưởng đường chạy và về đích an toàn.`,
+    schedule: [{ time: clock, label: 'Xuất phát các cự ly' }],
+    kitPickup: { place: `${item.venue}, ${item.city}`, from: vnAt(new Date(raceDate), -1, '08:00').toISOString(), to: vnAt(new Date(raceDate), -1, '17:00').toISOString(), note: 'Mang giấy tờ tùy thân và mã vé.\nNhận kit trước ngày thi đấu.' },
+    benefits: ['Áo chạy của giải', 'Huy chương hoàn thành', 'Nước uống trên đường chạy'],
+    addons: [{ code: 'photoPackage', name: 'Gói ảnh cá nhân', price: 230000, enabled: true }, { code: 'pastaParty', name: 'Tiệc Pasta Party', price: 120000, enabled: false }],
+  };
+}
 const VN_OFFSET = 7 * HOUR;
 
 // Mốc giờ tròn theo giờ Việt Nam: ngày thứ `days` tính từ hôm nay (âm là đã qua), lúc `clock` (HH:MM).
@@ -263,6 +289,10 @@ function apiClient(base) {
  *   result: 'sẽ tạo' (chạy thử, chưa có), 'tạo mới' (chạy thật vừa tạo hay vừa bổ sung), 'có sẵn'.
  */
 async function seedDemoPlatform({ apply = false, base, password, adminEmail, adminPassword, now = new Date(), log = console.log } = {}) {
+  // Hàm được gọi trực tiếp vẫn phải kiểm kết nối thật, không chỉ dựa vào rào ở CLI.
+  assertDemoDevUri(`mongodb://${mongoose.connection.host}:${mongoose.connection.port}/${mongoose.connection.name}`);
+  const apiTarget = new URL(base);
+  if (!['127.0.0.1', 'localhost'].includes(apiTarget.hostname) || apiTarget.protocol !== 'http:') throw new Error('Chỉ cho phép API dev trên máy.');
   // Nạp model khi gọi (CLI đã nạp server.js, test đã nạp app), để module không tự mở kết nối.
   const User = require('../src/backend/models/User');
   const Organization = require('../src/backend/models/Organization');
@@ -392,6 +422,15 @@ async function seedDemoPlatform({ apply = false, base, password, adminEmail, adm
     }
     const id = String(event._id);
     const patch = body => call(`/admin/events/${id}`, { method: 'PATCH', token: owner.token, body });
+    // Kịch bản demo đôi khi phải đi ngược luật trạng thái giải (src/lib/eventStatus.cjs), ví dụ mở lại giải đã kết
+    // thúc để bù vé khi lần chạy trước dừng giữa chừng. API chặn đúng việc này (P23), nên chỉ bước đi ngược được ghi
+    // thẳng vào DB demo; bước hợp lệ vẫn đi qua API của chủ giải như người dùng thật.
+    const moveTo = async (status, extra = {}) => {
+      const { status: from } = await Event.findById(id).select('status').lean();
+      if (canChangeEventStatus(from, status)) return patch({ status, ...extra });
+      await Event.updateOne({ _id: id }, { $set: { status } });
+      if (Object.keys(extra).length) await patch(extra);
+    };
 
     // Giải đã có mà kịch bản đổi (tên, địa điểm, lịch của giải không có mốc cuối, quy định cự ly) thì cập nhật qua API
     // của chủ giải. Giải đang bị ẩn thì API không cho sửa, nên bỏ qua.
@@ -437,7 +476,7 @@ async function seedDemoPlatform({ apply = false, base, password, adminEmail, adm
       const current = await Event.findById(id).lean();
       const { registrationStart, registrationEnd } = current.dateInfo || {};
       const openNow = current.status === 'REGISTRATION_OPEN' && new Date(registrationStart) <= now && new Date(registrationEnd) > now;
-      if (!openNow) await patch({ status: 'REGISTRATION_OPEN', dateInfo: item.open(now) });
+      if (!openNow) await moveTo('REGISTRATION_OPEN', { dateInfo: item.open(now) });
       for (const [runner, code] of missing) {
         const person = fixture(runner);
         const token = await tokenOf(runner);
@@ -470,7 +509,7 @@ async function seedDemoPlatform({ apply = false, base, password, adminEmail, adm
       // Cổng nhân sự chỉ nhận giải đang hoạt động. Giải đã kết thúc (vd. lần chạy trước dừng giữa chừng sau khi đã
       // trả về COMPLETED) thì mở lại như khi bù vé; bước "trạng thái cuối" bên dưới trả về trạng thái và mốc ngày gốc.
       const current = await Event.findById(id).lean();
-      if (!OPERATING_STATUSES.includes(current.status)) await patch({ status: 'REGISTRATION_OPEN', dateInfo: item.open(now) });
+      if (!OPERATING_STATUSES.includes(current.status)) await moveTo('REGISTRATION_OPEN', { dateInfo: item.open(now) });
       const loginCodes = {};
       for (const { accountType, route, registrationId } of pendingLogistics) {
         loginCodes[accountType] ||= (await EventAccount.findOne({ eventId: id, accountType, status: 'ACTIVE' }).lean()).loginCode;
@@ -503,8 +542,16 @@ async function seedDemoPlatform({ apply = false, base, password, adminEmail, adm
     const datesDiffer = finalDates && ['registrationStart', 'registrationEnd', 'raceDate']
       .some(key => Math.abs(new Date(current.dateInfo[key]) - finalDates[key]) > DAY);
     if (current.status !== item.status || datesDiffer) {
-      await patch({ status: item.status, ...(datesDiffer ? { dateInfo: finalDates } : {}) });
+      await moveTo(item.status, datesDiffer ? { dateInfo: finalDates } : {});
       changed = true;
+    }
+
+    // Chỉ bổ sung trường chưa có: chạy lại không ghi đè nội dung chủ giải đã biên tập, kể cả mảng rỗng.
+    if (editable) {
+      const latest = await Event.findById(id).lean();
+      const sample = demoEventContent(item, latest.dateInfo.raceDate);
+      const missing = Object.fromEntries(Object.entries(sample).filter(([key]) => latest[key] === undefined));
+      if (Object.keys(missing).length) { await patch(missing); changed = true; }
     }
 
     // Kết quả của giải đã chạy xong: chỉ cho vé của chính người chạy demo (không bao giờ ghi vào vé người thật).
@@ -625,9 +672,7 @@ if (require.main === module) {
   const { describeTarget } = require('./seedSupportKnowledge');
   let server;
   (async () => {
-    if (!process.env.MONGODB_URI) throw new Error('MONGODB_URI is required.');
-    // Tắt tự tạo collection và index: lần chạy thử không được ghi gì, kể cả cấu trúc.
-    await mongoose.connect(process.env.MONGODB_URI, { autoIndex: false, autoCreate: false });
+    await connectDemoDatabase(process.env.MONGODB_URI);
     const target = describeTarget(process.env.MONGODB_URI, mongoose.connection.db.databaseName);
     console.log(`${apply ? 'APPLY' : 'DRY_RUN'} trên database "${target.database}" (${target.hosts})`);
     server = app.listen(0, '127.0.0.1');
@@ -641,4 +686,4 @@ if (require.main === module) {
     .finally(async () => { if (server) await new Promise(resolve => server.close(resolve)); await mongoose.disconnect(); });
 }
 
-module.exports = { seedDemoPlatform, ACCOUNTS, EVENTS, ORGS, APPLICATIONS, COMMUNITY, POSTS, COMMENTS, FOLLOWS, FORUM, vnAt };
+module.exports = { seedDemoPlatform, connectDemoDatabase, ACCOUNTS, EVENTS, ORGS, APPLICATIONS, COMMUNITY, POSTS, COMMENTS, FOLLOWS, FORUM, vnAt };

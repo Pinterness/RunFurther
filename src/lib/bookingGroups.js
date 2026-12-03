@@ -8,7 +8,8 @@
 export function groupBookings(bookings, now = new Date(), payments = []) {
   const holding = [], closed = [];
   for (const booking of bookings ?? []) {
-    if (!['HOLD', 'EXPIRED', 'CANCELLED'].includes(booking.status)) continue;
+    // Đơn đã trả rồi hủy (refunded, P24) hiện ở thẻ vé "Đã hủy · đã hoàn tiền", không vào nhóm hết hạn.
+    if (!['HOLD', 'EXPIRED', 'CANCELLED'].includes(booking.status) || booking.refunded) continue;
     const review = paymentReviewOf(payments, booking);
     const expiresAt = booking.expiresAt ? new Date(booking.expiresAt).getTime() : null;
     const open = booking.status === 'HOLD' && (expiresAt === null || expiresAt > now.getTime());

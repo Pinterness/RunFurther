@@ -14,6 +14,8 @@ const LEDGER_LABELS = {
   MARKETPLACE: 'Chuyển nhượng BIB',
   WITHDRAWAL: 'Giữ tiền rút về ngân hàng',
   WITHDRAWAL_REFUND: 'Hoàn tiền rút (hủy hoặc bị từ chối)',
+  BOOKING_REFUND: 'Hoàn tiền vé đã hủy',
+  SEPAY_EXCESS: 'Hoàn khoản chuyển khoản thừa',
 };
 
 // Legacy requests have no code or expiry, so they never stop "waiting": do not poll for them.
@@ -78,6 +80,8 @@ function BalanceCard({ summary }) {
     <section className="balance-card">
       <span>Số dư khả dụng</span>
       <strong>{summary ? formatVnd(summary.wallet.balance) : '—'}</strong>
+      {/* Tiền hoàn của vé trả bằng chuyển khoản (P24): đang ở ngân hàng chủ giải nên chỉ dùng mua vé. */}
+      {summary?.wallet.lockedBalance > 0 && <span className="balance-locked">Trong đó {formatVnd(summary.wallet.lockedBalance)} chỉ dùng để mua vé giải chạy (tiền hoàn của vé trả bằng chuyển khoản), không rút hay mua trên marketplace được.</span>}
       <span>{summary?.runPoints.balance ?? 0} RunPoints</span>
     </section>
   );
@@ -155,7 +159,7 @@ export default function WalletPage() {
         <BalanceCard summary={summary} />
         <WalletTopup rules={summary?.topup} payments={payments} onChanged={refresh} />
       </div>
-      <WalletWithdraw balance={summary?.wallet.balance} onChanged={refresh} />
+      <WalletWithdraw balance={summary ? summary.wallet.balance - (summary.wallet.lockedBalance || 0) : undefined} onChanged={refresh} />
       <section className="section panel">
         <h2>Lịch sử giao dịch</h2>
         <LedgerList entries={entries} />

@@ -7,6 +7,8 @@ const VolunteerApplication = require('../models/VolunteerApplication');
 const transaction = require('../services/transaction');
 const { assert, escapeRegex } = require('../lib/errors');
 const { volunteerRoles: roles, operatingStatuses, assertCurrentStaff, assertOperating } = require('../services/staffPolicy');
+const { stationAssignment } = require('../services/stationAssignment');
+const { raceOpsCapabilities } = require('../services/raceOpsPolicy');
 
 async function staffLogin(req, res, next) {
   try {
@@ -16,17 +18,20 @@ async function staffLogin(req, res, next) {
     assert(account?.eventId, 401, 'Invalid staff PIN.');
     assert(account.accountType !== 'EVENT_ADMIN', 403, 'Quản lý sự kiện phải đăng nhập bằng tài khoản cá nhân.');
     if (account.userId) assert(await require('../models/User').exists({ _id: account.userId, status: 'ACTIVE', systemRole: { $ne: 'SUPER_ADMIN' } }), 401, 'Tài khoản nhân sự không còn hoạt động.');
-    assert(await Event.exists({ _id: req.params.eventId, ...availableEvent, status: { $in: operatingStatuses } }), 409, 'Giải chưa mở, đã hủy, kết thúc hoặc đang bị tạm ngừng.');
+    const event = await Event.findOne({ _id: req.params.eventId, ...availableEvent }).select('status completedAt').lean();
+    const capabilities = raceOpsCapabilities(event, account.accountType);
+    assert(event && (operatingStatuses.includes(event.status) || capabilities.canEditFinish || capabilities.canCloseMedical), 409, 'Giải chưa mở, đã hủy, kết thúc hoặc đang bị tạm ngừng.');
     res.json({ staff: { id: account._id, employeeName: account.employeeName, accountType: account.accountType, eventId: account.eventId._id, eventName: account.eventId.name, loginCode: account.loginCode } });
   } catch (error) { next(error); }
 }
 async function staffSession(req, res, next) {
   try {
-    const event = await Event.findById(req.params.eventId).select('name slug status dateInfo location').lean();
+    res.set('Cache-Control', 'no-store');
+    const event = await Event.findById(req.params.eventId).select('name slug status completedAt dateInfo location moderation').lean();
     const account = req.staffAccount;
     const application = await VolunteerApplication.findOne({ eventId: req.params.eventId, eventAccountId: account._id, status: 'APPROVED' }).select('reviewNote').lean();
     res.json({ event, staff: { id: account._id, eventId: account.eventId, employeeName: account.employeeName,
-      accountType: account.accountType, assignment: account.assignment || {}, assignmentNote: application?.reviewNote || '' }, operational: operatingStatuses.includes(event?.status) });
+      accountType: account.accountType, assignment: account.assignment || {}, assignmentNote: application?.reviewNote || '' }, operational: operatingStatuses.includes(event?.status), raceOps: raceOpsCapabilities(event, account.accountType) });
   } catch (error) { next(error); }
 }
 // Trạm chỉ cần nhận ra đúng người trước mặt: giữ 2 số đầu và 2 số cuối, phần giữa che đi.
@@ -88,6 +93,8 @@ function logisticsAction(kind) {
           await registration.save({ session });
         }
         const safe = await Registration.findById(registration._id).select('bibNumber status runnerProfile.fullName runnerProfile.phone logistics categoryId').populate('categoryId', 'name code distance').session(session).lean();
+        // Che số điện thoại như ô tra cứu (PR #39); phản hồi này hiện ngay trên màn của tình nguyện viên.
+        safe.runnerProfile.phone = maskPhone(safe.runnerProfile.phone);
         return { registration: safe, [kind === 'checkin' ? 'alreadyCheckedIn' : 'alreadyIssued']: duplicate, message: duplicate ? 'Đã thực hiện trước đó.' : 'Thao tác thành công.' };
       });
       res.json(result);
@@ -157,7 +164,7 @@ async function listMyVolunteerApplications(req, res, next) {
 }
 async function reviewVolunteerApplication(req, res, next) {
   try {
-    const { status, assignedRole, reviewNote = '', locationName = '' } = req.body;
+    const { status, assignedRole, reviewNote = '', locationName = '', stationId } = req.body;
     assert(['APPROVED', 'REJECTED'].includes(status), 400, 'Invalid review status.');
     assert(typeof reviewNote === 'string' && reviewNote.length <= 300, 400, 'Review note must be at most 300 characters.');
     assert(typeof locationName === 'string' && locationName.length <= 150, 400, 'Vị trí tối đa 150 ký tự.');
@@ -185,10 +192,11 @@ async function reviewVolunteerApplication(req, res, next) {
       if (status === 'APPROVED') {
         const role = assignedRole || application.desiredRole;
         assert(roles.includes(role), 400, 'Volunteer applications cannot grant administrative roles.');
+        const assignment = await stationAssignment({ eventId: req.params.eventId, accountType: role, stationId, locationName }, session);
         let pin;
         do { pin = crypto.randomBytes(8).toString('hex').toUpperCase(); }
         while (await EventAccount.exists({ eventId: req.params.eventId, loginCode: pin }).session(session));
-        const [account] = await EventAccount.create([{ eventId: req.params.eventId, userId: application.userId, employeeName: application.applicant.fullName, accountType: role, assignment: { locationName: locationName.trim() }, loginCode: pin, createdBy: reviewer }], { session });
+        const [account] = await EventAccount.create([{ eventId: req.params.eventId, userId: application.userId, employeeName: application.applicant.fullName, accountType: role, assignment, loginCode: pin, createdBy: reviewer }], { session });
         application.assignedRole = role;
         application.loginCode = pin;
         application.eventAccountId = account._id;

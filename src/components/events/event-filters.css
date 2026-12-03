@@ -1,78 +1,151 @@
+/* Bộ lọc trang /events (P31). Điểm nhấn duy nhất là hàng nút cự ly đọc như số BIB; phần còn lại giữ yên lặng. */
+/* Máy tính: hàng 1 là ô từ khóa; hàng 2 là các ô lọc, ô sắp xếp đứng ở góc phải cùng hàng với nút cự ly. */
+/* Biến viền khai báo cho cả bảng trượt: <dialog> nằm ngoài form nên không thừa hưởng từ .event-filters. */
+.event-filters, .event-filter-sheet { --event-control-border: #798372; }
 .event-filters {
-  --event-control-border: #798372;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 16px 32px;
   padding: 20px;
-  margin-bottom: 24px;
   border: 1px solid var(--border);
   border-radius: var(--radius-panel);
   background: var(--surface);
+  transition: opacity var(--duration-fast) var(--ease-out);
 }
+.event-filters[aria-busy] { opacity: .82; }
 
-.event-filter-label { font-size: 14px; font-weight: 600; }
-.event-search-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; margin-top: 8px; }
+/* Từ khóa */
+.event-search-row { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
 .event-search-field { position: relative; min-width: 0; }
 .event-search-field svg { position: absolute; inset-inline-start: 12px; top: 50%; translate: 0 -50%; color: var(--muted); pointer-events: none; }
-.event-filters :is(input[type=search], input[name=city], select[name=sort]) {
-  width: 100%;
-  min-width: 0;
-  min-height: 48px;
-  border-color: var(--event-control-border);
-  font-size: 16px;
-}
-.event-search-field input[type=search] { padding-inline-start: 40px; }
-.event-search-row .button-dark { padding-inline: 16px; }
+.event-filters .event-search-field input { width: 100%; min-height: 48px; padding-inline-start: 40px; border-color: var(--event-control-border); font-size: 16px; }
+.event-search-row .button-dark { min-width: 88px; padding-inline: 20px; }
 
-.event-filters fieldset { border: 0; padding: 0; margin: 16px 0 12px; min-width: 0; }
-.event-filters legend { padding: 0; margin-bottom: 8px; }
-.distance-options { display: flex; flex-wrap: wrap; gap: 8px; }
-.distance-options label {
+/* Nút "Bộ lọc" chỉ hiện trên điện thoại. */
+.event-filter-panel { grid-column: 1; grid-row: 2; display: flex; flex-direction: column; gap: 16px; }
+.event-filter-bar { grid-column: 2; grid-row: 2; align-self: start; display: flex; align-items: end; gap: 12px; }
+.event-filter-trigger { display: none; align-items: center; gap: 8px; min-height: 44px; font-weight: 600; }
+
+/* Cự ly: nút như số BIB, số to ở trên, khoảng km nhỏ ở dưới. */
+.event-distance { border: 0; padding: 0; margin: 0; min-width: 0; }
+.event-distance legend, .event-filter-selects label, .event-sort { font-size: 13px; font-weight: 600; color: var(--muted); }
+.event-distance legend { padding: 0; margin-bottom: 8px; }
+.event-distance-options { display: flex; flex-wrap: wrap; gap: 8px; }
+.event-distance-chip {
   position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 44px;
-  padding: 8px 12px;
-  border: 1px solid var(--event-control-border);
+  display: grid;
+  justify-items: start;
+  gap: 1px;
+  min-width: 84px;
+  min-height: 56px;
+  padding: 8px 14px 8px 12px;
+  border: 1.5px solid var(--event-control-border);
   border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--forest);
   cursor: pointer;
-  font-size: 14px;
-  font-variant-numeric: tabular-nums;
+  text-align: start;
+  transition: background var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out);
 }
-.distance-options input { position: absolute; inset: 0; margin: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
-.distance-options label:hover { background: var(--surface-muted); }
-.distance-options label:has(:checked) { background: var(--forest); color: #fff; border-color: var(--forest); }
-.distance-options label:has(:focus-visible) { outline: 2px solid var(--accent-strong); outline-offset: 2px; }
+.event-distance-chip b { font-size: 18px; font-weight: 800; line-height: 1.15; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+.event-distance-chip small { font-size: 12px; line-height: 1.3; color: var(--muted); }
+/* Rê chuột đổi viền chứ không đổi nền, để chữ nhỏ màu muted vẫn đủ tương phản. */
+.event-distance-chip:hover { border-color: var(--forest); }
+.event-distance-chip[aria-pressed="true"] { background: var(--forest); border-color: var(--forest); color: var(--surface); padding-inline-end: 26px; }
+.event-distance-chip[aria-pressed="true"] small { color: #cfd8c6; }
+.event-distance-check { position: absolute; top: 6px; inset-inline-end: 6px; }
+.event-distance-chip:focus-visible, .event-active-chip:focus-visible, .event-active-clear:focus-visible, .event-sheet-close:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
+}
 
-.event-filter-tools { position: relative; border-top: 1px solid var(--border); padding-top: 4px; }
-.event-filter-more summary {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: fit-content;
-  min-height: 44px;
-  cursor: pointer;
-  list-style: none;
-  font-weight: 600;
-}
-.event-filter-more summary::-webkit-details-marker { display: none; }
-.event-filter-more[open] summary svg { rotate: 180deg; }
-.event-filter-reset {
-  position: absolute;
-  inset-inline-end: 0;
-  top: 4px;
+/* Thành phố, tháng, giá, đăng ký */
+.event-filter-selects { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.event-filter-selects label, .event-sort { display: grid; gap: 6px; min-width: 0; }
+.event-filters select, .event-filter-sheet select { width: 100%; min-width: 0; min-height: 44px; border-color: var(--event-control-border); font-size: 15px; color: var(--foreground); }
+.event-sort { width: 220px; }
+.event-finished-toggle { display: inline-flex; align-items: center; gap: 10px; width: fit-content; min-height: 44px; font-size: 14px; cursor: pointer; }
+.event-finished-toggle input { width: 20px; height: 20px; margin: 0; accent-color: var(--forest); }
+
+/* Dải "Đang lọc" và dòng đếm, cách lưới thẻ một khoảng rõ ràng. */
+.event-results-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; margin: 20px 0 24px; }
+.event-active { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.event-active-title { font-size: 13px; font-weight: 600; color: var(--muted); }
+.event-active-chip {
   display: inline-flex;
   align-items: center;
-  min-height: 44px;
+  gap: 6px;
+  min-height: 36px;
+  padding: 4px 10px 4px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface-muted);
   color: var(--forest);
-  text-decoration: underline;
-  text-underline-offset: 3px;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
 }
-.event-filter-extra-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 8px 0 12px; }
-.event-filter-extra-fields label { display: grid; gap: 8px; min-width: 0; }
+.event-active-chip:hover { border-color: var(--event-control-border, #798372); }
+.event-active-clear { min-height: 36px; padding: 4px 6px; border: 0; background: none; color: var(--forest); font-size: 14px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.event-results-count { margin: 0 0 0 auto; font-size: 15px; font-weight: 600; color: var(--forest); font-variant-numeric: tabular-nums; }
+.event-results-count:focus { outline: none; }
+.event-results-count:focus-visible { outline: 2px solid var(--accent-strong); outline-offset: 4px; border-radius: 4px; }
+.event-filter-apply { width: fit-content; }
+.event-filters[data-enhanced] .event-filter-apply { display: none; }
 
-@media (max-width: 540px) {
-  .event-filters { padding: 16px; }
-  .event-search-row .button-dark { padding-inline: 12px; }
-  .distance-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .distance-options label { padding-inline: 4px; text-align: center; font-size: 13px; }
-  .event-filter-extra-fields { grid-template-columns: 1fr; }
+/* Không có giải nào */
+.event-empty { padding: 32px 24px; border: 1px dashed var(--border); border-radius: var(--radius-panel); background: var(--surface); text-align: center; }
+.event-empty h2 { margin: 0 0 8px; font-size: 18px; }
+.event-empty p { margin: 0 0 12px; color: var(--muted); }
+.event-empty ul { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 0; padding: 0; list-style: none; }
+
+/* Bảng trượt trên điện thoại */
+.event-filter-sheet {
+  width: 100%;
+  max-width: 560px;
+  max-height: min(88vh, 760px);
+  max-height: min(88dvh, 760px);
+  margin: auto auto 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-overlay) var(--radius-overlay) 0 0;
+  background: var(--surface);
+  color: var(--foreground);
+}
+.event-filter-sheet[open] { display: flex; flex-direction: column; animation: event-sheet-in var(--duration-normal) var(--ease-out); }
+.event-filter-sheet::backdrop { background: rgba(20, 40, 31, .48); }
+.event-sheet-head { display: flex; align-items: center; justify-content: space-between; padding: 16px 20px 8px; }
+.event-sheet-head h2 { margin: 0; font-size: 18px; }
+.event-sheet-close { display: grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: var(--radius-control); background: none; color: var(--forest); cursor: pointer; }
+.event-sheet-body { display: flex; flex-direction: column; gap: 16px; padding: 8px 20px 16px; overflow-y: auto; }
+/* Một cột trong bảng trượt: ô chọn đủ rộng để đọc hết "300.000 – 700.000đ", "Sắp mở đăng ký". */
+.event-sheet-body .event-filter-selects { grid-template-columns: 1fr; }
+.event-sheet-actions { display: grid; grid-template-columns: auto 1fr; gap: 12px; padding: 12px 20px max(16px, env(safe-area-inset-bottom)); border-top: 1px solid var(--border); }
+.event-sheet-actions .button-dark { min-height: 48px; }
+@keyframes event-sheet-in { from { translate: 0 24px; opacity: 0; } to { translate: 0 0; opacity: 1; } }
+
+@media (max-width: 900px) {
+  .event-filter-selects { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .event-sort { width: 180px; }
+}
+/* Điện thoại: khi JavaScript đã chạy thì thu khối lọc vào nút "Bộ lọc"; không có JavaScript vẫn hiện đủ để gửi form. */
+@media (max-width: 720px) {
+  .event-filters { display: flex; flex-direction: column; padding: 16px; gap: 12px; }
+  .event-filters[data-enhanced] .event-filter-panel { display: none; }
+  .event-filters[data-enhanced] .event-filter-trigger { display: inline-flex; }
+  .event-filter-panel { order: 1; }
+  .event-filter-bar { justify-content: space-between; align-items: center; }
+  .event-sort { width: auto; flex: 1; max-width: 230px; }
+  /* Ô chọn đã tự nói "Ngày chạy gần nhất"; nhãn chỉ để trình đọc màn hình đọc, ô thẳng hàng với nút Bộ lọc. */
+  .event-sort-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .event-results-count { margin-inline-start: 0; width: 100%; }
+  .event-distance-chip { min-width: calc(33.333% - 6px); }
+}
+@media (max-width: 400px) {
+  .event-filter-bar { flex-wrap: wrap; }
+  .event-sort { max-width: none; flex-basis: 100%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .event-filter-sheet[open] { animation: none; }
+  .event-filters, .event-distance-chip { transition: none; }
 }

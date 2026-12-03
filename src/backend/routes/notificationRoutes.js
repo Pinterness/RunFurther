@@ -9,6 +9,8 @@ const Moderation = require('../models/EventModeration');
 const Volunteer = require('../models/VolunteerApplication');
 const EventAccount = require('../models/EventAccount');
 const { quotaAlerts } = require('../services/quotaService');
+const Refund = require('../models/Refund');
+const SepayReceipt = require('../models/SepayReceipt');
 const schema = new mongoose.Schema({ userId: { type: mongoose.Schema.Types.ObjectId, required: true }, key: { type: String, required: true }, readAt: Date });
 schema.index({ userId: 1, key: 1 }, { unique: true });
 const Receipt = mongoose.models.NotificationReceipt || mongoose.model('NotificationReceipt', schema);
@@ -22,9 +24,20 @@ async function feed(userId, systemRole) {
   ]);
   const history = await Moderation.find({ eventId: { $in: events } }).populate('eventId', 'name').sort({ createdAt: -1 }).limit(10).lean();
   const labels = { PENDING: 'đang chờ duyệt', APPROVED: 'đã được duyệt', REJECTED: 'đã bị từ chối' };
-  const items = payments.map(p => ({ key: `payment:${p._id}:${p.status}`, title: `${p.kind === 'TOPUP' ? 'Nạp ví' : 'Thanh toán vé'} ${labels[p.status]}`, detail: p.reviewNote || amountWithCode(p), href: p.kind === 'TOPUP' ? '/account/wallet' : '/account', at: p.updatedAt }));
+  // Yêu cầu bị đóng mà không có người duyệt (người dùng hủy giữ chỗ, đơn đã trả bằng ví, tiền đã cộng ví) không phải "bị từ chối".
+  const statusLabel = p => (p.status === 'REJECTED' && !p.reviewedBy ? 'đã đóng' : labels[p.status]);
+  const items = payments.map(p => ({ key: `payment:${p._id}:${p.status}`, title: `${p.kind === 'TOPUP' ? 'Nạp ví' : 'Thanh toán vé'} ${statusLabel(p)}`, detail: p.reviewNote || amountWithCode(p), href: p.kind === 'TOPUP' ? '/account/wallet' : '/account', at: p.updatedAt }));
   if (application) items.push({ key: `organizer:${application._id}:${application.updatedAt.toISOString()}`, title: `Quyền tổ chức ${labels[application.status]}`, detail: application.reviewNote || application.organizationName, href: '/organizer', at: application.updatedAt });
-  for (const ticket of tickets) items.push({ key: `ticket:${ticket._id}`, title: `Vé của bạn: ${ticket.bibNumber}`, detail: 'Xem thông tin vé trong tài khoản.', href: '/account', at: ticket.updatedAt || ticket.createdAt });
+  // P24: tiền hoàn của vé bị hủy và khoản chuyển khoản thừa đã được chủ giải cộng vào ví của người xem.
+  const [refunds, credited] = await Promise.all([
+    Refund.find({ recipientId: userId }).populate('eventId', 'name').sort({ createdAt: -1 }).limit(10).lean(),
+    SepayReceipt.find({ kind: 'BOOKING', status: 'CREDITED', creditedTo: userId }).sort({ creditedAt: -1 }).limit(10).lean(),
+  ]);
+  const lockedNote = (locked) => (locked > 0 ? `, trong đó ${locked.toLocaleString('vi-VN')}đ chỉ dùng mua vé` : '');
+  for (const r of refunds) items.push({ key: `refund:${r._id}`, title: r.reason === 'EVENT_CANCELLED' ? 'Giải đã hủy: đã hoàn tiền vé' : 'Đã hoàn tiền vé bạn hủy', detail: `${r.amount.toLocaleString('vi-VN')}đ vào ví${lockedNote(r.lockedAmount)} · ${r.eventId?.name || 'Giải chạy'}`, href: '/account/wallet', at: r.createdAt });
+  for (const r of credited) items.push({ key: `sepay-excess:${r._id}`, title: 'Đã hoàn khoản chuyển khoản thừa', detail: `${r.amount.toLocaleString('vi-VN')}đ vào ví${lockedNote(r.amount)} · đơn ${r.transferCode}`, href: '/account/wallet', at: r.creditedAt || r.updatedAt });
+  // Vé đã hủy không còn là "vé của bạn"; tiền hoàn của nó có mục riêng ở trên.
+  for (const ticket of tickets.filter(t => t.status !== 'CANCELLED')) items.push({ key: `ticket:${ticket._id}`, title: `Vé của bạn: ${ticket.bibNumber}`, detail: 'Xem thông tin vé trong tài khoản.', href: '/account', at: ticket.updatedAt || ticket.createdAt });
   for (const h of history) items.push({ key: `moderation:${h._id}`, title: `${h.eventId?.name || 'Giải chạy'}: ${h.action === 'ACTIVE' ? 'đã khôi phục' : h.action === 'HIDDEN' ? 'đã ẩn' : 'đã tạm ngừng'}`, detail: h.reason, href: '/organizer', at: h.createdAt });
   const ownVolunteers = await Volunteer.find({ userId }).populate('eventId', 'name').sort({ updatedAt: -1 }).limit(10).lean();
   for (const a of ownVolunteers) items.push({ key: `volunteer:${a._id}:${a.status}`, title: `Đơn tình nguyện viên ${labels[a.status]}`, detail: [a.eventId?.name || 'Giải chạy', a.reviewNote].filter(Boolean).join(' · '), href: '/account#volunteers', at: a.updatedAt });

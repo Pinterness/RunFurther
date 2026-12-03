@@ -4,6 +4,9 @@ const Booking = require("../models/Booking");
 const Event = require("../models/Event");
 const EventCategory = require("../models/EventCategory");
 const { availableEvent } = require("../services/eventPolicy");
+const Refund = require("../models/Refund");
+const { cancelDeadline } = require("../services/cancellationService");
+const { resultTime } = require('../lib/finishResult');
 function timeSeconds(value) { return value.split(':').reduce((total, part) => total * 60 + Number(part), 0); }
 
 /**
@@ -23,6 +26,24 @@ async function markReceipts(registrations, userId) {
   }
 }
 
+/**
+ * Gắn hạn tự hủy (P24) cho từng vé và số tiền đã hoàn cho vé đã hủy mà chính người xem nhận tiền.
+ * @param {object[]} registrations Vé dạng lean đã populate eventId (cần dateInfo), sửa tại chỗ.
+ * @param {string} userId Người đang xem.
+ * @returns {Promise<void>}
+ */
+async function markRefunds(registrations, userId) {
+  const cancelled = registrations.filter((item) => item.status === "CANCELLED").map((item) => item._id);
+  const refunds = cancelled.length ? await Refund.find({ registrationId: { $in: cancelled }, recipientId: userId })
+    .select("registrationId amount lockedAmount reason createdAt").lean() : [];
+  const byTicket = new Map(refunds.map((refund) => [String(refund.registrationId), refund]));
+  for (const item of registrations) {
+    if (item.eventId?.dateInfo?.raceDate) item.cancelDeadline = cancelDeadline(item.eventId);
+    const refund = byTicket.get(String(item._id));
+    if (refund) item.refund = { amount: refund.amount, lockedAmount: refund.lockedAmount, reason: refund.reason, refundedAt: refund.createdAt };
+  }
+}
+
 async function listMyRegistrations(req, res, next) {
   try {
     const registrations = await Registration.find({ userId: req.userId })
@@ -34,6 +55,7 @@ async function listMyRegistrations(req, res, next) {
       .sort({ createdAt: -1 })
       .lean();
     await markReceipts(registrations, req.userId);
+    await markRefunds(registrations, req.userId);
 
     return res.status(200).json({ registrations });
   } catch (error) {
@@ -79,18 +101,19 @@ async function getMyAchievements(req, res, next) {
     const personalBests = {};
 
     registrations.forEach((reg) => {
-      if (!reg.finishResult?.chipTime || !/^[0-9]+:[0-5][0-9]:[0-5][0-9]$/.test(reg.finishResult.chipTime)) return;
+      const time = resultTime(reg.finishResult);
+      if (!time) return;
       const distance = reg.categoryId?.distance || 0;
       totalKm += distance;
       completedRaces += 1;
 
-      if (reg.finishResult?.chipTime) {
+      if (time) {
         const catCode = reg.categoryId?.code || `${distance}K`;
         if (
           !personalBests[catCode] ||
-          timeSeconds(reg.finishResult.chipTime) < timeSeconds(personalBests[catCode])
+          timeSeconds(time) < timeSeconds(personalBests[catCode])
         ) {
-          personalBests[catCode] = reg.finishResult.chipTime;
+          personalBests[catCode] = time;
         }
       }
     });

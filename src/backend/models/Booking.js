@@ -28,6 +28,12 @@ const addonsSchema = new mongoose.Schema(
   { _id: false },
 );
 
+const addonSnapshotSchema = new mongoose.Schema({
+  code: { type: String, required: true, immutable: true },
+  name: { type: String, required: true, immutable: true },
+  price: { type: Number, required: true, min: 0, validate: Number.isSafeInteger, immutable: true },
+}, { _id: false });
+
 const bookingSchema = new mongoose.Schema(
   {
     orderCode: {
@@ -60,10 +66,14 @@ const bookingSchema = new mongoose.Schema(
       type: addonsSchema,
       default: () => ({}),
     },
+    // Giữ nguyên dịch vụ đã mua khi chủ giải đổi tên, đổi giá hoặc xóa gói; thiếu trường là đơn trước P28.
+    addonSnapshot: { type: [addonSnapshotSchema], default: undefined, immutable: true },
     price: { type: Number, required: true, min: 0 },
     totalAmount: { type: Number, required: true, min: 0 },
     pointsDiscount: { type: Number, default: 0, min: 0 },
     finalAmount: { type: Number, required: true, min: 0 },
+    // Phần tiền ví bị khóa (tiền hoàn của đơn chuyển khoản) đã dùng trả đơn này; hủy đơn thì phần này hoàn lại vẫn bị khóa.
+    walletLockedUsed: { type: Number, default: 0, min: 0 },
     // Immutable checkout destination; organizer edits must not redirect an existing order.
     bankSnapshot: {
       type: new mongoose.Schema({ bankBin: String, bankName: String, accountNo: String, accountName: String }, { _id: false }),

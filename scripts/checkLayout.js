@@ -30,7 +30,7 @@ const base = process.env.WEB_TEST_URL || 'http://localhost:3000';
     await openPanel('distance');
     await page.locator('#distance-tab-0').click();
     assert.equal(await page.locator('#distance-tab-0').getAttribute('aria-selected'), 'true');
-    assert.equal(await page.locator('#distance-panel a').getAttribute('href'), '/events?distance=5');
+    assert.equal(await page.locator('#distance-panel a').getAttribute('href'), '/events?distance=5k');
     await page.locator('#distance-tab-0').press('ArrowRight');
     assert.equal(await page.locator('#distance-tab-1').getAttribute('aria-selected'), 'true');
     await page.locator('#distance-tab-2').click();

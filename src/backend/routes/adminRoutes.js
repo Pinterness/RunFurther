@@ -6,6 +6,7 @@ const router = express.Router();
 const management = require('../controllers/managementController');
 const organizer = require('../controllers/organizerController');
 const volunteers = require('../controllers/staffController');
+const stations = require('../controllers/stationController');
 const platform = require('../controllers/platformController');
 const images = require('../controllers/imageController');
 const imageLimit = require('../middlewares/rateLimit')(20);
@@ -31,6 +32,8 @@ router.get('/platform/password-requests', verifyUserToken, requireSuperAdmin, us
 router.post('/platform/password-requests/:id/dismiss', verifyUserToken, requireSuperAdmin, userAdmin.dismissPasswordRequest);
 router.get('/events/:eventId', verifyUserToken, requireEventAdmin, organizer.getEvent);
 router.get('/events/:eventId/staff', verifyUserToken, requireEventAdmin, organizer.listStaff);
+router.get('/events/:eventId/stations', verifyUserToken, requireEventAdmin, stations.listStations);
+router.post('/events/:eventId/stations', verifyUserToken, requireEventAdmin, stations.createStation);
 router.get('/events/:eventId/volunteers', verifyUserToken, requireEventAdmin, volunteers.listVolunteerApplications);
 router.post('/events/:eventId/volunteers/:applicationId/review', verifyUserToken, requireEventAdmin, volunteers.reviewVolunteerApplication);
 router.post('/events/:eventId/staff', verifyUserToken, requireEventAdmin, organizer.createStaff);
@@ -40,7 +43,14 @@ router.patch('/events/:eventId', verifyUserToken, requireEventAdmin, management.
 router.post('/events/:eventId/categories', verifyUserToken, requireEventAdmin, management.saveCategory);
 router.patch('/events/:eventId/categories/:categoryId', verifyUserToken, requireEventAdmin, management.saveCategory);
 router.get('/events/:eventId/registrations', verifyUserToken, requireEventAdmin, management.listRunners);
+router.get('/events/:eventId/runners/export', verifyUserToken, requireEventAdmin, management.exportRunners);
+router.get('/events/:eventId/revenue', verifyUserToken, requireEventAdmin, management.revenueReport);
 router.put('/events/:eventId/registrations/:registrationId/result', verifyUserToken, requireEventAdmin, management.saveResult);
+router.post('/events/:eventId/results/bulk', verifyUserToken, requireEventAdmin, management.bulkSaveResults);
+router.get('/events/:eventId/refunds/summary', verifyUserToken, requireEventAdmin, management.refundSummary);
+router.post('/events/:eventId/refund-all', verifyUserToken, requireEventAdmin, management.refundAll);
+router.get('/platform/events/:eventId/refunds/summary', verifyUserToken, requireSuperAdmin, management.refundSummary);
+router.post('/platform/events/:eventId/refund-all', verifyUserToken, requireSuperAdmin, management.refundAll);
 const { listPayments, reviewPayment } = require('../controllers/paymentController');
 router.get('/events/:eventId/payments', verifyUserToken, requireEventAdmin, listPayments);
 router.post('/events/:eventId/payments/:paymentId/review', verifyUserToken, requireEventAdmin, reviewPayment);
@@ -51,6 +61,7 @@ router.get('/platform/sepay/receipts', verifyUserToken, requireSuperAdmin, sepay
 router.post('/platform/sepay/receipts/:receiptId/retry', verifyUserToken, requireSuperAdmin, sepay.retryReceipt);
 router.get('/events/:eventId/payments/sepay/receipts', verifyUserToken, requireEventAdmin, sepay.listReceipts);
 router.post('/events/:eventId/payments/sepay/receipts/:receiptId/retry', verifyUserToken, requireEventAdmin, sepay.retryReceipt);
+router.post('/events/:eventId/payments/sepay/receipts/:receiptId/credit-wallet', verifyUserToken, requireEventAdmin, sepay.creditReceiptToWallet);
 
 // Global-only operations.
 router.get('/platform/overview', verifyUserToken, requireSuperAdmin, getPlatformOverview);

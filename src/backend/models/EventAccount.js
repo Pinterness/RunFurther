@@ -8,6 +8,7 @@ const assignmentSchema = new mongoose.Schema(
       default: null,
     },
     locationName: { type: String, trim: true, maxlength: 150 },
+    km: { type: Number, min: 0, validate: Number.isFinite },
   },
   { _id: false },
 );

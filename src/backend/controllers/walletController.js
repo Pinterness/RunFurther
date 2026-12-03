@@ -31,7 +31,7 @@ async function getWalletSummary(req, res, next) {
     );
     await User.findByIdAndUpdate(userId, { walletId: wallet._id });
     res.json({
-      wallet: { id: wallet._id, balance: wallet.balance, status: wallet.status, currency: 'VND' },
+      wallet: { id: wallet._id, balance: wallet.balance, lockedBalance: wallet.lockedBalance || 0, status: wallet.status, currency: 'VND' },
       runPoints: { balance: runPoints.balance, lifetimeEarned: runPoints.lifetimeEarned },
       topup: await topupConfig(),
     });

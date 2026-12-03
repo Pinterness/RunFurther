@@ -17,6 +17,8 @@ const paymentRequestSchema = new mongoose.Schema(
     reviewedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     reviewedAt: Date,
     reviewNote: { type: String, maxlength: 1000 },
+    // Lúc người dùng bấm "Tôi đã chuyển khoản" (P24): sau mốc này không hủy đơn giữ chỗ được nữa.
+    submittedAt: Date,
     // TOPUP only. The payer writes transferCode in the bank transfer memo; bankSnapshot freezes the
     // receiving account at creation so a later settings change never redirects an open request.
     transferCode: { type: String, trim: true, uppercase: true },

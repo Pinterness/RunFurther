@@ -6,15 +6,15 @@ const QrScanner = dynamic(() => import('./QrScanner'), { ssr: false });
 const eligible = ['CONFIRMED', 'CHECKED_IN', 'KIT_COLLECTED'];
 
 export default function StaffDesk({ kind }) {
-  const { request, staff, reload } = useStaff();
-  const kit = kind === 'race-kit', allowed = kit ? canIssueKit(staff.accountType) : canCheckin(staff.accountType);
+  const { request, staff, reload, operational } = useStaff();
+  const kit = kind === 'race-kit', allowed = operational && (kit ? canIssueKit(staff.accountType) : canCheckin(staff.accountType));
   const [query, setQuery] = useState(''), [runners, setRunners] = useState([]), [runner, setRunner] = useState(null);
   const [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [error, setError] = useState('');
   const [scan, setScan] = useState(false), [hasMore, setHasMore] = useState(false), [size, setSize] = useState('M');
   const [history, setHistory] = useState([]);
   const inFlight = useRef(false), abort = useRef(null), alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; abort.current?.abort(); }; }, []);
-  useEffect(() => { setRunner(null); setRunners([]); setScan(false); abort.current?.abort(); }, [staff.accountType]);
+  useEffect(() => { setRunner(null); setRunners([]); setScan(false); abort.current?.abort(); }, [staff.accountType, operational]);
   function select(item) { setRunner(item); setSize(item.logistics?.shirtSize || 'M'); setMessage(''); }
   async function search(value = query, qr = false) {
     if (!value.trim() || inFlight.current || !allowed) return;
@@ -41,6 +41,7 @@ export default function StaffDesk({ kind }) {
     } catch (e) { if (alive.current) { setError(e.message); if ([401,403,409].includes(e.status)) reload(); } }
     finally { inFlight.current = false; if (alive.current) setBusy(false); }
   }
+  if (!operational) return <p role="alert" className="notice notice-error">Giải đã kết thúc. Điểm danh và phát race kit đã khóa.</p>;
   if (!allowed) return <p role="alert" className="notice notice-error">Bạn không được phân công {kit ? 'phát race kit' : 'điểm danh'} trong giải này. Chọn Phân công của tôi để xem công việc.</p>;
   const done = runner && (kit ? runner.logistics?.raceKitIssued : runner.logistics?.hasCheckedIn);
   return <section className="staff-panel">

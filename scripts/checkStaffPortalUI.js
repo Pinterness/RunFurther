@@ -100,7 +100,7 @@ const base = process.env.WEB_TEST_URL || 'http://localhost:3000';
     fs.mkdirSync('artifacts', { recursive: true }); await page.screenshot({ path: 'artifacts/staff-race-kit.png', fullPage: true });
     role = 'WATER_STATION';
     await page.goto(base + '/events/staff-fixture/staff');
-    await expect(page.getByText('Cổng A · 05:00')).toBeVisible(); await expect(page.getByRole('link', { name: 'Điểm danh', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('definition').filter({ hasText: 'Cổng A · 05:00' })).toBeVisible(); await expect(page.getByRole('link', { name: 'Điểm danh', exact: true })).toHaveCount(0);
     await page.goto(base + '/events/staff-fixture/staff/checkin');
     await expect(page.locator('p[role="alert"]')).toContainText('không được phân công');
     await expect(page.getByRole('button', { name: 'Quét QR bằng camera' })).toHaveCount(0);

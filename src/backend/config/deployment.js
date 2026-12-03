@@ -26,7 +26,7 @@ function corsOptions(config) {
     credentials: false, // All authentication uses explicit Bearer / x-login-code headers.
     methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization', 'x-login-code', 'Idempotency-Key'],
-    exposedHeaders: ['Retry-After'],
+    exposedHeaders: ['Retry-After', 'Date'],
     maxAge: 600,
   };
 }

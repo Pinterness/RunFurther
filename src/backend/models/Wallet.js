@@ -13,6 +13,13 @@ const walletSchema = new mongoose.Schema(
       default: 0,
       min: 0,
     },
+    // Phần của balance chỉ dùng để mua vé, không rút về ngân hàng và không mua trên marketplace (P24): tiền hoàn của
+    // đơn trả qua chuyển khoản, vì khoản đó đang nằm ở ngân hàng chủ giải chứ không ở nền tảng. Luôn <= balance.
+    lockedBalance: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
     currency: {
       type: String,
       default: 'VND',

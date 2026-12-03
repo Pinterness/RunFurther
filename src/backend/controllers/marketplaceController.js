@@ -1,7 +1,10 @@
 const { availableEvent, lockOperationalEvent } = require('../services/eventPolicy');
+const { optionalObjectId, optionalEnum } = require('../lib/queryParams');
 const crypto = require('crypto');
 const MarketplaceListing = require('../models/MarketplaceListing');
 const Registration = require('../models/Registration');
+const Booking = require('../models/Booking');
+const { ACTIVE_TICKET_STATUSES } = require('../services/bookingService');
 const Event = require('../models/Event');
 const User = require('../models/User');
 const { changeBalance } = require('../services/walletService');
@@ -21,8 +24,10 @@ async function listListings(req, res, next) {
     const page = Math.max(1, parseInt(req.query.page, 10) || 1);
     const limit = Math.min(50, Math.max(1, parseInt(req.query.limit, 10) || 20));
     const filter = { status: 'ACTIVE', $or: [{ listingType: 'GEAR' }, { eventId: { $in: await Event.distinct('_id', availableEvent) } }] };
-    if (req.query.listingType) filter.listingType = req.query.listingType;
-    if (req.query.eventId) filter.eventId = req.query.eventId;
+    const listingType = optionalEnum(req.query.listingType, ['BIB_TRANSFER', 'GEAR'], 'Loại tin');
+    const eventId = optionalObjectId(req.query.eventId, 'Mã giải');
+    if (listingType) filter.listingType = listingType;
+    if (eventId) filter.eventId = eventId;
     if (req.query.search) filter.title = { $regex: escapeRegex(String(req.query.search).slice(0, 120)), $options: 'i' };
     const [listings, total] = await Promise.all([
       MarketplaceListing.find(filter).populate('sellerId', 'fullName').populate('eventId', 'name slug dateInfo location').sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
@@ -66,6 +71,7 @@ async function createListing(req, res, next) {
 async function buyListing(req, res, next) {
   try {
     const listing = await transaction(async session => {
+      let sellerLocked = 0;
       const listing = await MarketplaceListing.findById(req.params.listingId).session(session);
       assert(listing, 404, 'Listing not found.');
       if (listing.status === 'SOLD' && String(listing.buyerId) === String(req.userId)) return listing;
@@ -77,8 +83,24 @@ async function buyListing(req, res, next) {
         const profile = req.body.newRunnerProfile;
         assert(profile && ['fullName', 'email', 'phone'].every(k => typeof profile[k] === 'string' && profile[k].trim()), 400, 'New runner name, email and phone are required.');
         await transferableEvent(listing.eventId, session);
+        // Một tài khoản một vé mỗi giải (P23), giống bước giữ chỗ: người mua đã có vé hoặc đang giữ chỗ giải này thì
+        // không mua thêm vé chuyển nhượng. Giải đã bị khóa ở transferableEvent nên kiểm này không bị chạy chen.
+        const owned = await Registration.exists({ userId: req.userId, eventId: listing.eventId, status: { $in: ACTIVE_TICKET_STATUSES } }).session(session);
+        assert(!owned, 409, 'Bạn đã có vé giải này. Xem vé trong mục Vé của tôi.', 'ALREADY_REGISTERED');
+        const holding = await Booking.exists({ userId: req.userId, eventId: listing.eventId, status: 'HOLD', expiresAt: { $gt: new Date() } }).session(session);
+        assert(!holding, 409, 'Bạn đang giữ chỗ ở giải này. Hãy thanh toán hoặc chờ đơn đang giữ hết hạn.', 'BOOKING_HOLD_EXISTS');
         const reg = await Registration.findOne({ _id: listing.registrationId, userId: listing.sellerId, status: 'PENDING_TRANSFER', 'logistics.hasCheckedIn': false, 'logistics.raceKitIssued': false }).session(session);
         assert(reg, 409, 'Ticket cannot be transferred.');
+        // P24: vé còn mang phần giá trị là tiền khóa (chỉ dùng mua vé) thì người bán, ở tầng bán lại nào cũng vậy, nhận phần
+        // tương ứng vẫn bị khóa; phần đó rời khỏi vé. Nếu không, bán vé trên marketplace thành đường đổi tiền khóa ra tiền
+        // rút được (soát chuyên gia P24: bán rẻ cho người quen rồi người đó bán lại đủ giá).
+        let ticketLocked = reg.payment.lockedValue;
+        if (ticketLocked === undefined || ticketLocked === null) {
+          const original = await Booking.findOne({ _id: reg.payment.bookingId, userId: listing.sellerId }).select('walletLockedUsed').session(session).lean();
+          ticketLocked = original?.walletLockedUsed || 0;
+        }
+        sellerLocked = Math.min(listing.price, ticketLocked);
+        reg.payment.lockedValue = ticketLocked - sellerLocked;
         reg.userId = req.userId;
         reg.runnerProfile = { ...profile, ...runnerDetails(profile, { required: true }) };
         if (profile.shirtSize) reg.logistics.shirtSize = profile.shirtSize;
@@ -87,7 +109,7 @@ async function buyListing(req, res, next) {
         await reg.save({ session });
       }
       await changeBalance({ userId: req.userId, amount: listing.price, type: 'DEBIT', referenceType: 'MARKETPLACE', referenceId: listing._id, key: 'BUY-' + listing._id }, session);
-      await changeBalance({ userId: listing.sellerId, amount: listing.price, type: 'CREDIT', referenceType: 'MARKETPLACE', referenceId: listing._id, key: 'SELL-' + listing._id }, session);
+      await changeBalance({ userId: listing.sellerId, amount: listing.price, type: 'CREDIT', referenceType: 'MARKETPLACE', referenceId: listing._id, key: 'SELL-' + listing._id, locked: sellerLocked }, session);
       listing.status = 'SOLD';
       listing.buyerId = req.userId;
       listing.soldAt = new Date();

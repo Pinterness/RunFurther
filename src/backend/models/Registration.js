@@ -21,6 +21,14 @@ const paymentSchema = new mongoose.Schema(
       required: true,
       min: 0,
     },
+    // P24: phần giá trị của vé còn đang là tiền khóa (tiền hoàn của vé chuyển khoản, chỉ dùng mua vé). Mỗi lần bán lại,
+    // người bán nhận phần khóa min(giá bán, lockedValue) và lockedValue giảm theo; lúc hoàn tiền, người giữ vé nhận phần
+    // khóa min(số hoàn, lockedValue). Nhờ vậy tổng tiền khóa của cả chuỗi bán lại luôn bằng số tiền khóa ban đầu.
+    // Không đặt mặc định: vé tạo trước khi có trường này dùng Booking.walletLockedUsed.
+    lockedValue: {
+      type: Number,
+      min: 0,
+    },
   },
   { _id: false },
 );
@@ -67,8 +75,12 @@ const logisticsSchema = new mongoose.Schema(
 
 const finishResultSchema = new mongoose.Schema(
   {
+    // P25: FINISHED (về đích), DNF (bỏ cuộc), DNS (không xuất phát). Kết quả cũ không có trường này mà có giờ hợp lệ
+    // được coi là FINISHED. Luật kiểm nằm ở src/backend/lib/finishResult.js.
+    status: { type: String, enum: ["FINISHED", "DNF", "DNS"] },
     chipTime: { type: String, trim: true },
     gunTime: { type: String, trim: true },
+    gunTimeSec: { type: Number, min: 0 },
     overallRank: { type: Number },
     genderRank: { type: Number },
     categoryRank: { type: Number },
@@ -134,6 +146,9 @@ const registrationSchema = new mongoose.Schema(
       type: finishResultSchema,
       default: null,
     },
+    // Mọi đường sửa kết quả tăng revision và đổi nguồn, để hoàn tác ở trạm không xóa lần sửa của máy khác.
+    finishRevision: { type: Number, default: 0, select: false },
+    finishLogId: { type: mongoose.Schema.Types.ObjectId, ref: 'FinishLog', default: null, select: false },
   },
   { timestamps: true },
 );
@@ -143,6 +158,8 @@ const registrationSchema = new mongoose.Schema(
 registrationSchema.index({ bibNumber: 1, eventId: 1 }, { name: 'unique_bib_per_event', unique: true, partialFilterExpression: { bibNumber: { $type: 'string' } } });
 registrationSchema.index({ 'payment.bookingId': 1 }, { unique: true });
 registrationSchema.index({ userId: 1, eventId: 1 });
+// Bảng kết quả, tra cứu ở trạm và danh sách người chạy của ban tổ chức đều lọc theo giải trước (P23).
+registrationSchema.index({ eventId: 1, categoryId: 1 });
 registrationSchema.index({ status: 1 });
 
 module.exports =

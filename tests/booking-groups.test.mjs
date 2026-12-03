@@ -116,3 +116,11 @@ describe('đường dẫn của nút', () => {
     assert.equal(rebookHref(booking('x', 'EXPIRED', minutes(-5), { eventId: { slug: '../admin' } })), '/events/..%2Fadmin/register');
   });
 });
+
+describe('groupBookings · vé đã trả rồi hủy (P24)', () => {
+  it('đơn đã hoàn tiền không hiện ở nhóm hết hạn, vì vé đã hủy hiện ở thẻ vé kèm số tiền hoàn', () => {
+    const { holding, closed } = groupBookings([booking('r', 'CANCELLED', minutes(-60), { refunded: true }), booking('c', 'CANCELLED', minutes(-60))], now);
+    assert.equal(holding.length, 0);
+    assert.deepEqual(closed.map(item => item.booking._id), ['c']);
+  });
+});

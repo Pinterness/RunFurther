@@ -218,13 +218,14 @@ test('Legacy accounts can create a runner profile and use it to purchase a ticke
   assert.equal(tickets.registrations[0].logistics.shirtSize, 'XL');
   assert.ok(tickets.registrations[0].qrToken);
 });
-async function hold(f, extra = {}) {
-  const r = await api('/bookings/hold', 'POST', { ...holdBody(f), ...extra }, f.u);
+// u: người giữ chỗ; mỗi tài khoản chỉ giữ một đơn mỗi giải (P23), nên đơn thứ hai trong cùng giải dùng người khác.
+async function hold(f, extra = {}, u = f.u) {
+  const r = await api('/bookings/hold', 'POST', { ...holdBody(f), ...extra }, u);
   assert.equal(r.status, 201, JSON.stringify(r)); return r.booking;
 }
-async function paid(f) {
-  const b = await hold(f);
-  const r = await api('/bookings/' + b._id + '/confirm', 'POST', { paymentMethod: 'WALLET' }, f.u);
+async function paid(f, u = f.u) {
+  const b = await hold(f, {}, u);
+  const r = await api('/bookings/' + b._id + '/confirm', 'POST', { paymentMethod: 'WALLET' }, u);
   assert.equal(r.status, 200, JSON.stringify(r)); return r;
 }
 
@@ -539,8 +540,9 @@ test('Achievements count verified results, not purchased tickets', async () => {
     makeEvent('Completed race', 1, 'COMPLETED'),
   ]);
   const path = '/events?search=' + encodeURIComponent(prefix);
-  const oldList = await api(path + '&limit=3');
-  assert.ok(oldList.events.every(event => new Date(event.dateInfo.raceDate).getTime() < now));
+  // Không lọc thì DB có đủ giải cũ; từ P31 giải đã qua xếp sau giải sắp chạy nên lấy cả danh sách để thấy chúng.
+  const oldList = await api(path + '&finished=include&limit=20');
+  assert.ok(oldList.events.some(event => new Date(event.dateInfo.raceDate).getTime() < now));
   const first = await api(path + '&upcoming=true&limit=3');
   assert.equal(first.status, 200); assert.equal(first.pagination.total, 5); assert.equal(first.pagination.totalPages, 2);
   assert.equal(first.events[0]._id, String(f.event._id)); assert.equal(first.events[0].price, 100000);
@@ -638,7 +640,7 @@ test('Organizer approval is required before creation and only Super Admin can re
 });
 
 test('Moderation preserves records, blocks commerce and operations, and records every reason', async () => {
-  const f = await fixture(), ticket = await paid(f), held = await hold(f), moderator = await user('SUPER_ADMIN');
+  const f = await fixture(), ticket = await paid(f), holder = await user(), held = await hold(f, {}, holder), moderator = await user('SUPER_ADMIN');
   const listing = await api('/marketplace', 'POST', { listingType: 'BIB_TRANSFER', registrationId: ticket.registration._id, title: 'Moderated transfer', price: 100000 }, f.u);
   const path = '/admin/platform/events/' + f.event._id;
   assert.equal((await api(path + '/moderation', 'POST', { action: 'SUSPENDED', reason: 'Test rule violation' }, f.owner)).status, 403);
@@ -649,10 +651,10 @@ test('Moderation preserves records, blocks commerce and operations, and records 
     assert.equal((await api('/events?search=' + f.event.slug)).events.length, 0);
     assert.equal((await api('/organizations/' + f.org.slug)).events.length, 0);
     assert.equal((await api('/marketplace?eventId=' + f.event._id)).listings.length, 0);
-    assert.equal((await api('/bookings/hold', 'POST', holdBody(f), f.u)).status, 409);
-    assert.equal((await api('/bookings/' + held._id + '/confirm', 'POST', { paymentMethod: 'WALLET' }, f.u)).status, 409);
-    assert.equal((await api('/bookings/' + held._id + '/confirm', 'POST', { paymentMethod: 'VIETQR' }, f.u)).status, 409);
-    const blocked = await api('/bookings/' + held._id, 'GET', null, f.u);
+    assert.equal((await api('/bookings/hold', 'POST', holdBody(f), await user())).status, 409);
+    assert.equal((await api('/bookings/' + held._id + '/confirm', 'POST', { paymentMethod: 'WALLET' }, holder)).status, 409);
+    assert.equal((await api('/bookings/' + held._id + '/confirm', 'POST', { paymentMethod: 'VIETQR' }, holder)).status, 409);
+    const blocked = await api('/bookings/' + held._id, 'GET', null, holder);
     assert.equal(blocked.paymentBlocked, true);
     assert.equal(blocked.vietQrUrl, null);
     assert.equal((await api('/admin/events/' + f.event._id, 'PATCH', { moderation: { state: 'ACTIVE' }, status: 'REGISTRATION_OPEN' }, f.owner)).status, 409);
@@ -672,7 +674,7 @@ test('Moderation preserves records, blocks commerce and operations, and records 
   assert.equal((await api(path + '/moderation', 'POST', { action: 'ACTIVE', reason: 'Violation resolved' }, moderator)).status, 200);
   assert.equal((await api(path + '/history', 'GET', null, moderator)).history.length, 3);
   assert.equal((await api('/events/' + f.event.slug)).status, 200);
-  assert.equal((await api('/bookings/' + held._id + '/confirm', 'POST', { paymentMethod: 'WALLET' }, f.u)).status, 200);
+  assert.equal((await api('/bookings/' + held._id + '/confirm', 'POST', { paymentMethod: 'WALLET' }, holder)).status, 200);
 });
 
 test('Ticket payments belong to the event owner; Super Admin only reviews wallet top-ups', async () => {
@@ -734,7 +736,7 @@ test('Event image upload decodes real images, enforces ownership and serves safe
 test('Event owners can disable, restore, delete and replace their bank without losing pending transfers', async () => {
   const f = await fixture(), moderator = await user('SUPER_ADMIN'), outsider = await user();
   const path = '/admin/events/' + f.event._id;
-  const pendingBooking = await hold(f), reusable = await hold(f);
+  const pendingBooking = await hold(f), second = await user(), third = await user(), reusable = await hold(f, {}, second);
   const pending = await api('/bookings/' + pendingBooking._id + '/confirm', 'POST', { paymentMethod: 'VIETQR' }, f.u);
   assert.equal(pending.status, 202);
   for (const denied of [f.u, moderator, outsider]) {
@@ -745,19 +747,19 @@ test('Event owners can disable, restore, delete and replace their bank without l
   assert.equal(disabled.event.bankAccountInfo.accountNo, '123456789');
   assert.equal((await api(path, 'GET', null, f.owner)).event.bankTransferEnabled, false);
   assert.equal((await api('/events/' + f.event.slug)).event.bankAccountInfo, undefined);
-  const hidden = await api('/bookings/' + reusable._id, 'GET', null, f.u);
+  const hidden = await api('/bookings/' + reusable._id, 'GET', null, second);
   assert.equal(hidden.bankInfo, null);
   assert.equal(hidden.vietQrUrl, null);
   assert.equal(hidden.booking.bankSnapshot, undefined);
   assert.equal(hidden.booking.eventId.bankAccountInfo, undefined);
-  assert.equal((await api('/bookings/' + reusable._id + '/confirm', 'POST', { paymentMethod: 'VIETQR' }, f.u)).status, 409);
-  const walletOnly = await api('/bookings/hold', 'POST', holdBody(f), f.u);
+  assert.equal((await api('/bookings/' + reusable._id + '/confirm', 'POST', { paymentMethod: 'VIETQR' }, second)).status, 409);
+  const walletOnly = await api('/bookings/hold', 'POST', holdBody(f), third);
   assert.equal(walletOnly.bankInfo, null);
-  const paidFromWallet = await api('/bookings/' + walletOnly.booking._id + '/confirm', 'POST', { paymentMethod: 'WALLET' }, f.u);
+  const paidFromWallet = await api('/bookings/' + walletOnly.booking._id + '/confirm', 'POST', { paymentMethod: 'WALLET' }, third);
   assert.equal(paidFromWallet.status, 200);
   assert.equal(paidFromWallet.booking.bankSnapshot, undefined);
   assert.equal((await api(path, 'PATCH', { bankTransferEnabled: true }, f.owner)).status, 200);
-  assert.ok((await api('/bookings/' + reusable._id, 'GET', null, f.u)).vietQrUrl);
+  assert.ok((await api('/bookings/' + reusable._id, 'GET', null, second)).vietQrUrl);
   const removed = await api(path, 'PATCH', { bankAccountInfo: {}, bankTransferEnabled: false }, f.owner);
   assert.equal(removed.event.bankAccountInfo.accountNo, '');
   assert.equal((await api(path, 'PATCH', { bankTransferEnabled: true }, f.owner)).status, 400);
@@ -767,8 +769,8 @@ test('Event owners can disable, restore, delete and replace their bank without l
   assert.equal((await Booking.findById(pendingBooking._id)).status, 'PAID');
   const replacement = { bankBin: '970422', accountNo: '765432100', accountName: 'NEW ORGANIZER BANK' };
   assert.equal((await api(path, 'PATCH', { bankAccountInfo: replacement, bankTransferEnabled: true }, f.owner)).status, 200);
-  assert.equal((await api('/bookings/' + reusable._id, 'GET', null, f.u)).vietQrUrl, null);
-  assert.equal((await api('/bookings/hold', 'POST', holdBody(f), f.u)).bankInfo.accountNo, replacement.accountNo);
+  assert.equal((await api('/bookings/' + reusable._id, 'GET', null, second)).vietQrUrl, null);
+  assert.equal((await api('/bookings/hold', 'POST', holdBody(f), await user())).bankInfo.accountNo, replacement.accountNo);
 });
 
 test('Bank settings validate against the directory; checkout freezes destination and amount', async () => {
@@ -812,8 +814,8 @@ test('Missing or legacy unsnapshotted bank info cannot submit transfers; wallet 
   assert.equal(await Payment.countDocuments({ bookingId: response.booking._id }), 0);
   assert.equal((await api('/bookings/' + response.booking._id + '/confirm', 'POST', { paymentMethod: 'WALLET' }, f.u)).status, 200);
   await Category.updateOne({ _id: f.category._id }, { price: 0 });
-  const free = await hold(f);
-  assert.equal((await api('/bookings/' + free._id + '/confirm', 'POST', { paymentMethod: 'VIETQR' }, f.u)).status, 200);
+  const freeRunner = await user(), free = await hold(f, {}, freeRunner);
+  assert.equal((await api('/bookings/' + free._id + '/confirm', 'POST', { paymentMethod: 'VIETQR' }, freeRunner)).status, 200);
 });
 test('Event creator is assigned server-side; organizer lists only owned events', async () => {
   const a = await ownedEvent(), b = await ownedEvent();

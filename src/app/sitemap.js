@@ -12,7 +12,7 @@ async function publicEvents() {
   const events = [];
   try {
     for (let page = 1; page <= MAX_PAGES; page += 1) {
-      const response = await fetch(`${API_BASE_URL}/events?limit=100&page=${page}`, { next: { revalidate: 3600 }, signal: AbortSignal.timeout(5000) });
+      const response = await fetch(`${API_BASE_URL}/events?limit=100&finished=include&page=${page}`, { next: { revalidate: 3600 }, signal: AbortSignal.timeout(5000) });
       if (!response.ok) break;
       const data = await response.json();
       events.push(...(data.events ?? []));

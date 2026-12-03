@@ -9,8 +9,7 @@ const ERROR_CODES = require('../lib/errorCodes');
 const { httpError } = require('../lib/errors');
 
 const OBJECT_ID_PATTERN = /^[a-f\d]{24}$/i;
-// Tên dịch vụ thêm. Giá từng dịch vụ đang nằm trong bookingController (P28 sẽ đổi theo từng giải), nên biên lai ghi
-// tổng tiền dịch vụ thêm = totalAmount − price, đúng số tiền đã thu, thay vì chép lại giá.
+// Đơn cũ chưa có bản chụp: giữ tên hai gói cũ và tổng tiền đã thu, không tra cấu hình giải hiện tại.
 const ADDON_NAMES = { photoPackage: 'Gói ảnh', pastaParty: 'Pasta party' };
 
 const notFound = () => httpError(404, 'Không tìm thấy biên lai.', ERROR_CODES.RECEIPT_NOT_FOUND);
@@ -35,10 +34,14 @@ async function bookingReceipt(userId, id) {
   ]);
   const eventName = booking.eventId?.name ?? 'Giải chạy';
   const categoryName = booking.categoryId?.name ?? 'Cự ly';
-  const addons = Object.entries(ADDON_NAMES).filter(([key]) => booking.addons?.[key]).map(([, name]) => name);
-  const addonsAmount = booking.totalAmount - booking.price;
   const lines = [{ label: `Vé ${categoryName} · ${eventName}`, amount: booking.price }];
-  if (addonsAmount > 0) lines.push({ label: `Dịch vụ thêm: ${addons.join(', ') || 'khác'}`, amount: addonsAmount });
+  if (Array.isArray(booking.addonSnapshot)) {
+    for (const item of booking.addonSnapshot) lines.push({ label: `Dịch vụ thêm: ${item.name}`, amount: item.price });
+  } else {
+    const addons = Object.entries(ADDON_NAMES).filter(([key]) => booking.addons?.[key]).map(([, name]) => name);
+    const addonsAmount = booking.totalAmount - booking.price;
+    if (addonsAmount > 0) lines.push({ label: `Dịch vụ thêm: ${addons.join(', ') || 'khác'}`, amount: addonsAmount });
+  }
   const byTransfer = booking.paymentMethod === 'VIETQR';
   return {
     kind: 'booking',

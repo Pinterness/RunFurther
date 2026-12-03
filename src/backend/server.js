@@ -26,11 +26,16 @@ app.use(helmet());
 app.use(cors(corsOptions(httpConfig)));
 // HMAC verification must see the original bytes, before express.json consumes the stream.
 app.use('/api/payments/webhooks/sepay', require('./controllers/sepayController').webhookRouter);
+// Nhập kết quả hàng loạt (P25) gửi tới 2.000 dòng, khoảng 150 KB, vượt giới hạn 100 KB mặc định. Chỉ nới cho đúng
+// đường này; body đã đọc ở đây thì express.json() bên dưới bỏ qua. Mọi API khác giữ 100 KB.
+app.use(/^\/api\/admin\/events\/[^/]+\/results\/bulk$/, express.json({ limit: '512kb' }));
 app.use(require('./middlewares/contentImageBody').usualJson);
 app.use(express.urlencoded({ extended: true }));
 const rateLimit = require('./middlewares/rateLimit');
 app.use('/api/auth', rateLimit(30));
-app.use('/api/staff', rateLimit(300));
+// Các trạm chung IP vẫn có trần bảo vệ; API ngày đua đếm chặt hơn theo tài khoản sau xác thực.
+// Đường đăng nhập và bộ chặn nhập sai PIN giữ giới hạn riêng như cũ.
+app.use('/api/staff', rateLimit(3000));
 app.use('/api/registrations/lookup', rateLimit(30));
 app.use('/api/wallet/topup', rateLimit(Number(process.env.WALLET_TOPUP_RATE_LIMIT) || 10));
 
@@ -75,16 +80,14 @@ async function startServer() {
   await Promise.all(Object.values(mongoose.models).map(model => model.init()));
   // P27: index unique cũ của báo cáo bài chặn báo cáo bình luận; gỡ một lần, các lần khởi động sau không làm gì.
   await require('./models/PostReport').dropLegacyIndexes();
-  const { expireBookings } = require('./services/bookingService');
+  // P23: bộ đếm BIB đổi khóa từ cự ly sang tiền tố mã; gỡ index cũ nếu DB còn.
+  await require('./models/BibCounter').dropLegacyIndexes();
+  const { runPaymentMaintenance } = require('./services/paymentMaintenance');
   let cleaning = false;
   const clean = async () => {
     if (cleaning) return;
     cleaning = true;
-    try {
-      await expireBookings();
-      await require('./services/sepayService').resumePendingReceipts();
-    } catch (error) { console.error('Payment maintenance failed:', error.message); }
-    finally { cleaning = false; }
+    try { await runPaymentMaintenance(); } finally { cleaning = false; }
   };
   await clean();
   const expiryTimer = setInterval(clean, 30000);

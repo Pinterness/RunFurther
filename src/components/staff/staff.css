@@ -3,7 +3,7 @@
 .staff-workspace .quiet-button:hover{transform:none}
 .staff-topbar,.staff-section-heading{display:flex;justify-content:space-between;align-items:center;gap:20px;flex-wrap:wrap}
 .staff-topbar{padding-bottom:20px;border-bottom:1px solid var(--border)}
-.staff-topbar>a{font-weight:700}.staff-heading{margin:32px 0 24px}.staff-heading h1{font-size:clamp(26px,4vw,38px);line-height:1.2;margin:8px 0}.staff-heading p{color:var(--muted)}
+.staff-topbar>a{font-weight:700;display:inline-flex;align-items:center;min-height:44px;min-width:44px}.staff-heading{margin:32px 0 24px}.staff-heading h1{font-size:clamp(26px,4vw,38px);line-height:1.2;margin:8px 0}.staff-heading p{color:var(--muted)}
 .staff-actions{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:20px 0}.staff-actions>*{max-width:100%}
 .staff-panel{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-panel);padding:clamp(18px,3vw,32px);margin:24px 0}
 .staff-panel h2{font-size:24px;line-height:1.25;margin-bottom:12px}.staff-panel p{line-height:1.65}.staff-panel label{display:grid;gap:8px;font-weight:600}
