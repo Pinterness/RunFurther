@@ -1,8 +1,11 @@
+const mongoose = require('mongoose');
 const { lockOperationalEvent } = require('../services/eventPolicy');
 const Event = require('../models/Event');
 const EventCategory = require('../models/EventCategory');
 const Organization = require('../models/Organization');
 const Registration = require('../models/Registration');
+const Booking = require('../models/Booking');
+const Refund = require('../models/Refund');
 const EventAccount = require('../models/EventAccount');
 const transaction = require('../services/transaction');
 const { assert, httpError } = require('../lib/errors');
@@ -125,6 +128,39 @@ async function exportRunners(req, res, next) {
     res.json({ rows, total, truncated: total > rows.length });
   } catch (error) { next(error); }
 }
+// Báo cáo doanh thu theo cự ly (P25). Đọc từ đơn (Booking) chứ không từ vé: vé bán lại trên marketplace không tạo
+// đơn mới, nên tiền của chủ giải chỉ là tiền của đơn gốc. Vé hủy lấy từ bảng Refund (P24), mỗi đơn hoàn đúng một lần;
+// đơn giữ chỗ rồi hết hạn hoặc tự hủy chưa từng trả tiền nên không tính.
+const REVENUE_FIELDS = ['paidCount', 'grossAmount', 'pointsDiscount', 'collectedAmount', 'cancelledCount', 'refundedAmount'];
+async function revenueReport(req, res, next) {
+  try {
+    const eventId = new mongoose.Types.ObjectId(String(req.params.eventId));
+    const [categories, paid, refunded] = await Promise.all([
+      EventCategory.find({ eventId }).select('code name distance').sort({ distance: -1, code: 1 }).lean(),
+      Booking.aggregate([{ $match: { eventId, status: 'PAID' } }, { $group: {
+        _id: '$categoryId', paidCount: { $sum: 1 }, grossAmount: { $sum: '$totalAmount' },
+        pointsDiscount: { $sum: '$pointsDiscount' }, collectedAmount: { $sum: '$finalAmount' },
+      } }]),
+      // Refund không lưu cự ly, nên ghép sang đơn gốc để biết vé hủy thuộc cự ly nào.
+      Refund.aggregate([{ $match: { eventId } },
+        { $lookup: { from: Booking.collection.name, localField: 'bookingId', foreignField: '_id', as: 'booking', pipeline: [{ $project: { categoryId: 1 } }] } },
+        { $group: { _id: { $first: '$booking.categoryId' }, cancelledCount: { $sum: 1 }, refundedAmount: { $sum: '$amount' } } }]),
+    ]);
+    const rows = new Map(categories.map(category => [String(category._id), {
+      categoryId: String(category._id), code: category.code, name: category.name, distance: category.distance,
+      ...Object.fromEntries(REVENUE_FIELDS.map(field => [field, 0])),
+    }]));
+    for (const { _id, ...sums } of [...paid, ...refunded]) {
+      // Đơn thuộc cự ly không còn tồn tại vẫn được tính, gom vào một dòng riêng ở cuối, để tổng luôn khớp.
+      const key = String(_id);
+      if (!rows.has(key)) rows.set(key, { categoryId: _id ? key : null, code: null, name: null, distance: null, ...Object.fromEntries(REVENUE_FIELDS.map(field => [field, 0])) });
+      Object.assign(rows.get(key), sums);
+    }
+    const list = [...rows.values()];
+    const totals = Object.fromEntries(REVENUE_FIELDS.map(field => [field, list.reduce((sum, row) => sum + row[field], 0)]));
+    res.json({ categories: list, totals });
+  } catch (error) { next(error); }
+}
 async function saveResult(req, res, next) {
   try {
     const data = pick(req.body, ['chipTime', 'gunTime']);
@@ -150,5 +186,5 @@ async function refundAll(req, res, next) {
 async function refundSummary(req, res, next) {
   try { res.json(await cancellation.refundSummary(req.params.eventId)); } catch (error) { next(error); }
 }
-module.exports = { createEvent, updateEvent, saveCategory, listRunners, exportRunners, saveResult, refundAll, refundSummary };
+module.exports = { createEvent, updateEvent, saveCategory, listRunners, exportRunners, revenueReport, saveResult, refundAll, refundSummary };
 

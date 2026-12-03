@@ -12,6 +12,9 @@ const EventCategory = require('../src/backend/models/EventCategory');
 const EventAccount = require('../src/backend/models/EventAccount');
 const Registration = require('../src/backend/models/Registration');
 const Organization = require('../src/backend/models/Organization');
+const OrganizerApplication = require('../src/backend/models/OrganizerApplication');
+const Booking = require('../src/backend/models/Booking');
+const Refund = require('../src/backend/models/Refund');
 const { createBackendHarness } = require('./helpers/backendHarness');
 
 const harness = createBackendHarness({ app, dbName: 'runfurther_organizer_export' });
@@ -23,13 +26,17 @@ after(harness.stop);
 let seq = 0;
 const DAY = 86400000;
 
-// Một giải đã đóng đăng ký, có hai cự ly 21K và 5K, chủ giải có tài khoản EVENT_ADMIN.
-async function makeEvent() {
+// Một giải có hai cự ly 21K và 5K, chủ giải có tài khoản EVENT_ADMIN. Mặc định đã đóng đăng ký; open: true thì đang
+// mở bán và còn 30 ngày tới ngày chạy, để mua và tự hủy vé được qua API thật.
+async function makeEvent({ open = false } = {}) {
   const owner = await createUser();
   const org = await Organization.create({ name: 'BTC thử', slug: 'btc-xuat-' + (++seq), ownerId: owner.id });
+  if (open) await OrganizerApplication.create({ userId: owner.id, organizationName: 'BTC thử', phone: '0900000000', description: 'Thử', status: 'APPROVED' });
   const event = await Event.create({
-    slug: 'giai-xuat-' + (++seq), name: 'Giải thử xuất CSV', createdBy: owner.id, organizerId: org._id, status: 'REGISTRATION_CLOSED',
-    dateInfo: { registrationStart: new Date(Date.now() - 20 * DAY), registrationEnd: new Date(Date.now() - DAY), raceDate: new Date(Date.now() + 5 * DAY) },
+    slug: 'giai-xuat-' + (++seq), name: 'Giải thử xuất CSV', createdBy: owner.id, organizerId: org._id, status: open ? 'REGISTRATION_OPEN' : 'REGISTRATION_CLOSED',
+    dateInfo: open
+      ? { registrationStart: new Date(Date.now() - DAY), registrationEnd: new Date(Date.now() + DAY), raceDate: new Date(Date.now() + 30 * DAY) }
+      : { registrationStart: new Date(Date.now() - 20 * DAY), registrationEnd: new Date(Date.now() - DAY), raceDate: new Date(Date.now() + 5 * DAY) },
     location: { city: 'Huế', venue: 'Công viên' },
   });
   const half = await EventCategory.create({ eventId: event._id, code: '21K', name: 'Bán marathon', distance: 21, price: 500000, quotaTotal: 6000 });
@@ -119,5 +126,86 @@ describe('Task 2 · GET /api/admin/events/:eventId/runners/export', () => {
     assert.equal((await exportOf(f, stranger.owner)).status, 403);
     assert.equal((await request('/admin/events/' + f.event._id + '/runners/export')).status, 401);
     assert.equal((await exportOf(f, admin)).status, 403);
+  });
+});
+
+// Một đơn ghi thẳng vào DB. Doanh thu đọc từ đơn (Booking), không đọc từ vé, vì vé bán lại trên marketplace
+// không tạo đơn mới: tiền của chủ giải chỉ là tiền của đơn gốc.
+function order(f, category, status, extra = {}) {
+  const n = ++seq;
+  return {
+    orderCode: 'XUAT' + n, userId: new mongoose.Types.ObjectId(), eventId: f.event._id, categoryId: category._id,
+    runnerInfo: { fullName: 'Người mua ' + n, email: `mua${n}@test.local`, phone: '0900000000' },
+    price: category.price, totalAmount: category.price, pointsDiscount: 0, finalAmount: category.price,
+    paymentMethod: 'WALLET', status, expiresAt: new Date(Date.now() + DAY), ...extra,
+  };
+}
+
+const revenueOf = (f, as = f.owner) => request('/admin/events/' + f.event._id + '/revenue', { as });
+const rowOf = (body, category) => body.categories.find(row => row.code === category.code);
+
+describe('Task 3 · GET /api/admin/events/:eventId/revenue', () => {
+  it('tính theo từng cự ly: vé đã trả, tổng tiền, tiền giảm bằng RunPoints, tiền thực thu, vé hủy và tiền đã hoàn', async () => {
+    const f = await makeEvent(), other = await makeEvent();
+    const ten = await EventCategory.create({ eventId: f.event._id, code: '10K', name: 'Mười cây', distance: 10, price: 300000, quotaTotal: 100 });
+    const [, , , cancelled] = await Booking.create([
+      order(f, f.half, 'PAID'),
+      order(f, f.half, 'PAID', { pointsDiscount: 20000, finalAmount: 480000 }),
+      order(f, f.half, 'PAID', { totalAmount: 650000, finalAmount: 650000 }),
+      order(f, f.half, 'CANCELLED'),
+      order(f, f.half, 'HOLD'), order(f, f.half, 'EXPIRED'), order(f, f.short, 'PAID'),
+      order(other, other.half, 'PAID'),
+    ]);
+    await Refund.create({ bookingId: cancelled._id, eventId: f.event._id, recipientId: cancelled.userId, reason: 'SELF_CANCEL', paidAmount: 500000, amount: 500000 });
+
+    const result = await revenueOf(f);
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    assert.deepEqual(rowOf(result.body, f.half), {
+      categoryId: String(f.half._id), code: '21K', name: 'Bán marathon', distance: 21,
+      paidCount: 3, grossAmount: 1650000, pointsDiscount: 20000, collectedAmount: 1630000, cancelledCount: 1, refundedAmount: 500000,
+    });
+    assert.deepEqual(rowOf(result.body, f.short), {
+      categoryId: String(f.short._id), code: '5K', name: 'Chạy vui', distance: 5,
+      paidCount: 1, grossAmount: 200000, pointsDiscount: 0, collectedAmount: 200000, cancelledCount: 0, refundedAmount: 0,
+    });
+    // Cự ly chưa bán được vé nào vẫn có dòng, toàn số 0.
+    assert.equal(rowOf(result.body, ten).paidCount, 0);
+    assert.deepEqual(result.body.totals, { paidCount: 4, grossAmount: 1850000, pointsDiscount: 20000, collectedAmount: 1830000, cancelledCount: 1, refundedAmount: 500000 });
+  });
+
+  it('cự ly dài đứng trước, giống bảng kết quả', async () => {
+    const f = await makeEvent();
+    await EventCategory.create({ eventId: f.event._id, code: '10K', name: 'Mười cây', distance: 10, price: 300000, quotaTotal: 100 });
+    const result = await revenueOf(f);
+    assert.deepEqual(result.body.categories.map(row => row.code), ['21K', '10K', '5K']);
+  });
+
+  it('vé mua bằng ví rồi tự hủy qua API thật (P24) hiện ở cột vé hủy và tiền đã hoàn, không còn trong tiền thực thu', async () => {
+    // Mỗi người chỉ giữ được một vé mỗi giải, nên hai vé là của hai người.
+    const f = await makeEvent({ open: true }), keeper = await createUser({ balance: 1000000 }), quitter = await createUser({ balance: 1000000 });
+    const runnerInfo = { fullName: 'Người chạy', email: 'nguoichay@test.local', phone: '0900000000', birthday: '1995-04-12', nationality: 'Việt Nam' };
+    const buy = async runner => {
+      const held = await request('/bookings/hold', { method: 'POST', as: runner, body: { eventId: f.event._id, categoryId: f.short._id, runnerInfo, paymentMethod: 'WALLET' } });
+      assert.equal(held.status, 201, JSON.stringify(held.body));
+      const paid = await request('/bookings/' + held.body.booking._id + '/confirm', { method: 'POST', as: runner, body: { paymentMethod: 'WALLET' } });
+      assert.equal(paid.status, 200, JSON.stringify(paid.body));
+      return held.body.booking._id;
+    };
+    await buy(keeper);
+    const second = await buy(quitter);
+    const cancelled = await request('/bookings/' + second + '/cancel', { method: 'POST', as: quitter });
+    assert.equal(cancelled.status, 200, JSON.stringify(cancelled.body));
+
+    const row = rowOf((await revenueOf(f)).body, f.short);
+    assert.equal(row.paidCount, 1);
+    assert.equal(row.collectedAmount, 200000);
+    assert.equal(row.cancelledCount, 1);
+    assert.equal(row.refundedAmount, 200000);
+  });
+
+  it('chủ giải khác và Super Admin bị chặn 403', async () => {
+    const f = await makeEvent(), stranger = await makeEvent(), admin = await createUser({ role: 'SUPER_ADMIN' });
+    assert.equal((await revenueOf(f, stranger.owner)).status, 403);
+    assert.equal((await revenueOf(f, admin)).status, 403);
   });
 });
