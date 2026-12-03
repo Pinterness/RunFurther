@@ -1,8 +1,11 @@
+const mongoose = require('mongoose');
 const { lockOperationalEvent } = require('../services/eventPolicy');
 const Event = require('../models/Event');
 const EventCategory = require('../models/EventCategory');
 const Organization = require('../models/Organization');
 const Registration = require('../models/Registration');
+const Booking = require('../models/Booking');
+const Refund = require('../models/Refund');
 const EventAccount = require('../models/EventAccount');
 const transaction = require('../services/transaction');
 const { assert, httpError } = require('../lib/errors');
@@ -11,6 +14,7 @@ const { EVENT_STATUSES, canChangeEventStatus, nextEventStatuses } = require('../
 const { bankSettingsPatch, listBanks } = require('../services/bankService');
 const { validateImages } = require('./imageController');
 const cancellation = require('../services/cancellationService');
+const { parseFinishResult } = require('../lib/finishResult');
 function pick(body, keys) { return Object.fromEntries(keys.filter(key => body[key] !== undefined).map(key => [key, body[key]])); }
 function validateDates(dates) {
   const { registrationStart, registrationEnd, raceDate } = dates;
@@ -102,11 +106,74 @@ async function listRunners(req, res, next) {
     res.json({ registrations, total: await Registration.countDocuments(filter), page });
   } catch (error) { next(error); }
 }
+// Xuất danh sách người chạy cho ban tổ chức (P25). Trả JSON, trang ban tổ chức tự dựng CSV bằng src/lib/csv.js.
+// Không chia trang như listRunners, nhưng chặn ở 5.000 dòng để một lần tải không kéo quá nhiều dữ liệu từ Atlas Free.
+const EXPORT_LIMIT = 5000;
+// Chỉ người còn giữ vé (kể cả vé đang rao bán). Vé đã hủy hay bản đã chuyển nhượng không còn là người chạy của giải:
+// xuất ra thì lộ SĐT người không còn vé, làm sai số áo cần chuẩn bị và chiếm chỗ trong giới hạn 5.000 dòng.
+const EXPORT_TICKET_STATUSES = ['CONFIRMED', 'CHECKED_IN', 'KIT_COLLECTED', 'PENDING_TRANSFER'];
+// Kết quả cũ (trước P25) không có status: có chip time thì là về đích, chưa có gì thì là chưa nhập (null).
+const resultStatusOf = result => result?.status ?? (result?.chipTime ? 'FINISHED' : null);
+async function exportRunners(req, res, next) {
+  try {
+    const filter = { eventId: req.params.eventId, status: { $in: EXPORT_TICKET_STATUSES } };
+    const [registrations, total] = await Promise.all([
+      Registration.find(filter)
+        .select('bibNumber status categoryId runnerProfile.fullName runnerProfile.gender runnerProfile.phone logistics.shirtSize logistics.hasCheckedIn logistics.raceKitIssued finishResult.status finishResult.chipTime finishResult.gunTime')
+        .populate('categoryId', 'name distance').sort({ bibNumber: 1, _id: 1 }).limit(EXPORT_LIMIT).lean(),
+      Registration.countDocuments(filter),
+    ]);
+    // Chỉ những cột file CSV cần. Không trả email, mã QR hay dữ liệu thanh toán: file tải về dễ bị chuyền tay.
+    const rows = registrations.map(item => ({
+      bibNumber: item.bibNumber ?? null, fullName: item.runnerProfile.fullName,
+      category: item.categoryId?.name ?? null, distance: item.categoryId?.distance ?? null,
+      gender: item.runnerProfile.gender ?? null, shirtSize: item.logistics?.shirtSize ?? null, phone: item.runnerProfile.phone,
+      status: item.status, checkedIn: Boolean(item.logistics?.hasCheckedIn), kitCollected: Boolean(item.logistics?.raceKitIssued),
+      resultStatus: resultStatusOf(item.finishResult),
+      chipTime: item.finishResult?.chipTime ?? null, gunTime: item.finishResult?.gunTime ?? null,
+    }));
+    res.json({ rows, total, truncated: total > rows.length });
+  } catch (error) { next(error); }
+}
+// Báo cáo doanh thu theo cự ly (P25). Đọc từ đơn (Booking) chứ không từ vé: vé bán lại trên marketplace không tạo
+// đơn mới, nên tiền của chủ giải chỉ là tiền của đơn gốc. Vé hủy lấy từ bảng Refund (P24), mỗi đơn hoàn đúng một lần;
+// đơn giữ chỗ rồi hết hạn hoặc tự hủy chưa từng trả tiền nên không tính.
+const REVENUE_FIELDS = ['paidCount', 'grossAmount', 'pointsDiscount', 'collectedAmount', 'cancelledCount', 'refundedAmount'];
+async function revenueReport(req, res, next) {
+  try {
+    const eventId = new mongoose.Types.ObjectId(String(req.params.eventId));
+    const [categories, paid, refunded] = await Promise.all([
+      EventCategory.find({ eventId }).select('code name distance').sort({ distance: -1, code: 1 }).lean(),
+      Booking.aggregate([{ $match: { eventId, status: 'PAID' } }, { $group: {
+        _id: '$categoryId', paidCount: { $sum: 1 }, grossAmount: { $sum: '$totalAmount' },
+        pointsDiscount: { $sum: '$pointsDiscount' }, collectedAmount: { $sum: '$finalAmount' },
+      } }]),
+      // Refund không lưu cự ly, nên ghép sang đơn gốc để biết vé hủy thuộc cự ly nào.
+      Refund.aggregate([{ $match: { eventId } },
+        { $lookup: { from: Booking.collection.name, localField: 'bookingId', foreignField: '_id', as: 'booking', pipeline: [{ $project: { categoryId: 1 } }] } },
+        { $group: { _id: { $first: '$booking.categoryId' }, cancelledCount: { $sum: 1 }, refundedAmount: { $sum: '$amount' } } }]),
+    ]);
+    const rows = new Map(categories.map(category => [String(category._id), {
+      categoryId: String(category._id), code: category.code, name: category.name, distance: category.distance,
+      ...Object.fromEntries(REVENUE_FIELDS.map(field => [field, 0])),
+    }]));
+    for (const { _id, ...sums } of [...paid, ...refunded]) {
+      // Đơn thuộc cự ly không còn tồn tại vẫn được tính (mỗi cự ly như vậy một dòng không có tên, ở cuối), để tổng luôn khớp.
+      const key = String(_id);
+      if (!rows.has(key)) rows.set(key, { categoryId: _id ? key : null, code: null, name: null, distance: null, ...Object.fromEntries(REVENUE_FIELDS.map(field => [field, 0])) });
+      Object.assign(rows.get(key), sums);
+    }
+    const list = [...rows.values()];
+    const totals = Object.fromEntries(REVENUE_FIELDS.map(field => [field, list.reduce((sum, row) => sum + row[field], 0)]));
+    res.json({ categories: list, totals });
+  } catch (error) { next(error); }
+}
 async function saveResult(req, res, next) {
   try {
-    const data = pick(req.body, ['chipTime', 'gunTime']);
-    assert(typeof data.chipTime === 'string' && /^\d{1,3}:[0-5]\d:[0-5]\d$/.test(data.chipTime), 400, 'chipTime must be HHH:MM:SS.');
-    if (data.gunTime) assert(/^\d{1,3}:[0-5]\d:[0-5]\d$/.test(data.gunTime), 400, 'Invalid gunTime.');
+    // Không gửi status thì là FINISHED như trước P25. DNF/DNS ghi đè cả object nên chip time cũ (nếu có) bị xóa.
+    const parsed = parseFinishResult(pick(req.body, ['status', 'chipTime', 'gunTime']));
+    assert(!parsed.error, 400, parsed.error, errorCodes.RESULT_INVALID);
+    const data = parsed.value;
     const registration = await transaction(async session => {
     const event = await lockOperationalEvent(req.params.eventId, session);
     // Giải đã hủy thì không có kết quả để công bố (soát 29-11).
@@ -118,6 +185,71 @@ async function saveResult(req, res, next) {
     res.json({ registration });
   } catch (error) { next(error); }
 }
+// Nhập kết quả cả giải một lần (P25). rows: [{ bib, chipTime, gunTime, status }], tối đa 2.000 dòng.
+// dryRun: chỉ kiểm, trả lỗi theo số dòng (row đếm từ 1), không ghi gì. Ghi thật: kiểm lại từ đầu trong transaction,
+// còn một dòng lỗi thì không ghi dòng nào, để ban tổ chức không phải dò xem dòng nào đã vào, dòng nào chưa.
+const BULK_RESULT_LIMIT = 2000;
+const RESULT_TICKET_STATUSES = ['CONFIRMED', 'CHECKED_IN', 'KIT_COLLECTED'];
+// BIB thật chỉ vài ký tự. Dài hơn thì báo lỗi ngay và chỉ nhắc lại phần đầu, để danh sách lỗi không phình to.
+const BIB_MAX_LENGTH = 40;
+// Kiểm cả bảng với các vé đang có của giải. Trả các dòng hợp lệ (kèm vé) và lỗi theo dòng.
+function checkBulkRows(rows, tickets) {
+  const byBib = new Map(tickets.map(ticket => [ticket.bibNumber, ticket]));
+  const firstRow = new Map(), errors = [], ready = [];
+  rows.forEach((input, index) => {
+    const row = index + 1;
+    const raw = input && typeof input === 'object' ? input : {};
+    const bib = typeof raw.bib === 'string' ? raw.bib.trim().toUpperCase() : '';
+    const fail = (message, extra) => errors.push({ row, bib: bib ? (bib.length > BIB_MAX_LENGTH ? bib.slice(0, BIB_MAX_LENGTH) + '…' : bib) : null, message, ...extra });
+    if (!bib) return fail('Thiếu số BIB.');
+    if (bib.length > BIB_MAX_LENGTH) return fail(`Số BIB dài quá ${BIB_MAX_LENGTH} ký tự.`);
+    // duplicateOf để trang đổi sang số dòng trong ô dán (ô dán có dòng tiêu đề, dòng trống nên hai cách đếm lệch nhau).
+    if (firstRow.has(bib)) return fail(`BIB ${bib} trùng với dòng ${firstRow.get(bib)}.`, { duplicateOf: firstRow.get(bib) });
+    firstRow.set(bib, row);
+    const ticket = byBib.get(bib);
+    if (!ticket) return fail(`Không có vé đang hiệu lực mang BIB ${bib} trong giải này.`);
+    // Vé rao bán chưa có người mua vẫn ở PENDING_TRANSFER sau ngày chạy. Báo đúng lý do để ban tổ chức biết cách gỡ.
+    if (ticket.status === 'PENDING_TRANSFER') return fail(`Vé BIB ${bib} đang rao bán chuyển nhượng. Người chạy cần gỡ tin rao rồi mới nhập kết quả được.`);
+    const parsed = parseFinishResult(raw);
+    if (parsed.error) return fail(parsed.error);
+    ready.push({ ticket, finishResult: parsed.value });
+  });
+  return { ready, errors };
+}
+async function bulkSaveResults(req, res, next) {
+  try {
+    const { rows, dryRun = false } = req.body ?? {};
+    // Chỉ nhận true/false: gửi nhầm chuỗi "true" mà bị hiểu là ghi thật thì kết quả vào DB khi người dùng chỉ định kiểm.
+    assert(typeof dryRun === 'boolean', 400, 'dryRun phải là true hoặc false.', errorCodes.RESULT_INVALID);
+    assert(Array.isArray(rows) && rows.length > 0, 400, 'Cần ít nhất một dòng kết quả.', errorCodes.RESULT_INVALID);
+    assert(rows.length <= BULK_RESULT_LIMIT, 400, `Mỗi lần nhập tối đa ${BULK_RESULT_LIMIT.toLocaleString('vi-VN')} dòng. Hãy chia bảng thành nhiều lần.`, errorCodes.RESULT_INVALID);
+    const eventId = req.params.eventId;
+    // Chỉ vé còn hiệu lực mới có kết quả; vé đã hủy hay đã chuyển nhượng coi như không có BIB đó.
+    // Vé đang rao bán được nạp để báo lỗi riêng, không bao giờ được ghi (bulkWrite lọc theo RESULT_TICKET_STATUSES).
+    const loadTickets = session => Registration.find({ eventId, status: { $in: [...RESULT_TICKET_STATUSES, 'PENDING_TRANSFER'] }, bibNumber: { $type: 'string' } })
+      .select('bibNumber status finishResult').session(session ?? null).lean();
+    if (dryRun === true) {
+      const event = await Event.findById(eventId).select('status').lean();
+      assert(event?.status !== 'CANCELLED', 409, 'Giải đã hủy. Không nhập kết quả được.', 'EVENT_CANCELLED');
+      const { ready, errors } = checkBulkRows(rows, await loadTickets());
+      return res.json({ dryRun: true, valid: ready.length, replacing: ready.filter(item => item.ticket.finishResult).length, errors });
+    }
+    const saved = await transaction(async session => {
+      const event = await lockOperationalEvent(eventId, session);
+      assert(event.status !== 'CANCELLED', 409, 'Giải đã hủy. Không nhập kết quả được.', 'EVENT_CANCELLED');
+      // Kiểm lại trong transaction: giữa lúc bấm "Kiểm tra" và "Lưu" có thể có vé vừa bị hủy hay chuyển nhượng.
+      const { ready, errors } = checkBulkRows(rows, await loadTickets(session));
+      if (errors.length) throw Object.assign(httpError(400, `Có ${errors.length} dòng lỗi. Chưa ghi dòng nào.`, errorCodes.RESULT_INVALID), { details: { errors } });
+      const result = await Registration.bulkWrite(ready.map(({ ticket, finishResult }) => ({
+        updateOne: { filter: { _id: ticket._id, eventId, status: { $in: RESULT_TICKET_STATUSES } }, update: { $set: { finishResult } } },
+      })), { session, ordered: true });
+      // lockOperationalEvent đã chặn thao tác khác trên giải, nên số vé khớp phải bằng số dòng; lệch thì hủy cả lần ghi.
+      assert(result.matchedCount === ready.length, 409, 'Danh sách vé vừa thay đổi. Hãy bấm Kiểm tra lại.', errorCodes.RESULT_INVALID);
+      return ready.length;
+    });
+    res.json({ dryRun: false, saved });
+  } catch (error) { next(error); }
+}
 // Giải đã hủy: hoàn tiền mọi vé đã trả (P24). Chủ giải gọi qua /api/admin/events/:eventId, Super Admin qua
 // /api/admin/platform/events/:eventId. requireEventAdmin chặn Super Admin vận hành giải, nhưng hoàn tiền chỉ trả tiền
 // về cho người chạy, nên Super Admin được làm thay khi chủ giải không xử lý.
@@ -127,5 +259,5 @@ async function refundAll(req, res, next) {
 async function refundSummary(req, res, next) {
   try { res.json(await cancellation.refundSummary(req.params.eventId)); } catch (error) { next(error); }
 }
-module.exports = { createEvent, updateEvent, saveCategory, listRunners, saveResult, refundAll, refundSummary };
+module.exports = { createEvent, updateEvent, saveCategory, listRunners, exportRunners, revenueReport, saveResult, bulkSaveResults, refundAll, refundSummary };
 

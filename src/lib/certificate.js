@@ -4,10 +4,15 @@ export const VALID_CHIP_TIME = /^[0-9]+:[0-5][0-9]:[0-5][0-9]$/;
 const ACTIVE_STATUSES = ['CONFIRMED', 'CHECKED_IN', 'KIT_COLLECTED'];
 
 // READY: in được chứng nhận. NO_RESULT: vé hợp lệ nhưng ban tổ chức chưa nhập kết quả.
+// DID_NOT_FINISH: ban tổ chức đã ghi DNF (bỏ cuộc) hoặc DNS (không xuất phát) (P25), nên không có chứng nhận hoàn thành.
 // UNAVAILABLE: vé đã hủy, đang hoặc đã chuyển nhượng, hoặc giải đã hủy.
 export function certificateState(registration) {
   if (!registration || !ACTIVE_STATUSES.includes(registration.status) || registration.eventId?.status === 'CANCELLED') return 'UNAVAILABLE';
+  if (['DNF', 'DNS'].includes(registration.finishResult?.status)) return 'DID_NOT_FINISH';
   return VALID_CHIP_TIME.test(registration.finishResult?.chipTime || '') ? 'READY' : 'NO_RESULT';
 }
+
+// Chữ hiện cho người chạy khi kết quả là DNF/DNS, dùng ở thẻ vé và trang chứng nhận.
+export const DID_NOT_FINISH_LABELS = { DNF: 'DNF (bỏ cuộc)', DNS: 'DNS (không xuất phát)' };
 
 export const certificateHref = registration => `/certificate/${encodeURIComponent(registration._id)}`;

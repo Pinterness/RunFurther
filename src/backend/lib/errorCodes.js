@@ -116,4 +116,6 @@ module.exports = Object.freeze({
   RECEIPT_NOT_EXCESS: 'RECEIPT_NOT_EXCESS',
   RECEIPT_MAYBE_SAME_TRANSFER: 'RECEIPT_MAYBE_SAME_TRANSFER',
   BANK_REFERENCE_USED: 'BANK_REFERENCE_USED',
+  // P25: kết quả chạy sai luật (trạng thái lạ, thiếu chip time, DNF/DNS kèm giờ).
+  RESULT_INVALID: 'RESULT_INVALID',
 });
