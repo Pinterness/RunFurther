@@ -102,6 +102,29 @@ async function listRunners(req, res, next) {
     res.json({ registrations, total: await Registration.countDocuments(filter), page });
   } catch (error) { next(error); }
 }
+// Xuất danh sách người chạy cho ban tổ chức (P25). Trả JSON, trang ban tổ chức tự dựng CSV bằng src/lib/csv.js.
+// Không chia trang như listRunners, nhưng chặn ở 5.000 dòng để một lần tải không kéo quá nhiều dữ liệu từ Atlas Free.
+const EXPORT_LIMIT = 5000;
+async function exportRunners(req, res, next) {
+  try {
+    const filter = { eventId: req.params.eventId };
+    const [registrations, total] = await Promise.all([
+      Registration.find(filter)
+        .select('bibNumber status categoryId runnerProfile.fullName runnerProfile.gender runnerProfile.phone logistics.shirtSize logistics.hasCheckedIn logistics.raceKitIssued finishResult.chipTime finishResult.gunTime')
+        .populate('categoryId', 'name distance').sort({ bibNumber: 1, _id: 1 }).limit(EXPORT_LIMIT).lean(),
+      Registration.countDocuments(filter),
+    ]);
+    // Chỉ những cột file CSV cần. Không trả email, mã QR hay dữ liệu thanh toán: file tải về dễ bị chuyền tay.
+    const rows = registrations.map(item => ({
+      bibNumber: item.bibNumber ?? null, fullName: item.runnerProfile.fullName,
+      category: item.categoryId?.name ?? null, distance: item.categoryId?.distance ?? null,
+      gender: item.runnerProfile.gender ?? null, shirtSize: item.logistics?.shirtSize ?? null, phone: item.runnerProfile.phone,
+      status: item.status, checkedIn: Boolean(item.logistics?.hasCheckedIn), kitCollected: Boolean(item.logistics?.raceKitIssued),
+      chipTime: item.finishResult?.chipTime ?? null, gunTime: item.finishResult?.gunTime ?? null,
+    }));
+    res.json({ rows, total, truncated: total > rows.length });
+  } catch (error) { next(error); }
+}
 async function saveResult(req, res, next) {
   try {
     const data = pick(req.body, ['chipTime', 'gunTime']);
@@ -127,5 +150,5 @@ async function refundAll(req, res, next) {
 async function refundSummary(req, res, next) {
   try { res.json(await cancellation.refundSummary(req.params.eventId)); } catch (error) { next(error); }
 }
-module.exports = { createEvent, updateEvent, saveCategory, listRunners, saveResult, refundAll, refundSummary };
+module.exports = { createEvent, updateEvent, saveCategory, listRunners, exportRunners, saveResult, refundAll, refundSummary };
 
