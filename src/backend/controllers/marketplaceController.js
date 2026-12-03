@@ -80,10 +80,16 @@ async function buyListing(req, res, next) {
         assert(!holding, 409, 'Bạn đang giữ chỗ ở giải này. Hãy thanh toán hoặc chờ đơn đang giữ hết hạn.', 'BOOKING_HOLD_EXISTS');
         const reg = await Registration.findOne({ _id: listing.registrationId, userId: listing.sellerId, status: 'PENDING_TRANSFER', 'logistics.hasCheckedIn': false, 'logistics.raceKitIssued': false }).session(session);
         assert(reg, 409, 'Ticket cannot be transferred.');
-        // P24: vé người bán mua bằng tiền ví bị khóa (tiền hoàn của vé chuyển khoản, chỉ dùng mua vé) thì phần tiền bán
-        // tương ứng vẫn bị khóa, nếu không bán vé trên marketplace thành đường đổi tiền khóa ra tiền rút được.
-        const original = await Booking.findOne({ _id: reg.payment.bookingId, userId: listing.sellerId }).select('walletLockedUsed').session(session).lean();
-        sellerLocked = Math.min(listing.price, original?.walletLockedUsed || 0);
+        // P24: vé còn mang phần giá trị là tiền khóa (chỉ dùng mua vé) thì người bán, ở tầng bán lại nào cũng vậy, nhận phần
+        // tương ứng vẫn bị khóa; phần đó rời khỏi vé. Nếu không, bán vé trên marketplace thành đường đổi tiền khóa ra tiền
+        // rút được (soát chuyên gia P24: bán rẻ cho người quen rồi người đó bán lại đủ giá).
+        let ticketLocked = reg.payment.lockedValue;
+        if (ticketLocked === undefined || ticketLocked === null) {
+          const original = await Booking.findOne({ _id: reg.payment.bookingId, userId: listing.sellerId }).select('walletLockedUsed').session(session).lean();
+          ticketLocked = original?.walletLockedUsed || 0;
+        }
+        sellerLocked = Math.min(listing.price, ticketLocked);
+        reg.payment.lockedValue = ticketLocked - sellerLocked;
         reg.userId = req.userId;
         reg.runnerProfile = { ...profile, ...runnerDetails(profile, { required: true }) };
         if (profile.shirtSize) reg.logistics.shirtSize = profile.shirtSize;

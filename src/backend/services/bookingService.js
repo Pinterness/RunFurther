@@ -128,7 +128,7 @@ async function completeBooking(bookingId, userId, method, session, bankReference
     userId, eventId: booking.eventId, categoryId: booking.categoryId, bibNumber,
     qrToken: 'RF-' + crypto.randomBytes(24).toString('hex'), status: 'CONFIRMED',
     runnerProfile: booking.runnerInfo.toObject(),
-    payment: { bookingId: booking._id, transactionId, paymentMethod: method, paidAmount: booking.finalAmount },
+    payment: { bookingId: booking._id, transactionId, paymentMethod: method, paidAmount: booking.finalAmount, lockedValue: booking.walletLockedUsed || 0 },
     logistics: { shirtSize: booking.runnerInfo.shirtSize },
   }], { session });
   booking.status = 'PAID';
