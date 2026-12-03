@@ -21,6 +21,7 @@ const ERROR_CODES = require('../lib/errorCodes');
 const MarketplaceListing = require('../models/MarketplaceListing');
 const PaymentRequest = require('../models/PaymentRequest');
 const SepayReceipt = require('../models/SepayReceipt');
+const Wallet = require('../models/Wallet');
 const { isConnectionError } = require('./bookingService');
 
 const { CANCEL_DEADLINE_DAYS, cancelDeadline } = require('../../lib/cancellationPolicy.cjs');
@@ -65,8 +66,10 @@ async function planRefund({ booking, registration, reason }, session) {
   const paidByTransfer = booking.paymentMethod === 'VIETQR';
   return {
     recipientId, paidAmount, amount, points, pointsShortfallDeducted, lifetimeEarned: pointsDoc?.lifetimeEarned ?? 0,
-    // Đơn chuyển khoản: tiền ở ngân hàng chủ giải, khóa toàn bộ. Đơn trả bằng ví: khóa lại đúng phần tiền khóa đã dùng.
-    lockedAmount: Math.min(amount, paidByTransfer ? paidAmount : (booking.walletLockedUsed || 0)),
+    // Đơn chuyển khoản: tiền ở ngân hàng chủ giải, khóa toàn bộ. Đơn trả bằng ví: khóa lại đúng phần tiền khóa người mua
+    // gốc đã dùng. Người giữ vé mua lại trên marketplace đã trả bằng tiền thường (marketplace không nhận tiền khóa), nên
+    // phần walletLockedUsed của người bán không tính cho họ.
+    lockedAmount: Math.min(amount, paidByTransfer ? paidAmount : (holderIsBuyer ? booking.walletLockedUsed || 0 : 0)),
     organizerOwes: paidByTransfer ? amount : 0,
   };
 }
@@ -193,6 +196,11 @@ async function cancelBooking(userId, bookingId, { expectedStatus } = {}) {
     if (booking.status === 'HOLD') return cancelHold(booking, session);
     assert(booking.status === 'PAID', 409, 'Đơn đã hết hạn, không cần hủy.', ERROR_CODES.BOOKING_NOT_CANCELLABLE);
     const event = await lockEventForRefund(booking.eventId, session);
+    // Giới hạn 2 lần tự hủy đếm bằng một lệnh đọc; hai lệnh hủy ở hai giải khác nhau khóa hai giải khác nhau nên không
+    // xếp hàng. Ghi một lần vào ví của người hủy để mọi lệnh hủy của cùng một người phải chạy lần lượt (vé 0đ không
+    // cộng ví nên trước đây lọt giới hạn).
+    await Wallet.updateOne({ userId }, { $set: { updatedAt: new Date() }, $setOnInsert: { balance: 0, currency: 'VND', status: 'ACTIVE' } },
+      { session, upsert: true, timestamps: false });
     const registration = await Registration.findOne({ 'payment.bookingId': booking._id }).session(session);
     const reason = await assertPaidCancellable({ booking, registration, event, userId }, session);
     const refund = await refundPaidBooking({ booking, registration, reason, actorId: userId }, session);
@@ -268,12 +276,17 @@ async function refundCancelledEvent(eventId, actorId) {
   const event = await Event.findById(eventId).select('status').lean();
   assert(event, 404, 'Không tìm thấy giải.');
   assert(event.status === 'CANCELLED', 409, 'Chỉ hoàn tất cả khi giải đã bị hủy.', ERROR_CODES.EVENT_NOT_CANCELLED);
-  const report = { refunded: 0, alreadyRefunded: await Refund.countDocuments({ eventId }), failed: [] };
+  const report = { refunded: 0, alreadyRefunded: await Refund.countDocuments({ eventId }), failed: [], remaining: 0 };
+  // Mỗi lần bấm xử lý tối đa REFUND_CALL_LIMIT đơn (mặc định 300) để request không quá giờ chờ của proxy với giải lớn;
+  // còn lại thì báo remaining để bấm tiếp.
+  const callLimit = Number(process.env.REFUND_CALL_LIMIT) || 300;
+  let processed = 0;
   let lastId = null;
-  for (;;) {
+  while (processed < callLimit) {
     const batch = await Booking.find({ eventId, status: 'PAID', ...(lastId ? { _id: { $gt: lastId } } : {}) })
-      .sort({ _id: 1 }).limit(100).select('_id').lean();
+      .sort({ _id: 1 }).limit(Math.min(100, callLimit - processed)).select('_id').lean();
     if (!batch.length) break;
+    processed += batch.length;
     for (const { _id } of batch) {
       try {
         const outcome = await refundOneOfCancelledEvent(_id, actorId);
@@ -286,6 +299,8 @@ async function refundCancelledEvent(eventId, actorId) {
     }
     lastId = batch.at(-1)._id;
   }
+  // Đơn lỗi vẫn PAID nên cũng tính vào số còn lại; trừ ra để chỉ báo những đơn chưa thử tới.
+  report.remaining = Math.max(0, await Booking.countDocuments({ eventId, status: 'PAID' }) - report.failed.length);
   return report;
 }
 
@@ -309,14 +324,24 @@ async function creditExcessReceipt({ receiptId, eventId, actorId }) {
     assert(receipt.status === 'REVIEW' && EXCESS_REASONS.includes(receipt.reason) && receipt.transferType === 'in' &&
       Number.isSafeInteger(receipt.amount) && receipt.amount > 0, 409,
     'Biên nhận này không phải tiền thừa của đơn đã trả, đã hủy hay người đã có vé. Hãy đối soát theo sao kê.', ERROR_CODES.RECEIPT_NOT_EXCESS);
-    const booking = await Booking.findOne({ orderCode: receipt.transferCode, eventId: receipt.eventId }).select('userId').session(session);
+    const booking = await Booking.findOne({ orderCode: receipt.transferCode, eventId: receipt.eventId }).select('userId paymentMethod').session(session);
     assert(booking, 409, 'Không tìm thấy đơn ghi trong nội dung chuyển khoản.', ERROR_CODES.RECEIPT_NOT_EXCESS);
+    // Biên nhận có thể chính là khoản đã dùng để cấp vé: mã giao dịch đã duyệt một yêu cầu, hoặc đơn trả bằng chuyển khoản
+    // được chủ giải duyệt tay (mã gõ tay có thể khác mã SePay, nên không đối chiếu được). Khi đó không cộng bằng nút này.
+    // Đơn trả bằng ví, hay đơn SePay đã xác nhận bằng một biên nhận khác (mã giao dịch khác), thì là chuyển thêm thật.
+    const maybeSameTransfer = await PaymentRequest.exists({ bankReference: receipt.referenceCode }).session(session) ||
+      (booking.paymentMethod === 'VIETQR' && await PaymentRequest.exists({ bookingId: booking._id, kind: 'BOOKING', status: 'APPROVED', confirmationSource: { $ne: 'SEPAY' } }).session(session));
+    assert(!maybeSameTransfer, 409, 'Đơn này đã được duyệt tay bằng chuyển khoản, nên biên nhận có thể chính là khoản đã dùng để cấp vé. Đối chiếu sao kê; nếu đúng là chuyển thừa thì hoàn tay cho người chuyển.', ERROR_CODES.RECEIPT_MAYBE_SAME_TRANSFER);
     const credited = await SepayReceipt.findOneAndUpdate({ _id: receipt._id, status: 'REVIEW' }, {
       $set: { status: 'CREDITED', creditedTo: booking.userId, creditedBy: actorId, creditedAt: new Date(), organizerOwes: receipt.amount, settlement: 'OWED' },
     }, { session, new: true });
     assert(credited, 409, 'Biên nhận vừa được xử lý ở nơi khác. Vui lòng tải lại.', ERROR_CODES.RECEIPT_NOT_EXCESS);
     await changeBalance({ userId: booking.userId, amount: receipt.amount, type: 'CREDIT', referenceType: 'SEPAY_EXCESS', referenceId: receipt._id,
       key: 'sepay-excess:' + receipt._id, allowInactive: true, locked: receipt.amount }, session);
+    // Khoản tiền này đã về ví người chuyển: yêu cầu đối soát đang chờ của đơn không được duyệt để cấp vé lần nữa.
+    await PaymentRequest.updateMany({ bookingId: booking._id, kind: 'BOOKING', status: 'PENDING' }, {
+      $set: { status: 'REJECTED', reviewedAt: new Date(), reviewNote: 'Khoản chuyển của đơn đã được cộng vào ví người chuyển (tiền thừa), không cấp vé cho đơn này.' },
+    }, { session });
     return { receipt: credited.toObject(), alreadyCredited: false };
   });
 }
@@ -329,6 +354,12 @@ async function refundSummary(eventId) {
     { $group: { _id: null, count: { $sum: 1 }, amount: { $sum: '$finalAmount' } } }]);
   const [refunded] = await Refund.aggregate([{ $match: { eventId: id } }, { $group: { _id: null, count: { $sum: 1 }, amount: { $sum: '$amount' },
     organizerOwes: { $sum: { $cond: [{ $eq: ['$settlement', 'OWED'] }, '$organizerOwes', 0] } } } }]);
+  // Khoản chuyển khoản người chạy đã báo mà chủ giải chưa đối soát (đơn chưa thành vé nên không có trong pending):
+  // tiền có thể đang ở tài khoản giải, cần chủ giải xử lý tay.
+  const openBookings = await Booking.find({ eventId: id, status: { $in: ['HOLD', 'EXPIRED', 'CANCELLED'] } }).select('createdAt').lean();
+  const openRequests = openBookings.length ? await PaymentRequest.find({ kind: 'BOOKING', status: 'PENDING', bookingId: { $in: openBookings.map(b => b._id) } }).lean() : [];
+  const bookingById = new Map(openBookings.map(b => [String(b._id), b]));
+  const waiting = openRequests.filter(payment => transferSubmitted(payment, bookingById.get(String(payment.bookingId))));
   const [excess] = await SepayReceipt.aggregate([{ $match: { kind: 'BOOKING', eventId: id, status: 'CREDITED' } },
     { $group: { _id: null, count: { $sum: 1 }, amount: { $sum: '$amount' } } }]);
   return {
@@ -336,6 +367,7 @@ async function refundSummary(eventId) {
     refunded: { count: refunded?.count ?? 0, amount: refunded?.amount ?? 0, organizerOwes: refunded?.organizerOwes ?? 0 },
     // Tiền thừa SePay đã cộng ví: cũng là khoản chủ giải còn nợ nền tảng.
     excess: { count: excess?.count ?? 0, amount: excess?.amount ?? 0 },
+    pendingTransfers: { count: waiting.length, amount: waiting.reduce((sum, payment) => sum + payment.amount, 0) },
   };
 }
 

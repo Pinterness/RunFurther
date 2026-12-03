@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import Modal from './Modal';
 import { api } from '../../lib/clientApi';
 import { formatDateTime, formatVnd } from '../../lib/format';
+import { CANCEL_DEADLINE_DAYS } from '../../lib/cancellationPolicy.cjs';
 
 // Hộp xác nhận hủy (P24). Mở ra thì hỏi server xem trước (GET /bookings/:id/cancel-preview), nên số tiền hiện ở đây
 // đúng bằng số tiền sẽ được hoàn: cùng một hàm tính ở server cho cả xem trước và hủy thật.
@@ -60,7 +61,7 @@ function RefundBreakdown({ preview }) {
     <ul className="refund-notes">
       {preview.pointsReturned > 0 && <li>Trả lại {preview.pointsReturned} RunPoints bạn đã dùng cho vé.</li>}
       {preview.pointsRevoked > 0 && <li>Thu lại {preview.pointsRevoked} RunPoints được thưởng khi mua vé.</li>}
-      <li>{preview.eventCancelled ? 'Giải đã bị hủy nên được hoàn đủ, không tính hạn hủy.' : `Hạn tự hủy: ${formatDateTime(preview.deadline)} (7 ngày trước ngày chạy).`}</li>
+      <li>{preview.eventCancelled ? 'Giải đã bị hủy nên được hoàn đủ, không tính hạn hủy.' : `Hạn tự hủy: ${formatDateTime(preview.deadline)} (${CANCEL_DEADLINE_DAYS} ngày trước ngày chạy).`}</li>
       <li>Không hoàn tác được: vé, số BIB và mã QR bị hủy ngay.</li>
     </ul>
   </>;

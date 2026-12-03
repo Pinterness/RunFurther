@@ -41,6 +41,7 @@ export default function EventRefundPanel({ endpoint, cancelled = false, onRefund
       <div><dt>Chuyển khoản thừa đã cộng ví</dt><dd>{summary.excess.count}</dd><small>{formatVnd(summary.excess.amount)}</small></div>
       <div className={owed ? 'is-owed' : ''}><dt>Chủ giải còn nợ nền tảng</dt><dd>{formatVnd(owed)}</dd><small>Tiền chuyển khoản đang ở tài khoản giải, nền tảng đã ứng vào ví người chạy</small></div>
     </dl>}
+    {summary?.pendingTransfers?.count > 0 && <p className="refund-warning" role="note"><strong>{summary.pendingTransfers.count} khoản chuyển khoản ({formatVnd(summary.pendingTransfers.amount)}) người chạy đã báo nhưng chưa đối soát.</strong> Đơn chưa thành vé nên không nằm trong lượt hoàn. Đối chiếu sao kê ở tab Tiền vé, rồi từ chối và hoàn tay cho người chuyển.</p>}
     {cancelled && summary && (summary.pending.count > 0 ? <div className="refund-action">
       {!confirming ? <button type="button" className="button-danger" onClick={() => setConfirming(true)} disabled={busy}>
         Hoàn tiền cho tất cả ({summary.pending.count} vé · {formatVnd(summary.pending.amount)})
@@ -48,9 +49,9 @@ export default function EventRefundPanel({ endpoint, cancelled = false, onRefund
         <p>Hoàn {formatVnd(summary.pending.amount)} cho {summary.pending.count} vé. Vé trả bằng chuyển khoản được hoàn vào phần ví chỉ dùng mua vé, và số đó được ghi là chủ giải nợ nền tảng. Không hoàn tác được.</p>
         <div className="organizer-row-actions"><button type="button" className="button-danger" onClick={refundAll} disabled={busy}>{busy ? 'Đang hoàn tiền...' : 'Xác nhận hoàn'}</button><button type="button" className="text-action" onClick={() => setConfirming(false)} disabled={busy}>Thôi</button></div>
       </div>}
-    </div> : <p className="refund-done">Mọi vé đã trả của giải đều đã được hoàn.</p>)}
+    </div> : <p className="refund-done">Mọi vé đã trả của giải đều đã được hoàn{summary.pendingTransfers?.count ? ', còn các khoản chuyển khoản chờ đối soát ở trên' : ''}.</p>)}
     {result && <div className="refund-result" role="status">
-      <p>Lượt vừa chạy: hoàn {result.refunded} vé{result.alreadyRefunded ? `, ${result.alreadyRefunded} vé đã được hoàn từ trước` : ''}.</p>
+      <p>Lượt vừa chạy: hoàn {result.refunded} vé{result.alreadyRefunded ? `, ${result.alreadyRefunded} vé đã được hoàn từ trước` : ''}.{result.remaining > 0 ? ` Còn ${result.remaining} vé chưa tới lượt, bấm hoàn tiền tiếp.` : ''}</p>
       {result.failed.length > 0 && <><p className="notice notice-error">{result.failed.length} vé chưa hoàn được, cần đối soát tay:</p>
         <ul>{result.failed.map(item => <li key={item.bookingId}><code>{item.bookingId}</code> · {item.message}</li>)}</ul></>}
     </div>}

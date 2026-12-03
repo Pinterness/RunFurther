@@ -60,6 +60,7 @@ async function createListing(req, res, next) {
 async function buyListing(req, res, next) {
   try {
     const listing = await transaction(async session => {
+      let sellerLocked = 0;
       const listing = await MarketplaceListing.findById(req.params.listingId).session(session);
       assert(listing, 404, 'Listing not found.');
       if (listing.status === 'SOLD' && String(listing.buyerId) === String(req.userId)) return listing;
@@ -79,6 +80,10 @@ async function buyListing(req, res, next) {
         assert(!holding, 409, 'Bạn đang giữ chỗ ở giải này. Hãy thanh toán hoặc chờ đơn đang giữ hết hạn.', 'BOOKING_HOLD_EXISTS');
         const reg = await Registration.findOne({ _id: listing.registrationId, userId: listing.sellerId, status: 'PENDING_TRANSFER', 'logistics.hasCheckedIn': false, 'logistics.raceKitIssued': false }).session(session);
         assert(reg, 409, 'Ticket cannot be transferred.');
+        // P24: vé người bán mua bằng tiền ví bị khóa (tiền hoàn của vé chuyển khoản, chỉ dùng mua vé) thì phần tiền bán
+        // tương ứng vẫn bị khóa, nếu không bán vé trên marketplace thành đường đổi tiền khóa ra tiền rút được.
+        const original = await Booking.findOne({ _id: reg.payment.bookingId, userId: listing.sellerId }).select('walletLockedUsed').session(session).lean();
+        sellerLocked = Math.min(listing.price, original?.walletLockedUsed || 0);
         reg.userId = req.userId;
         reg.runnerProfile = { ...profile, ...runnerDetails(profile, { required: true }) };
         if (profile.shirtSize) reg.logistics.shirtSize = profile.shirtSize;
@@ -87,7 +92,7 @@ async function buyListing(req, res, next) {
         await reg.save({ session });
       }
       await changeBalance({ userId: req.userId, amount: listing.price, type: 'DEBIT', referenceType: 'MARKETPLACE', referenceId: listing._id, key: 'BUY-' + listing._id }, session);
-      await changeBalance({ userId: listing.sellerId, amount: listing.price, type: 'CREDIT', referenceType: 'MARKETPLACE', referenceId: listing._id, key: 'SELL-' + listing._id }, session);
+      await changeBalance({ userId: listing.sellerId, amount: listing.price, type: 'CREDIT', referenceType: 'MARKETPLACE', referenceId: listing._id, key: 'SELL-' + listing._id, locked: sellerLocked }, session);
       listing.status = 'SOLD';
       listing.buyerId = req.userId;
       listing.soldAt = new Date();

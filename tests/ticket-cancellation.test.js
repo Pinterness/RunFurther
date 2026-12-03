@@ -757,3 +757,144 @@ describe('Task 8 · Người được hoàn tiền thấy một mục trong chu�
     assert.equal((await feed(runner)).body.notifications.find(n => n.key === key).read, true);
   });
 });
+
+describe('Soát code-review · tiền thừa, giới hạn hủy, vé bán lại, giải lớn', () => {
+  const mongoose = require('mongoose');
+  const SepayReceipt = require('../src/backend/models/SepayReceipt');
+  const PaymentRequest = require('../src/backend/models/PaymentRequest');
+  const MarketplaceListing = require('../src/backend/models/MarketplaceListing');
+  const { receiveTransaction } = require('../src/backend/services/sepayService');
+  const holdOnly = (user, f, paymentMethod = 'VIETQR') => request('/bookings/hold', { method: 'POST', as: user, body: { eventId: f.event._id, categoryId: f.category._id, runnerInfo, paymentMethod } });
+  function bankTransfer(f, booking, { paidAt = new Date(), referenceCode } = {}) {
+    seq += 1;
+    return receiveTransaction({
+      connectionId: 'event-' + f.event._id, kind: 'BOOKING', eventId: f.event._id, providerId: 'sepay-r-' + seq,
+      fingerprint: 'fp-r-' + seq, bankBin: '970422', accountNumber: '123456789', subAccount: '', referenceCode: referenceCode || 'FTR' + seq + Date.now(),
+      transferType: 'in', amount: booking.finalAmount, paidAt, transferCode: booking.orderCode, content: booking.orderCode,
+    });
+  }
+  const creditWallet = (f, receiptId) => request('/admin/events/' + f.event._id + '/payments/sepay/receipts/' + receiptId + '/credit-wallet', { method: 'POST', as: f.owner });
+
+  it('đơn được chủ giải duyệt tay rồi webhook của cùng khoản chuyển mới tới: không cộng ví lần nữa', async () => {
+    const f = await openEvent(), runner = await createUser();
+    const held = await holdOnly(runner, f);
+    const sent = await request('/bookings/' + held.body.booking._id + '/confirm', { method: 'POST', as: runner, body: { paymentMethod: 'VIETQR' } });
+    // Chủ giải gõ tay mã giao dịch khác dạng mã SePay sẽ gửi, nên không đối chiếu được bằng mã.
+    await request('/admin/events/' + f.event._id + '/payments/' + sent.body.paymentRequest._id + '/review', { method: 'POST', as: f.owner, body: { status: 'APPROVED', bankReference: 'ft-go-tay-123' } });
+    const receipt = await bankTransfer(f, await Booking.findById(held.body.booking._id), { referenceCode: 'FT26337000111' });
+    assert.equal(receipt.reason, 'BOOKING_ALREADY_PAID_OR_CANCELLED');
+    const result = await creditWallet(f, receipt._id);
+    assert.equal(result.status, 409);
+    assert.equal(result.body.code, ERROR_CODES.RECEIPT_MAYBE_SAME_TRANSFER);
+    assert.equal((await walletOf(runner)).balance, 0);
+    assert.equal((await SepayReceipt.findById(receipt._id)).status, 'REVIEW');
+  });
+
+  it('mã giao dịch của biên nhận đã được dùng để duyệt một yêu cầu thì không cộng ví', async () => {
+    const f = await openEvent(), runner = await createUser({ balance: 300000 });
+    const bookingId = await buyWithWallet(runner, f);
+    const other = await createUser();
+    const otherHeld = await holdOnly(other, f);
+    const sent = await request('/bookings/' + otherHeld.body.booking._id + '/confirm', { method: 'POST', as: other, body: { paymentMethod: 'VIETQR' } });
+    await request('/admin/events/' + f.event._id + '/payments/' + sent.body.paymentRequest._id + '/review', { method: 'POST', as: f.owner, body: { status: 'APPROVED', bankReference: 'FTDADUNG01' } });
+    const receipt = await bankTransfer(f, await Booking.findById(bookingId), { referenceCode: 'FTDADUNG01' });
+    assert.equal(receipt.status, 'REVIEW');
+    const result = await creditWallet(f, receipt._id);
+    assert.equal(result.status, 409);
+    assert.ok(ERROR_CODES.RECEIPT_MAYBE_SAME_TRANSFER);
+    assert.equal(result.body.code, ERROR_CODES.RECEIPT_MAYBE_SAME_TRANSFER);
+    assert.equal((await walletOf(runner)).balance, 200000);
+  });
+
+  it('đơn đã được SePay xác nhận rồi có thêm một khoản chuyển khác: đó là chuyển hai lần thật, cộng ví được', async () => {
+    const f = await openEvent(), runner = await createUser();
+    const held = await holdOnly(runner, f);
+    const booking = await Booking.findById(held.body.booking._id);
+    assert.equal((await bankTransfer(f, booking)).status, 'APPLIED');
+    const again = await bankTransfer(f, booking);
+    assert.equal(again.reason, 'BOOKING_ALREADY_PAID_OR_CANCELLED');
+    assert.equal((await creditWallet(f, again._id)).status, 200);
+    assert.equal((await walletOf(runner)).lockedBalance, 100000);
+  });
+
+  it('cộng tiền thừa của đơn người đã có vé khác thì đóng luôn yêu cầu đối soát đang chờ của đơn đó', async () => {
+    const f = await openEvent(), runner = await createUser({ balance: 300000 });
+    const late = await holdOnly(runner, f);
+    const sent = await request('/bookings/' + late.body.booking._id + '/confirm', { method: 'POST', as: runner, body: { paymentMethod: 'VIETQR' } });
+    assert.equal(sent.status, 202);
+    await Booking.collection.updateOne({ _id: new mongoose.Types.ObjectId(late.body.booking._id) }, { $set: { createdAt: new Date(Date.now() - 20 * 60000), expiresAt: new Date(Date.now() - 10 * 60000) } });
+    await buyWithWallet(runner, f);
+    const receipt = await bankTransfer(f, await Booking.findById(late.body.booking._id), { paidAt: new Date(Date.now() - 15 * 60000) });
+    assert.equal(receipt.reason, 'ALREADY_REGISTERED');
+    assert.equal((await creditWallet(f, receipt._id)).status, 200);
+    assert.equal((await PaymentRequest.findById(sent.body.paymentRequest._id)).status, 'REJECTED');
+    const approve = await request('/admin/events/' + f.event._id + '/payments/' + sent.body.paymentRequest._id + '/review', { method: 'POST', as: f.owner, body: { status: 'APPROVED', bankReference: 'FTSAU01' } });
+    assert.equal(approve.status, 409);
+  });
+
+  async function limitRace(price) {
+    const runner = await createUser({ balance: 1000000 });
+    const first = await openEvent({ price });
+    assert.equal((await cancel(runner, await buyWithWallet(runner, first))).status, 200);
+    const a = await openEvent({ price }), b = await openEvent({ price });
+    const [bookingA, bookingB] = [await buyWithWallet(runner, a), await buyWithWallet(runner, b)];
+    const results = await Promise.all([cancel(runner, bookingA), cancel(runner, bookingB)]);
+    assert.deepEqual(results.map(r => r.status).sort(), [200, 409], JSON.stringify(results.map(r => r.body)));
+    assert.equal(await Refund.countDocuments({ recipientId: runner.id, reason: 'SELF_CANCEL' }), 2);
+  }
+  it('hai lệnh tự hủy ở hai giải gửi cùng lúc không vượt giới hạn 2 lần (vé có tiền)', () => limitRace(100000));
+  it('hai lệnh tự hủy ở hai giải gửi cùng lúc không vượt giới hạn 2 lần (vé 0đ)', () => limitRace(0));
+
+  it('vé mua bằng tiền khóa đem bán lại: người bán nhận phần đó vẫn bị khóa; giải hủy thì người mua lại được hoàn tiền thường', async () => {
+    const f = await openEvent(), seller = await createUser(), buyer = await createUser({ balance: 300000 });
+    // Người bán có 100.000đ bị khóa từ vé chuyển khoản đã hủy, rồi dùng nó mua vé giải này.
+    const old = await openEvent();
+    assert.equal((await cancel(seller, await buyWithTransfer(seller, old))).status, 200);
+    const bookingId = await buyWithWallet(seller, f);
+    assert.equal((await Booking.findById(bookingId)).walletLockedUsed, 100000);
+    const registration = await Registration.findOne({ 'payment.bookingId': bookingId });
+    const listed = await request('/marketplace', { method: 'POST', as: seller, body: { listingType: 'BIB_TRANSFER', registrationId: registration._id, title: 'Nhượng vé', price: 110000 } });
+    assert.equal((await request('/marketplace/' + listed.body.listing._id + '/buy', { method: 'POST', as: buyer, body: { newRunnerProfile: runnerInfo } })).status, 200);
+    const sellerWallet = await walletOf(seller);
+    assert.deepEqual([sellerWallet.balance, sellerWallet.lockedBalance], [110000, 100000]);
+    await request('/admin/events/' + f.event._id, { method: 'PATCH', as: f.owner, body: { status: 'CANCELLED' } });
+    await request('/admin/events/' + f.event._id + '/refund-all', { method: 'POST', as: f.owner });
+    const buyerWallet = await walletOf(buyer);
+    assert.deepEqual([buyerWallet.balance, buyerWallet.lockedBalance], [300000 - 110000 + 100000, 0]);
+    assert.equal((await Refund.findOne({ bookingId }).lean()).lockedAmount, 0);
+    assert.ok(await MarketplaceListing.exists({ _id: listed.body.listing._id, status: 'SOLD' }));
+  });
+
+  it('đơn đã trả rồi tự hủy được đánh dấu refunded trong danh sách đơn của tôi', async () => {
+    const f = await openEvent(), runner = await createUser({ balance: 300000 });
+    const bookingId = await buyWithWallet(runner, f);
+    await cancel(runner, bookingId);
+    const mine = await request('/bookings/me', { as: runner });
+    assert.equal(mine.body.bookings.find(b => b._id === bookingId).refunded, true);
+  });
+
+  it('bảng tổng hợp đếm khoản chuyển khoản đã báo mà chưa đối soát, để giải hủy không bị báo là đã hoàn hết', async () => {
+    const f = await openEvent(), runner = await createUser();
+    const held = await holdOnly(runner, f);
+    await request('/bookings/' + held.body.booking._id + '/confirm', { method: 'POST', as: runner, body: { paymentMethod: 'VIETQR' } });
+    await request('/admin/events/' + f.event._id, { method: 'PATCH', as: f.owner, body: { status: 'CANCELLED' } });
+    const summary = await request('/admin/events/' + f.event._id + '/refunds/summary', { as: f.owner });
+    assert.deepEqual(summary.body.pendingTransfers, { count: 1, amount: 100000 });
+  });
+
+  it('giải lớn: mỗi lần bấm hoàn tối đa theo giới hạn lô và báo số vé còn lại', async () => {
+    const previous = process.env.REFUND_CALL_LIMIT;
+    process.env.REFUND_CALL_LIMIT = '2';
+    try {
+      const f = await openEvent();
+      for (let i = 0; i < 3; i++) await buyWithWallet(await createUser({ balance: 300000 }), f);
+      await request('/admin/events/' + f.event._id, { method: 'PATCH', as: f.owner, body: { status: 'CANCELLED' } });
+      const first = await request('/admin/events/' + f.event._id + '/refund-all', { method: 'POST', as: f.owner });
+      assert.deepEqual([first.body.refunded, first.body.remaining], [2, 1]);
+      const second = await request('/admin/events/' + f.event._id + '/refund-all', { method: 'POST', as: f.owner });
+      assert.deepEqual([second.body.refunded, second.body.remaining], [1, 0]);
+    } finally {
+      if (previous === undefined) delete process.env.REFUND_CALL_LIMIT; else process.env.REFUND_CALL_LIMIT = previous;
+    }
+  });
+});

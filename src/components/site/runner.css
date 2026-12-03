@@ -223,3 +223,4 @@ button:hover .avatar-orbit { transform:rotate(0deg); }
 /* width chứ không flex-basis: ở màn ≤600px topup.css đổi thẻ sang cột dọc, flex-basis khi đó là chiều cao và đẩy khung sang cột mới. */
 .sepay-receipts .refund-confirm { width:100%; }
 @media(max-width:700px) { .refund-board { padding:20px; }.refund-stats { grid-template-columns:repeat(2,minmax(0,1fr)); }.refund-stats dd { font-size:22px; } }
+.refund-warning { margin:18px 0 0; padding:12px 14px; background:#fbf3d9; border-left:3px solid #b8860b; border-radius:0 8px 8px 0; font-size:13px; line-height:1.7; color:#5c4708; }
