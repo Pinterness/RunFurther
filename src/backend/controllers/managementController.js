@@ -109,11 +109,14 @@ async function listRunners(req, res, next) {
 // Xuất danh sách người chạy cho ban tổ chức (P25). Trả JSON, trang ban tổ chức tự dựng CSV bằng src/lib/csv.js.
 // Không chia trang như listRunners, nhưng chặn ở 5.000 dòng để một lần tải không kéo quá nhiều dữ liệu từ Atlas Free.
 const EXPORT_LIMIT = 5000;
+// Chỉ người còn giữ vé (kể cả vé đang rao bán). Vé đã hủy hay bản đã chuyển nhượng không còn là người chạy của giải:
+// xuất ra thì lộ SĐT người không còn vé, làm sai số áo cần chuẩn bị và chiếm chỗ trong giới hạn 5.000 dòng.
+const EXPORT_TICKET_STATUSES = ['CONFIRMED', 'CHECKED_IN', 'KIT_COLLECTED', 'PENDING_TRANSFER'];
 // Kết quả cũ (trước P25) không có status: có chip time thì là về đích, chưa có gì thì là chưa nhập (null).
 const resultStatusOf = result => result?.status ?? (result?.chipTime ? 'FINISHED' : null);
 async function exportRunners(req, res, next) {
   try {
-    const filter = { eventId: req.params.eventId };
+    const filter = { eventId: req.params.eventId, status: { $in: EXPORT_TICKET_STATUSES } };
     const [registrations, total] = await Promise.all([
       Registration.find(filter)
         .select('bibNumber status categoryId runnerProfile.fullName runnerProfile.gender runnerProfile.phone logistics.shirtSize logistics.hasCheckedIn logistics.raceKitIssued finishResult.status finishResult.chipTime finishResult.gunTime')
@@ -155,7 +158,7 @@ async function revenueReport(req, res, next) {
       ...Object.fromEntries(REVENUE_FIELDS.map(field => [field, 0])),
     }]));
     for (const { _id, ...sums } of [...paid, ...refunded]) {
-      // Đơn thuộc cự ly không còn tồn tại vẫn được tính, gom vào một dòng riêng ở cuối, để tổng luôn khớp.
+      // Đơn thuộc cự ly không còn tồn tại vẫn được tính (mỗi cự ly như vậy một dòng không có tên, ở cuối), để tổng luôn khớp.
       const key = String(_id);
       if (!rows.has(key)) rows.set(key, { categoryId: _id ? key : null, code: null, name: null, distance: null, ...Object.fromEntries(REVENUE_FIELDS.map(field => [field, 0])) });
       Object.assign(rows.get(key), sums);
@@ -187,6 +190,8 @@ async function saveResult(req, res, next) {
 // còn một dòng lỗi thì không ghi dòng nào, để ban tổ chức không phải dò xem dòng nào đã vào, dòng nào chưa.
 const BULK_RESULT_LIMIT = 2000;
 const RESULT_TICKET_STATUSES = ['CONFIRMED', 'CHECKED_IN', 'KIT_COLLECTED'];
+// BIB thật chỉ vài ký tự. Dài hơn thì báo lỗi ngay và chỉ nhắc lại phần đầu, để danh sách lỗi không phình to.
+const BIB_MAX_LENGTH = 40;
 // Kiểm cả bảng với các vé đang có của giải. Trả các dòng hợp lệ (kèm vé) và lỗi theo dòng.
 function checkBulkRows(rows, tickets) {
   const byBib = new Map(tickets.map(ticket => [ticket.bibNumber, ticket]));
@@ -195,12 +200,16 @@ function checkBulkRows(rows, tickets) {
     const row = index + 1;
     const raw = input && typeof input === 'object' ? input : {};
     const bib = typeof raw.bib === 'string' ? raw.bib.trim().toUpperCase() : '';
-    const fail = message => errors.push({ row, bib: bib || null, message });
+    const fail = (message, extra) => errors.push({ row, bib: bib ? (bib.length > BIB_MAX_LENGTH ? bib.slice(0, BIB_MAX_LENGTH) + '…' : bib) : null, message, ...extra });
     if (!bib) return fail('Thiếu số BIB.');
-    if (firstRow.has(bib)) return fail(`BIB ${bib} trùng với dòng ${firstRow.get(bib)}.`);
+    if (bib.length > BIB_MAX_LENGTH) return fail(`Số BIB dài quá ${BIB_MAX_LENGTH} ký tự.`);
+    // duplicateOf để trang đổi sang số dòng trong ô dán (ô dán có dòng tiêu đề, dòng trống nên hai cách đếm lệch nhau).
+    if (firstRow.has(bib)) return fail(`BIB ${bib} trùng với dòng ${firstRow.get(bib)}.`, { duplicateOf: firstRow.get(bib) });
     firstRow.set(bib, row);
     const ticket = byBib.get(bib);
     if (!ticket) return fail(`Không có vé đang hiệu lực mang BIB ${bib} trong giải này.`);
+    // Vé rao bán chưa có người mua vẫn ở PENDING_TRANSFER sau ngày chạy. Báo đúng lý do để ban tổ chức biết cách gỡ.
+    if (ticket.status === 'PENDING_TRANSFER') return fail(`Vé BIB ${bib} đang rao bán chuyển nhượng. Người chạy cần gỡ tin rao rồi mới nhập kết quả được.`);
     const parsed = parseFinishResult(raw);
     if (parsed.error) return fail(parsed.error);
     ready.push({ ticket, finishResult: parsed.value });
@@ -210,12 +219,15 @@ function checkBulkRows(rows, tickets) {
 async function bulkSaveResults(req, res, next) {
   try {
     const { rows, dryRun = false } = req.body ?? {};
+    // Chỉ nhận true/false: gửi nhầm chuỗi "true" mà bị hiểu là ghi thật thì kết quả vào DB khi người dùng chỉ định kiểm.
+    assert(typeof dryRun === 'boolean', 400, 'dryRun phải là true hoặc false.', errorCodes.RESULT_INVALID);
     assert(Array.isArray(rows) && rows.length > 0, 400, 'Cần ít nhất một dòng kết quả.', errorCodes.RESULT_INVALID);
     assert(rows.length <= BULK_RESULT_LIMIT, 400, `Mỗi lần nhập tối đa ${BULK_RESULT_LIMIT.toLocaleString('vi-VN')} dòng. Hãy chia bảng thành nhiều lần.`, errorCodes.RESULT_INVALID);
     const eventId = req.params.eventId;
     // Chỉ vé còn hiệu lực mới có kết quả; vé đã hủy hay đã chuyển nhượng coi như không có BIB đó.
-    const loadTickets = session => Registration.find({ eventId, status: { $in: RESULT_TICKET_STATUSES }, bibNumber: { $type: 'string' } })
-      .select('bibNumber finishResult').session(session ?? null).lean();
+    // Vé đang rao bán được nạp để báo lỗi riêng, không bao giờ được ghi (bulkWrite lọc theo RESULT_TICKET_STATUSES).
+    const loadTickets = session => Registration.find({ eventId, status: { $in: [...RESULT_TICKET_STATUSES, 'PENDING_TRANSFER'] }, bibNumber: { $type: 'string' } })
+      .select('bibNumber status finishResult').session(session ?? null).lean();
     if (dryRun === true) {
       const event = await Event.findById(eventId).select('status').lean();
       assert(event?.status !== 'CANCELLED', 409, 'Giải đã hủy. Không nhập kết quả được.', 'EVENT_CANCELLED');

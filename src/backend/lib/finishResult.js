@@ -22,6 +22,8 @@ function parseFinishResult({ status, chipTime, gunTime } = {}) {
     return { value: { status: kind } };
   }
   if (typeof chipTime !== 'string' || !TIME.test(chipTime.trim())) return { error: 'Chip time phải có dạng giờ:phút:giây, ví dụ 1:52:07.' };
+  // Ô giờ để trống trong Excel dán ra thành 0:00:00. Nhận vào thì người đó đứng hạng 1, nên chặn lại.
+  if (!/[1-9]/.test(chipTime)) return { error: 'Chip time 0:00:00 không hợp lệ. Người không có giờ thì ghi DNF hoặc DNS.' };
   if (!blank(gunTime) && (typeof gunTime !== 'string' || !TIME.test(gunTime.trim()))) return { error: 'Gun time phải có dạng giờ:phút:giây, ví dụ 1:53:10.' };
   return { value: { status: 'FINISHED', chipTime: chipTime.trim(), ...(blank(gunTime) ? {} : { gunTime: gunTime.trim() }) } };
 }

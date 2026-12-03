@@ -101,6 +101,20 @@ describe('Task 2 · GET /api/admin/events/:eventId/runners/export', () => {
     for (const key of ['email', 'payment', 'qrToken', 'userId', '_id']) assert.equal(key in row, false, key);
   });
 
+  // Soát code-review: vé đã hủy hay đã chuyển nhượng không còn là người chạy của giải. Xuất ra thì lộ SĐT của người
+  // không còn vé, làm sai số áo cần chuẩn bị và chiếm chỗ trong giới hạn 5.000 dòng.
+  it('chỉ xuất vé còn hiệu lực: bỏ vé đã hủy và bản đã chuyển nhượng, giữ vé đang rao bán', async () => {
+    const f = await makeEvent();
+    await Registration.create([
+      ticket(f, f.half, '21K-0001'), ticket(f, f.half, '21K-0002', { status: 'CANCELLED' }),
+      ticket(f, f.half, '21K-0003', { status: 'TRANSFERRED' }), ticket(f, f.half, '21K-0004', { status: 'PENDING_TRANSFER' }),
+      ticket(f, f.half, '21K-0005', { status: 'CHECKED_IN' }),
+    ]);
+    const result = await exportOf(f);
+    assert.deepEqual(result.body.rows.map(row => row.bibNumber), ['21K-0001', '21K-0004', '21K-0005']);
+    assert.equal(result.body.total, 3);
+  });
+
   it('chỉ lấy người chạy của đúng giải này', async () => {
     const f = await makeEvent(), other = await makeEvent();
     await Registration.create([ticket(f, f.half, '21K-0001'), ticket(other, other.half, '21K-0002')]);
@@ -201,6 +215,27 @@ describe('Task 3 · GET /api/admin/events/:eventId/revenue', () => {
     assert.equal(row.collectedAmount, 200000);
     assert.equal(row.cancelledCount, 1);
     assert.equal(row.refundedAmount, 200000);
+  });
+
+  // Thêm sau vòng chuyên gia soát (03-12).
+  it('tiền đã hoàn là số thật sự vào ví (amount), không phải số đã trả (paidAmount) khi bị trừ phần điểm thưởng', async () => {
+    const f = await makeEvent();
+    const [cancelled] = await Booking.create([order(f, f.half, 'CANCELLED')]);
+    await Refund.create({ bookingId: cancelled._id, eventId: f.event._id, recipientId: cancelled.userId, reason: 'SELF_CANCEL', paidAmount: 500000, amount: 450000 });
+    assert.equal(rowOf((await revenueOf(f)).body, f.half).refundedAmount, 450000);
+  });
+
+  it('đơn của cự ly đã xóa và khoản hoàn không còn đơn gốc vẫn được tính vào tổng, mỗi loại một dòng riêng', async () => {
+    const f = await makeEvent();
+    const gone = { _id: new mongoose.Types.ObjectId(), code: 'XX', price: 300000 };
+    await Booking.create([order(f, gone, 'PAID'), order(f, f.half, 'PAID')]);
+    await Refund.create({ bookingId: new mongoose.Types.ObjectId(), eventId: f.event._id, recipientId: new mongoose.Types.ObjectId(), reason: 'SELF_CANCEL', paidAmount: 100000, amount: 100000 });
+    const body = (await revenueOf(f)).body;
+    const deleted = body.categories.find(row => row.categoryId === String(gone._id));
+    assert.deepEqual([deleted.name, deleted.paidCount, deleted.collectedAmount], [null, 1, 300000]);
+    const orphan = body.categories.find(row => row.categoryId === null);
+    assert.deepEqual([orphan.cancelledCount, orphan.refundedAmount], [1, 100000]);
+    assert.deepEqual([body.totals.paidCount, body.totals.collectedAmount, body.totals.refundedAmount], [2, 800000, 100000]);
   });
 
   it('chủ giải khác và Super Admin bị chặn 403', async () => {

@@ -12,6 +12,8 @@ const clean = cell => {
   return text.length >= 2 && text.startsWith('"') && text.endsWith('"') ? text.slice(1, -1).replaceAll('""', '"').trim() : text;
 };
 const SKIPPED_STATUSES = ['DNF', 'DNS'];
+// Ô đầu của dòng tiêu đề: "BIB", "Số BIB", "Số áo"... Không có chữ số, vì BIB thật luôn có số (21K-0001, BIB-0001).
+const isHeader = cell => !/\d/.test(cell) && /bib|số\s*áo/i.test(cell);
 
 /**
  * @param {string} text Nội dung ô dán.
@@ -24,11 +26,12 @@ export function parseResultTable(text) {
   String(text ?? '').split(/\r?\n/).forEach((line, index) => {
     if (!line.trim()) return;
     const [bib = '', chip = '', gun = '', status = ''] = line.split(delimiterOf(line)).map(clean);
-    // Dòng tiêu đề (ô đầu có chữ "BIB") chỉ có thể là dòng có chữ đầu tiên.
-    if (!seenData && /bib/i.test(bib)) { seenData = true; return; }
+    // Dòng tiêu đề chỉ có thể là dòng có chữ đầu tiên.
+    if (!seenData && isHeader(bib)) { seenData = true; return; }
     seenData = true;
-    // Nhiều bảng ghi DNF/DNS ngay ở cột chip time thay vì cột trạng thái.
-    const chipAsStatus = !status && SKIPPED_STATUSES.includes(chip.toUpperCase());
+    // Nhiều bảng ghi DNF/DNS ngay ở cột chip time thay vì (hoặc cùng với) cột trạng thái. Hai cột mâu thuẫn thì giữ nguyên
+    // để API báo lỗi, không tự đoán.
+    const chipAsStatus = SKIPPED_STATUSES.includes(chip.toUpperCase()) && (!status || status.toUpperCase() === chip.toUpperCase());
     rows.push({ bib, chipTime: chipAsStatus ? '' : chip, gunTime: gun, status: chipAsStatus ? chip.toUpperCase() : status });
     lines.push(index + 1);
   });

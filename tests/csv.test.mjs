@@ -53,8 +53,14 @@ describe('cột kiểu chữ (text) giữ số 0 đầu', () => {
     assert.equal(toCsv([{ phone: '0901234567' }], phone).split('\r\n')[1], '"=""0901234567"""');
   });
 
-  it('chuỗi có ký tự khác chữ số thì không bọc, vẫn qua lớp chặn công thức', () => {
+  it('SĐT có dấu +, khoảng trắng, chấm, gạch ngang cũng bọc ="..." để Excel không hiện dấu \' thừa', () => {
+    assert.equal(toCsv([{ phone: '+84 901 234 567' }], phone).split('\r\n')[1], '"=""+84 901 234 567"""');
+    assert.equal(toCsv([{ phone: '0901.234-567' }], phone).split('\r\n')[1], '"=""0901.234-567"""');
+  });
+
+  it('chuỗi không giống SĐT thì không bọc, vẫn qua lớp chặn công thức', () => {
     assert.equal(toCsv([{ phone: '=1+1' }], phone).split('\r\n')[1], '"\'=1+1"');
-    assert.equal(toCsv([{ phone: '0901 234 567' }], phone).split('\r\n')[1], '"0901 234 567"');
+    assert.equal(toCsv([{ phone: '+' }], phone).split('\r\n')[1], '"\'+"');
+    assert.equal(toCsv([{ phone: 'gọi Zalo' }], phone).split('\r\n')[1], '"gọi Zalo"');
   });
 });

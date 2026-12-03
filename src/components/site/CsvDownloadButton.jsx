@@ -16,7 +16,10 @@ import { api } from '../../lib/clientApi';
  */
 export default function CsvDownloadButton({ label, path, build, fileName, warningOf, note, disabled = false }) {
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [warning, setWarning] = useState('');
+  const blocked = disabled || busy;
   async function download() {
+    // aria-disabled thay cho disabled: nút disabled làm focus rơi về <body> lúc đang tải; vì vậy tự chặn bấm ở đây.
+    if (blocked) return;
     setBusy(true); setError(''); setWarning('');
     try {
       const data = await api(path);
@@ -29,9 +32,10 @@ export default function CsvDownloadButton({ label, path, build, fileName, warnin
     } catch (error) { setError(error.message); } finally { setBusy(false); }
   }
   return <div className="csv-download">
-    <button type="button" className="quiet-button" disabled={disabled || busy} onClick={download}>{busy ? 'Đang chuẩn bị file...' : label}</button>
+    <button type="button" className="quiet-button" aria-disabled={blocked} onClick={download}>{busy ? 'Đang chuẩn bị file...' : label}</button>
     {note && <small>{note}</small>}
-    {warning && <p role="status" className="notice">{warning}</p>}
+    {/* Vùng thông báo luôn có sẵn, chỉ đổi chữ: trình đọc màn hình mới chắc chắn đọc lời nhắc file bị cắt. */}
+    <p role="status" className={warning ? 'notice' : 'csv-download-status'}>{warning}</p>
     {error && <p role="alert" className="notice notice-error">{error}</p>}
   </div>;
 }

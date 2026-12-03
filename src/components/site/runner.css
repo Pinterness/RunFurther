@@ -231,7 +231,7 @@ button:hover .avatar-orbit { transform:rotate(0deg); }
 .csv-download .notice { margin:0; }
 @media(max-width:700px) { .csv-download { align-items:flex-start; max-width:none; }.csv-download small { text-align:left; } }
 /* P25: khung nhập kết quả hàng loạt. Ba bước đánh số, ô dán chữ đều nét để cột tab thẳng hàng, bảng lỗi theo dòng. */
-.result-import { display:grid; gap:20px; max-width:960px; }
+.result-import { display:grid; grid-template-columns:minmax(0,1fr); gap:20px; max-width:960px; }
 .result-import-head { display:flex; justify-content:space-between; align-items:flex-start; gap:16px; }
 .result-import-head h2 { font-size:24px; letter-spacing:-.03em; margin-top:6px; }
 .result-import-steps { list-style:none; counter-reset:step; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin:0; padding:0; }
@@ -248,9 +248,12 @@ button:hover .avatar-orbit { transform:rotate(0deg); }
 .result-import-actions { display:flex; flex-wrap:wrap; gap:12px; }
 .result-import .notice { margin:0; }
 .result-import-ok { margin:0; padding:12px 14px; background:#e6f0dc; border-left:3px solid #4f7a3a; border-radius:0 8px 8px 0; font-size:14px; color:#2f4a22; }
-.result-import-errors { display:grid; gap:12px; }
-.result-import-errors > p { margin:0; padding:12px 14px; background:#fbe9e4; border-left:3px solid #b5432a; border-radius:0 8px 8px 0; font-size:14px; color:#6d2414; }
+.result-import-error-count { margin:0; padding:12px 14px; background:#fbe9e4; border-left:3px solid #b5432a; border-radius:0 8px 8px 0; font-size:14px; color:#6d2414; }
 .result-import .organizer-table { min-width:480px; }
 .result-import .organizer-table td:first-child { font-variant-numeric:tabular-nums; font-weight:700; width:72px; }
 @media(max-width:700px) { .result-import-head { flex-direction:column; }.result-import-steps { grid-template-columns:1fr; } }
-.result-import-feedback { display:grid; gap:12px; }.result-import-feedback:empty { display:none; }.result-import-feedback:focus { outline:none; }
+/* Soát chuyên gia 03-12: vùng thông báo luôn có trên trang (để trình đọc màn hình đọc khi chữ đổi), trống thì không chiếm
+   khoảng cách; nút dùng aria-disabled để giữ focus nên cần trông mờ như nút bị khóa. */
+.result-import-feedback { display:grid; gap:12px; }.result-import-feedback:empty { margin-top:-20px; }
+.result-import [aria-disabled="true"], .csv-download [aria-disabled="true"] { opacity:.55; cursor:not-allowed; transform:none; box-shadow:none; }
+.csv-download-status { margin:0; }.csv-download-status:empty { margin-top:-8px; }

@@ -34,6 +34,22 @@ describe('parseResultTable', () => {
     ]);
   });
 
+  it('DNF ghi ở cả cột chip time lẫn cột trạng thái vẫn là DNF', () => {
+    assert.deepEqual(parseResultTable('21K-0002\tDNF\t\tDNF').rows, [{ bib: '21K-0002', chipTime: '', gunTime: '', status: 'DNF' }]);
+    // Hai cột mâu thuẫn thì giữ nguyên để API báo lỗi, không tự đoán.
+    assert.deepEqual(parseResultTable('21K-0002\tDNF\t\tFINISHED').rows, [{ bib: '21K-0002', chipTime: 'DNF', gunTime: '', status: 'FINISHED' }]);
+  });
+
+  // Thêm sau vòng chuyên gia soát (03-12).
+  it('dòng tiêu đề viết kiểu khác (Số BIB, Số áo) vẫn được bỏ qua', () => {
+    assert.deepEqual(parseResultTable('Số BIB\tChip time\n21K-0001\t1:52:07').lines, [2]);
+    assert.deepEqual(parseResultTable('Số áo;Thành tích\n21K-0001;1:52:07').lines, [2]);
+  });
+
+  it('BIB có chữ BIB (ví dụ BIB-0001) ở dòng đầu là dữ liệu, không bị coi là tiêu đề', () => {
+    assert.deepEqual(parseResultTable('BIB-0001\t1:52:07\nBIB-0002\tDNF').rows.map(row => row.bib), ['BIB-0001', 'BIB-0002']);
+  });
+
   it('ô dán trống thì không có dòng nào', () => {
     assert.deepEqual(parseResultTable('  \n\n'), { rows: [], lines: [] });
   });

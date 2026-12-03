@@ -44,8 +44,10 @@ export const runnersCsv = rows => toCsv(rows, RUNNER_COLUMNS);
  * @returns {string} Nội dung file CSV, dòng cuối là tổng cộng.
  */
 export function revenueCsv(report) {
-  // API gom đơn của cự ly không còn tồn tại vào một dòng không có tên; ghi rõ để tổng vẫn khớp khi đối chiếu.
-  const rows = report.categories.map(row => (row.name === null && row.categoryId === null ? { ...row, name: 'Cự ly đã xóa' } : row));
+  // Dòng không có tên: cự ly đã bị xóa (còn categoryId), hoặc khoản hoàn mà đơn gốc không còn nên không biết cự ly
+  // (categoryId null). Ghi rõ để người đọc biết khoản tiền đó thuộc đâu.
+  const nameOf = row => (row.categoryId === null ? 'Không rõ cự ly (thiếu đơn gốc)' : 'Cự ly đã xóa');
+  const rows = report.categories.map(row => (row.name === null ? { ...row, name: nameOf(row) } : row));
   return toCsv([...rows, { ...report.totals, code: null, name: 'Tổng cộng', distance: null }], REVENUE_COLUMNS);
 }
 

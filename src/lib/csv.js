@@ -7,6 +7,9 @@ const BOM = '﻿';
 // =HYPERLINK("http://…") sẽ chạy khi ban tổ chức mở file (CSV injection). Thêm dấu ' làm Excel coi đó là chữ.
 const FORMULA_START = /^[=+\-@\t\r]/;
 
+// Giống số điện thoại: chỉ chữ số, dấu + ở đầu, khoảng trắng, chấm, gạch ngang. Không có " nên không thoát được khỏi ="...".
+const PHONE_LIKE = /^\+?[\d .-]+$/;
+
 const quote = text => '"' + text.replaceAll('"', '""') + '"';
 
 /**
@@ -25,14 +28,14 @@ export function csvCell(value) {
  * Dựng nội dung file CSV: dòng tiêu đề rồi từng dòng dữ liệu, xuống dòng kiểu Windows (CRLF) như Excel.
  * @param {object[]} rows Các dòng dữ liệu.
  * @param {{ label: string, value: (row: object) => unknown, text?: boolean }[]} columns Các cột. `text: true` dành cho
- *   cột như SĐT: chuỗi toàn chữ số được ghi dạng ="0901…" để Excel không bỏ số 0 ở đầu. Chỉ bọc khi toàn chữ số,
- *   nên không mở đường cho công thức tùy ý.
+ *   cột như SĐT: chuỗi giống số điện thoại được ghi dạng ="0901…" để Excel không bỏ số 0 ở đầu, cũng không hiện dấu '
+ *   thừa trước +84. Chỉ bọc khi chuỗi chỉ gồm chữ số, +, khoảng trắng, chấm, gạch ngang, nên không mở đường cho công thức.
  * @returns {string} Nội dung file, mở đầu bằng BOM.
  */
 export function toCsv(rows, columns) {
   const cell = (column, row) => {
     const value = column.value(row);
-    if (column.text && typeof value === 'string' && /^\d+$/.test(value)) return quote('="' + value + '"');
+    if (column.text && typeof value === 'string' && PHONE_LIKE.test(value) && /\d/.test(value)) return quote('="' + value + '"');
     return csvCell(value);
   };
   const lines = [columns.map(column => csvCell(column.label)).join(',')];

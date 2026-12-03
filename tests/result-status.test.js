@@ -231,6 +231,12 @@ describe('Task 6 · POST /api/admin/events/:eventId/results/bulk', () => {
     for (const body of [{ rows: [] }, { rows: 'abc' }, {}]) assert.equal((await bulk(f, body)).status, 400, JSON.stringify(body));
   });
 
+  it('giải đang bị ẩn vì kiểm duyệt thì cả bước kiểm cũng bị chặn, không báo "không có lỗi"', async () => {
+    const f = await threeRunners();
+    await Event.updateOne({ _id: f.event._id }, { 'moderation.state': 'HIDDEN', 'moderation.reason': 'Thử' });
+    assert.equal((await bulk(f, { rows: good, dryRun: true })).status, 409);
+  });
+
   it('giải đã hủy thì không nhập được; chủ giải khác và Super Admin bị chặn', async () => {
     const f = await threeRunners(), stranger = await finishedRace(), admin = await createUser({ role: 'SUPER_ADMIN' });
     assert.equal((await bulk(f, { rows: good, dryRun: true }, stranger.owner)).status, 403);
@@ -240,6 +246,57 @@ describe('Task 6 · POST /api/admin/events/:eventId/results/bulk', () => {
     assert.equal(saved.status, 409);
     assert.equal(saved.body.code, 'EVENT_CANCELLED');
     assert.equal(await resultOf(f, '21K-0001'), null);
+  });
+
+  // Các test dưới đây thêm sau vòng chuyên gia soát (03-12).
+  it('giải đã hủy thì cả bước kiểm cũng trả 409, không báo "không có lỗi"', async () => {
+    const f = await threeRunners();
+    await Event.updateOne({ _id: f.event._id }, { status: 'CANCELLED' });
+    const checked = await bulk(f, { rows: good, dryRun: true });
+    assert.equal(checked.status, 409);
+    assert.equal(checked.body.code, 'EVENT_CANCELLED');
+  });
+
+  it('dryRun không phải true/false (ví dụ chuỗi "true") thì trả 400, không ghi thật', async () => {
+    const f = await threeRunners();
+    for (const dryRun of ['true', 1, 'false', null]) {
+      const response = await bulk(f, { rows: good, dryRun });
+      assert.equal(response.status, 400, JSON.stringify(dryRun) + ' → ' + JSON.stringify(response.body));
+      assert.equal(response.body.code, 'RESULT_INVALID');
+    }
+    for (const bib of ['21K-0001', '21K-0002', '21K-0003']) assert.equal(await resultOf(f, bib), null);
+  });
+
+  it('BIB dài bất thường bị báo lỗi và chỉ nhắc lại phần đầu, để phản hồi không phình to', async () => {
+    const f = await threeRunners();
+    const checked = await bulk(f, { rows: [{ bib: 'X'.repeat(2400), status: 'DNF' }], dryRun: true });
+    assert.equal(checked.status, 200, JSON.stringify(checked.body).slice(0, 300));
+    const [error] = checked.body.errors;
+    assert.equal(error.row, 1);
+    assert.ok(error.bib.length <= 41, 'bib nhắc lại tối đa 40 ký tự và dấu …');
+    assert.ok(error.message.length < 200, error.message.slice(0, 300));
+  });
+
+  it('lỗi BIB trùng trả thêm duplicateOf (số thứ tự dòng gửi lên) để trang đổi sang số dòng trong ô dán', async () => {
+    const f = await threeRunners();
+    const checked = await bulk(f, { rows: [good[0], good[1], { bib: '21k-0001', status: 'DNS' }], dryRun: true });
+    assert.deepEqual(checked.body.errors.map(error => [error.row, error.duplicateOf]), [[3, 1]]);
+  });
+
+  it('vé đang rao bán chuyển nhượng có câu báo riêng thay vì "không có vé"', async () => {
+    const f = await threeRunners();
+    await Registration.updateOne({ eventId: f.event._id, bibNumber: '21K-0002' }, { status: 'PENDING_TRANSFER' });
+    const checked = await bulk(f, { rows: [{ bib: '21K-0002', status: 'DNS' }], dryRun: true });
+    assert.equal(checked.body.errors.length, 1);
+    assert.match(checked.body.errors[0].message, /rao bán/);
+  });
+
+  it('từ chối chip time 0:00:00 (ô giờ trống trong Excel dán ra thành 0:00:00), DNF kèm gun time và gun time sai dạng', async () => {
+    const f = await threeRunners();
+    const rows = [{ bib: '21K-0001', chipTime: '0:00:00' }, { bib: '21K-0002', status: 'DNF', gunTime: '1:00:00' }, { bib: '21K-0003', chipTime: '1:00:00', gunTime: '61 phút' }];
+    const checked = await bulk(f, { rows, dryRun: true });
+    assert.deepEqual(checked.body.errors.map(error => error.row), [1, 2, 3]);
+    assert.match(checked.body.errors[0].message, /0:00:00/);
   });
 });
 

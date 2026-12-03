@@ -27,6 +27,19 @@ describe('certificateState', () => {
     assert.equal(certificateState(ticket('CONFIRMED', '1:50:10', 'CANCELLED')), 'UNAVAILABLE');
   });
 
+  // P25: ban tổ chức đã chốt DNF (bỏ cuộc) hay DNS (không xuất phát) thì không còn "chờ kết quả" nữa.
+  it('kết quả DNF hoặc DNS thì DID_NOT_FINISH, không phải NO_RESULT', () => {
+    for (const status of ['DNF', 'DNS']) {
+      assert.equal(certificateState({ ...ticket('CONFIRMED'), finishResult: { status } }), 'DID_NOT_FINISH', status);
+    }
+    // Vé đã hủy vẫn là UNAVAILABLE dù từng bị ghi DNF.
+    assert.equal(certificateState({ ...ticket('CANCELLED'), finishResult: { status: 'DNF' } }), 'UNAVAILABLE');
+  });
+
+  it('kết quả FINISHED có chip time thì vẫn READY', () => {
+    assert.equal(certificateState({ ...ticket('CONFIRMED'), finishResult: { status: 'FINISHED', chipTime: '1:50:10' } }), 'READY');
+  });
+
   it('không có vé thì UNAVAILABLE', () => {
     assert.equal(certificateState(null), 'UNAVAILABLE');
   });

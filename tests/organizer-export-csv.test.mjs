@@ -46,16 +46,19 @@ describe('revenueCsv', () => {
   const report = {
     categories: [
       { categoryId: 'a', code: '21K', name: 'Bán marathon', distance: 21, paidCount: 3, grossAmount: 1650000, pointsDiscount: 20000, collectedAmount: 1630000, cancelledCount: 1, refundedAmount: 500000 },
-      { categoryId: null, code: null, name: null, distance: null, paidCount: 1, grossAmount: 100000, pointsDiscount: 0, collectedAmount: 100000, cancelledCount: 0, refundedAmount: 0 },
+      { categoryId: 'b', code: null, name: null, distance: null, paidCount: 1, grossAmount: 100000, pointsDiscount: 0, collectedAmount: 100000, cancelledCount: 0, refundedAmount: 0 },
+      // Khoản hoàn mà đơn gốc không còn: API không biết cự ly nên categoryId là null.
+      { categoryId: null, code: null, name: null, distance: null, paidCount: 0, grossAmount: 0, pointsDiscount: 0, collectedAmount: 0, cancelledCount: 1, refundedAmount: 100000 },
     ],
-    totals: { paidCount: 4, grossAmount: 1750000, pointsDiscount: 20000, collectedAmount: 1730000, cancelledCount: 1, refundedAmount: 500000 },
+    totals: { paidCount: 4, grossAmount: 1750000, pointsDiscount: 20000, collectedAmount: 1730000, cancelledCount: 2, refundedAmount: 600000 },
   };
 
   it('mỗi cự ly một dòng, số tiền là số để Excel cộng được, cuối file có dòng tổng', () => {
-    const [header, half, missing, total] = lines(revenueCsv(report));
+    const [header, half, missing, unknown, total] = lines(revenueCsv(report));
     assert.equal(header, '"Mã cự ly","Cự ly","Km","Vé đã bán","Tổng tiền (đ)","Giảm bằng RunPoints (đ)","Thực thu (đ)","Vé đã hủy","Đã hoàn vào ví (đ)"');
     assert.equal(half, '"21K","Bán marathon","21","3","1650000","20000","1630000","1","500000"');
     assert.equal(missing, '"","Cự ly đã xóa","","1","100000","0","100000","0","0"');
-    assert.equal(total, '"","Tổng cộng","","4","1750000","20000","1730000","1","500000"');
+    assert.equal(unknown, '"","Không rõ cự ly (thiếu đơn gốc)","","0","0","0","0","1","100000"');
+    assert.equal(total, '"","Tổng cộng","","4","1750000","20000","1730000","2","600000"');
   });
 });

@@ -117,6 +117,8 @@ async function download(page, buttonName) {
   await file.saveAs(saved);
   const text = fs.readFileSync(saved, 'utf8');
   assert.ok(text.startsWith('﻿'), 'file CSV phải mở đầu bằng BOM để Excel đọc đúng tiếng Việt');
+  // Tải xong focus vẫn ở nút, không rơi về <body> (soát chuyên gia 03-12).
+  await expect(page.getByRole('button', { name: buttonName })).toBeFocused();
   return { name: file.suggestedFilename(), lines: text.slice(1).split('\r\n') };
 }
 
@@ -145,17 +147,17 @@ async function scenario(browser, base) {
   const page = await signedInPage(browser, base, owner);
   await page.goto(`${WEB_URL}/organizer/events/${event._id}`, { waitUntil: 'networkidle' });
 
-  // 1. Danh sách người chạy: đủ 6 vé (kể cả vé đã hủy), tên kiểu công thức bị vô hiệu, SĐT giữ số 0 đầu.
+  // 1. Danh sách người chạy: 5 vé còn hiệu lực (vé đã hủy không có), tên kiểu công thức bị vô hiệu, SĐT giữ số 0 đầu.
   await page.getByRole('button', { name: 'Người chạy', exact: true }).click();
   await expect(page.getByText('File có số điện thoại người chạy.')).toBeVisible();
   const runners = await download(page, 'Tải danh sách người chạy');
   assert.match(runners.name, /^song-huong-marathon-ui-nguoi-chay-\d{4}-\d{2}-\d{2}\.csv$/);
   assert.equal(runners.lines[0], '"BIB","Họ tên","Cự ly","Km","Giới tính","Size áo","SĐT","Trạng thái vé","Check-in","Nhận kit","Kết quả","Chip time","Gun time"');
-  assert.equal(runners.lines.length, 7);
+  assert.equal(runners.lines.length, 6);
   const rowOf = bib => runners.lines.find(line => line.startsWith(`"${bib}",`));
   assert.ok(rowOf(binh.bib).includes(`"'=HYPERLINK(""http://x.test"",""Bấm"")"`), 'tên kiểu công thức phải có dấu \' phía trước');
   assert.ok(rowOf(an.bib).includes('"=""0912345678"""'), 'SĐT phải giữ số 0 đầu');
-  assert.ok(rowOf(quit.bib).includes('"Đã hủy"'));
+  assert.equal(rowOf(quit.bib), undefined, 'vé đã hủy không được có trong file xuất');
   await checkViewports(page, 'p25-runners');
 
   // 2. Báo cáo doanh thu: 21K bán 3 vé; 5K còn 2 vé, 1 vé hủy đã hoàn 200.000đ vào ví; dòng tổng ở cuối.
@@ -184,12 +186,26 @@ async function scenario(browser, base) {
   await expect(errors).toContainText('21K-9999');
   await expect(save).toBeDisabled();
   assert.equal(await Registration.countDocuments({ eventId: event._id, finishResult: { $ne: null } }), 0, 'Kiểm tra không được ghi gì');
+  // Bấm Kiểm tra xong focus vẫn ở nút Kiểm tra (nút không bị disabled lúc chờ).
+  await expect(page.getByRole('button', { name: 'Kiểm tra' })).toBeFocused();
+  // Mở mẫu bảng (dòng chữ có tab rất dài) để kiểm cả trường hợp này không làm trang tràn ngang ở 360px.
+  await page.getByText('Xem mẫu bảng').click();
   await checkViewports(page, 'p25-import-errors');
+  // Sang tab Người chạy rồi quay lại: bảng đã dán và lỗi vẫn còn.
+  await page.getByRole('button', { name: 'Người chạy', exact: true }).click();
+  await page.getByRole('button', { name: 'Kết quả', exact: true }).click();
+  await expect(box).toHaveValue(table('21K-9999'));
+  await expect(errors.locator('tbody tr')).toHaveCount(1);
+  // BIB trùng: số dòng nhắc trong câu lỗi là số dòng của ô dán (dòng 2), không phải thứ tự dòng gửi lên API (dòng 1).
+  await box.fill(table(an.bib));
+  await page.getByRole('button', { name: 'Kiểm tra' }).click();
+  await expect(errors.locator('tbody tr')).toHaveCount(1);
+  await expect(errors.locator('tbody tr')).toContainText(`BIB ${an.bib} trùng với dòng 2.`);
 
   await box.fill(table(chi.bib));
-  await expect(page.getByText('Bảng đã sửa sau lần kiểm')).toBeVisible();
+  await expect(page.getByText('Bảng đã thay đổi sau lần kiểm tra trước')).toBeVisible();
   await page.getByRole('button', { name: 'Kiểm tra' }).click();
-  await expect(page.getByText('Không có lỗi. 5 dòng sẵn sàng lưu.')).toBeVisible();
+  await expect(page.getByText('Không có lỗi. Sẵn sàng lưu 5 dòng.')).toBeVisible();
   await save.click();
   await expect(page.getByText('Đã lưu kết quả của 5 người chạy.')).toBeVisible();
   const statusOf = async bib => (await Registration.findOne({ eventId: event._id, bibNumber: bib }).lean()).finishResult?.status;
@@ -198,15 +214,26 @@ async function scenario(browser, base) {
   // 4. Trang kết quả công khai (render phía server): người về đích có hạng, DNF/DNS cuối cự ly không hạng.
   const publicPage = await signedInPage(browser, base, owner);
   await publicPage.goto(`${WEB_URL}/events/${event.slug}/results`, { waitUntil: 'networkidle' });
-  const rows = await publicPage.locator('.results-table tbody tr').evaluateAll(trs => trs.map(tr => [...tr.cells].map(td => td.innerText.trim())));
+  const rows = await publicPage.locator('.results-table tbody tr').evaluateAll(trs => trs.map(tr => [...tr.cells].map(td => td.innerText.replace(/\s+/g, ' ').trim())));
   assert.deepEqual(rows.map(row => [row[0], row[1], row[5]]), [
-    ['1', an.bib, '1:38:20'], ['2', chi.bib, '1:45:10'], ['—', binh.bib, 'DNF'],
-    ['1', dung.bib, '0:24:05'], ['—', em.bib, 'DNS'],
+    // Cột hạng ghi luôn DNF/DNS (khổ hẹp không thấy cột chip time), kèm chữ chỉ trình đọc màn hình đọc.
+    ['1', an.bib, '1:38:20'], ['2', chi.bib, '1:45:10'], ['DNF (bỏ cuộc), không xếp hạng', binh.bib, 'DNF bỏ cuộc'],
+    ['1', dung.bib, '0:24:05'], ['DNS (không xuất phát), không xếp hạng', em.bib, 'DNS không xuất phát'],
   ]);
-  await expect(publicPage.locator('abbr[title="Bỏ cuộc giữa đường"]')).toHaveText('DNF');
   await checkViewports(publicPage, 'p25-public-results');
 
-  assert.deepEqual([...page.errors, ...publicPage.errors], []);
+  // 5. Người bị ghi DNF: thẻ vé nói rõ kết quả, trang chứng nhận không bảo "chờ ban tổ chức nhập kết quả" nữa.
+  const runnerPage = await signedInPage(browser, base, binh.runner);
+  await runnerPage.goto(`${WEB_URL}/account`, { waitUntil: 'networkidle' });
+  await expect(runnerPage.locator('.runner-ticket').filter({ hasText: binh.bib })).toContainText('Kết quả DNF (bỏ cuộc)');
+  const binhTicket = await Registration.findOne({ eventId: event._id, bibNumber: binh.bib }).lean();
+  await runnerPage.goto(`${WEB_URL}/certificate/${binhTicket._id}`, { waitUntil: 'networkidle' });
+  await expect(runnerPage.getByRole('heading', { name: 'Vé này không có chứng nhận hoàn thành' })).toBeVisible();
+  await expect(runnerPage.getByText('DNF (bỏ cuộc)')).toBeVisible();
+  await expect(runnerPage.getByText('sau khi ban tổ chức nhập kết quả')).toHaveCount(0);
+  await checkViewports(runnerPage, 'p25-certificate-dnf');
+
+  assert.deepEqual([...page.errors, ...publicPage.errors, ...runnerPage.errors], []);
 }
 
 (async () => {
@@ -215,7 +242,7 @@ async function scenario(browser, base) {
   try {
     fs.mkdirSync('artifacts', { recursive: true });
     await scenario(browser, backend.base);
-    console.log('PASS: tải CSV người chạy (BOM, chặn công thức, SĐT giữ số 0) và doanh thu (vé hủy, dòng tổng), nhập 5 dòng có 1 lỗi rồi sửa và lưu, trang kết quả công khai hiện DNF/DNS, 4 khổ màn hình. API thật trên MongoDB trong bộ nhớ.');
+    console.log('PASS: tải CSV người chạy (BOM, chặn công thức, SĐT giữ số 0) và doanh thu (vé hủy, dòng tổng), nhập 5 dòng có 1 lỗi rồi sửa và lưu, trang kết quả công khai hiện DNF/DNS, thẻ vé và trang chứng nhận của người DNF, 4 khổ màn hình. API thật trên MongoDB trong bộ nhớ.');
   } finally {
     await browser.close();
     await new Promise((resolve) => backend.server.close(resolve));
