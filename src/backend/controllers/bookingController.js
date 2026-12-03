@@ -14,6 +14,9 @@ const { PAYABLE_EVENT_STATUSES } = require('../../lib/eventStatus.cjs');
 const { paymentInstructions, activeBankAccount, sameBankAccount } = require('../services/bankService');
 const { runnerDetails } = require('../services/runnerProfileService');
 const { automaticTransfer } = require('../config/sepay');
+const { cancelBooking, previewCancellation } = require('../services/cancellationService');
+const Wallet = require('../models/Wallet');
+const Refund = require('../models/Refund');
 
 function bookingTransfer(booking, event) {
   const instructions = paymentInstructions(booking.bankSnapshot, booking.finalAmount, booking.orderCode);
@@ -95,6 +98,7 @@ async function confirmBooking(req, res, next) {
       assert(paymentInstructions(booking.bankSnapshot, booking.finalAmount, booking.orderCode).vietQrUrl, 409, 'Đơn chưa có thông tin chuyển khoản hợp lệ. Thanh toán bằng ví hoặc tạo đơn mới sau khi chủ giải cấu hình ngân hàng.');
       const paymentRequest = await PaymentRequest.findOneAndUpdate({ requestKey: 'BOOKING-' + booking._id }, {
         $setOnInsert: { userId: req.userId, bookingId: booking._id, kind: 'BOOKING', amount: booking.finalAmount, status: 'PENDING' },
+        $set: { submittedAt: new Date() },
       }, { session, upsert: true, new: true });
       assert(paymentRequest.status !== 'REJECTED', 409, 'Payment was rejected. Contact the organizer.');
       return { pending: true, booking: publicBooking(booking), paymentRequest, message: 'Đã gửi yêu cầu đối soát. Vé chỉ được cấp sau khi xác nhận tiền đã nhận.' };
@@ -107,6 +111,9 @@ async function listMyBookings(req, res, next) {
   try {
     await expireBookings({ userId: req.userId });
     const bookings = await Booking.find({ userId: req.userId }).populate('eventId', 'name slug dateInfo location').populate('categoryId', 'name code distance price').sort({ createdAt: -1 }).limit(100).lean();
+    // P24: đơn đã trả rồi hủy có bản hoàn tiền; vé của nó hiện ở thẻ vé kèm số tiền đã hoàn, nhóm đơn không lặp lại.
+    const refunded = new Set((await Refund.distinct('bookingId', { bookingId: { $in: bookings.map(b => b._id) }, recipientId: req.userId })).map(String));
+    for (const booking of bookings) if (refunded.has(String(booking._id))) booking.refunded = true;
     res.json({ bookings: bookings.map(publicBooking) });
   } catch (error) { next(error); }
 }
@@ -138,5 +145,18 @@ async function getBookingById(req, res, next) {
     res.json({ booking: publicBooking(booking), registration, ...instructions, paymentBlocked, paymentBlockedReason, holdSecondsRemaining: Math.max(0, Math.floor((new Date(booking.expiresAt) - Date.now()) / 1000)) });
   } catch (error) { next(error); }
 }
-module.exports = { createBookingHold, confirmBooking, listMyBookings, getBookingById };
+// Người chạy hủy đơn của mình (P24): đơn giữ chỗ thì nhả suất, đơn đã trả thì hoàn vào ví. Trả kèm số dư ví mới để
+// giao diện cập nhật ngay.
+async function cancelMyBooking(req, res, next) {
+  try {
+    const result = await cancelBooking(req.userId, req.params.bookingId, { expectedStatus: req.body?.expectedStatus });
+    const wallet = await Wallet.findOne({ userId: req.userId }).select('balance lockedBalance').lean();
+    res.json({ ...result, wallet: { balance: wallet?.balance ?? 0, lockedBalance: wallet?.lockedBalance ?? 0 } });
+  } catch (error) { next(error); }
+}
+// Xem trước khi hủy (P24): hộp xác nhận hiện đúng số tiền sẽ hoàn, phần bị khóa, số điểm và hạn hủy.
+async function previewMyCancellation(req, res, next) {
+  try { res.set('Cache-Control', 'no-store').json(await previewCancellation(req.userId, req.params.bookingId)); } catch (error) { next(error); }
+}
+module.exports = { createBookingHold, confirmBooking, listMyBookings, getBookingById, cancelMyBooking, previewMyCancellation };
 

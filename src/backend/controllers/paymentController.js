@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 const PaymentRequest = require('../models/PaymentRequest');
 const Booking = require('../models/Booking');
+const SepayReceipt = require('../models/SepayReceipt');
 const transaction = require('../services/transaction');
 const { completeBooking, expireBookings } = require('../services/bookingService');
 const { approveTopup, isExpired, presentTopup, getTopupAccount } = require('../services/topupService');
@@ -130,6 +131,11 @@ async function approveBookingPayment(payment, { bankReference }, session) {
     'Đơn không còn chờ thanh toán. Hãy đối soát hoặc hoàn tiền tay cho khoản chuyển này.',
     ERROR_CODES.BOOKING_UNAVAILABLE,
   );
+  // P24: khoản chuyển SePay đã ghi nhận cho đơn khác, hoặc đã được chủ giải cộng vào ví như tiền thừa, thì không dùng lại
+  // để cấp vé bằng duyệt tay (soát chuyên gia vòng 3). Luồng SePay tự động đã chặn trường hợp này trong applyReceipt.
+  assert(!await SepayReceipt.exists({ referenceCode: bankReference, status: { $in: ['APPLIED', 'CREDITED'] } }).session(session), 409,
+    'Mã giao dịch này đã được dùng: SePay đã ghi nhận khoản chuyển cho một đơn, hoặc nó đã được cộng vào ví người chuyển như tiền thừa.',
+    ERROR_CODES.BANK_REFERENCE_USED);
   // Người chạy chỉ gửi được yêu cầu đối soát khi đơn còn hạn (confirmBooking kiểm), và SePay tạo yêu cầu ngay lúc giữ
   // chỗ, nên giờ tạo yêu cầu nằm trong hạn giữ chỗ. Dùng nó làm giờ đã trả: chủ giải duyệt sau 10 phút vẫn cấp được vé
   // theo đường chuyển khoản đến chậm (còn suất thì giành lại, hết suất thì báo để hoàn tiền).

@@ -16,11 +16,18 @@ const schema = new mongoose.Schema({
   paidAt: { type: Date, required: true },
   transferCode: { type: String, default: '' },
   content: { type: String, maxlength: 2000 },
-  status: { type: String, enum: ['RECEIVED', 'APPLIED', 'REVIEW', 'IGNORED'], default: 'RECEIVED' },
+  // CREDITED (P24): tiền thừa (đơn đã trả hoặc đã hủy, người chuyển đã có vé khác) đã được chủ giải cộng vào ví người chuyển.
+  status: { type: String, enum: ['RECEIVED', 'APPLIED', 'REVIEW', 'IGNORED', 'CREDITED'], default: 'RECEIVED' },
   reason: { type: String, default: '' },
   paymentId: { type: mongoose.Schema.Types.ObjectId, ref: 'PaymentRequest' },
   attempts: { type: Number, default: 0 },
   processedAt: Date,
+  // Chỉ có khi CREDITED. Tiền đã vào ngân hàng chủ giải, nền tảng ứng vào ví (phần bị khóa), nên chủ giải còn nợ.
+  creditedTo: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+  creditedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+  creditedAt: Date,
+  organizerOwes: { type: Number, min: 0 },
+  settlement: { type: String, enum: ['OWED', 'SETTLED'] },
 }, { timestamps: true });
 schema.index({ connectionId: 1, providerId: 1 }, { unique: true });
 schema.index({ bankBin: 1, accountNumber: 1, referenceCode: 1 }, {

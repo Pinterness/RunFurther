@@ -101,10 +101,12 @@ async function createWithdrawal({ userId, amount, bank }) {
         'Ví của bạn đang bị tạm khóa nên chưa thể rút tiền. Vui lòng liên hệ hỗ trợ.',
         ERROR_CODES.WALLET_INACTIVE,
       );
+      // Tiền hoàn của vé trả bằng chuyển khoản (lockedBalance) chỉ dùng mua vé, không rút được (P24).
+      const withdrawable = wallet ? wallet.balance - (wallet.lockedBalance || 0) : 0;
       assert(
-        wallet && wallet.balance >= amount,
+        withdrawable >= amount,
         400,
-        `Số dư không đủ. Bạn có thể rút tối đa ${vnd(wallet?.balance ?? 0)}.`,
+        `Số dư không đủ. Bạn có thể rút tối đa ${vnd(withdrawable)}.`,
         ERROR_CODES.WITHDRAW_INSUFFICIENT,
       );
       const [withdrawal] = await WithdrawalRequest.create([{ userId, amount, bank: cleanBank }], { session });

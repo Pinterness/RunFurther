@@ -106,6 +106,7 @@ async function completeBooking(bookingId, userId, method, session, bankReference
   if (method === 'WALLET' && booking.finalAmount > 0) {
     const result = await processPayment(userId, booking.finalAmount, 'REGISTRATION', booking._id, 'BOOKING-' + booking._id, session);
     transactionId = String(result.ledger._id);
+    booking.walletLockedUsed = result.ledger.lockedAmount || 0;
   }
   const points = booking.pointsDiscount / 1000;
   if (points > 0) {
@@ -127,7 +128,7 @@ async function completeBooking(bookingId, userId, method, session, bankReference
     userId, eventId: booking.eventId, categoryId: booking.categoryId, bibNumber,
     qrToken: 'RF-' + crypto.randomBytes(24).toString('hex'), status: 'CONFIRMED',
     runnerProfile: booking.runnerInfo.toObject(),
-    payment: { bookingId: booking._id, transactionId, paymentMethod: method, paidAmount: booking.finalAmount },
+    payment: { bookingId: booking._id, transactionId, paymentMethod: method, paidAmount: booking.finalAmount, lockedValue: booking.walletLockedUsed || 0 },
     logistics: { shirtSize: booking.runnerInfo.shirtSize },
   }], { session });
   booking.status = 'PAID';
@@ -140,5 +141,5 @@ async function completeBooking(bookingId, userId, method, session, bankReference
   }
   return { booking, registration, bibNumber, pointsAwarded };
 }
-module.exports = { expireBookings, completeBooking, ACTIVE_TICKET_STATUSES };
+module.exports = { expireBookings, completeBooking, isConnectionError, ACTIVE_TICKET_STATUSES };
 

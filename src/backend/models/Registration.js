@@ -21,6 +21,14 @@ const paymentSchema = new mongoose.Schema(
       required: true,
       min: 0,
     },
+    // P24: phần giá trị của vé còn đang là tiền khóa (tiền hoàn của vé chuyển khoản, chỉ dùng mua vé). Mỗi lần bán lại,
+    // người bán nhận phần khóa min(giá bán, lockedValue) và lockedValue giảm theo; lúc hoàn tiền, người giữ vé nhận phần
+    // khóa min(số hoàn, lockedValue). Nhờ vậy tổng tiền khóa của cả chuỗi bán lại luôn bằng số tiền khóa ban đầu.
+    // Không đặt mặc định: vé tạo trước khi có trường này dùng Booking.walletLockedUsed.
+    lockedValue: {
+      type: Number,
+      min: 0,
+    },
   },
   { _id: false },
 );

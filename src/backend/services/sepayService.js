@@ -42,6 +42,10 @@ async function applyReceipt(receipt, session) {
   requireMatch(payment.status === 'PENDING', 'PAYMENT_ALREADY_REVIEWED');
   requireMatch(await User.exists({ _id: payment.userId, status: 'ACTIVE' }).session(session), 'USER_INACTIVE');
   requireMatch(!await Payment.exists({ bankReference: receipt.referenceCode, _id: { $ne: payment._id } }).session(session), 'BANK_REFERENCE_USED');
+  // P24: SePay có thể gửi trùng một giao dịch dưới id khác; giao dịch đã được chủ giải cộng vào ví như tiền thừa thì không
+  // được dùng lại để cấp vé hay nạp ví.
+  requireMatch(!await Receipt.exists({ _id: { $ne: receipt._id }, bankBin: receipt.bankBin, accountNumber: receipt.accountNumber,
+    referenceCode: receipt.referenceCode, status: 'CREDITED' }).session(session), 'BANK_REFERENCE_USED');
   if (receipt.kind === 'TOPUP') {
     const wallet = await Wallet.findOne({ userId: payment.userId }).session(session);
     requireMatch(!wallet || wallet.status === 'ACTIVE', 'WALLET_INACTIVE');
