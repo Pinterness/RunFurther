@@ -1,9 +1,16 @@
 'use client';
 import Link from 'next/link';
+import { useEffect } from 'react';
+import { useRouter } from 'next/navigation';
+import { staffAssignmentDestination } from '../../lib/staffNavigation.mjs';
 import { canCheckin, canIssueKit, staffRoleNames, useStaff } from './StaffPortal';
 import VolunteerApplications from '../site/VolunteerApplications';
 export default function StaffAssignment() {
-  const { staff, event, base, request, operational } = useStaff();
+  const session = useStaff(), router = useRouter();
+  const { staff, event, base, request, operational } = session;
+  const destination = staffAssignmentDestination(session);
+  useEffect(() => { if (destination) router.replace(base + destination); }, [base, destination, router]);
+  if (destination) return <p role="status">Đang mở màn trạm theo phân công hiện tại...</p>;
   return <>
     <section className="staff-panel"><h2>Phân công của tôi</h2><dl className="staff-assignment"><div><dt>Công việc</dt><dd>{staffRoleNames[staff.accountType]}</dd></div><div><dt>Điểm tập trung / ca trực</dt><dd>{staff.assignment.locationName || 'Chưa có địa điểm hoặc ca trực. Liên hệ ban tổ chức để nhận hướng dẫn.'}{typeof staff.assignment.km === 'number' && ` · km ${staff.assignment.km.toLocaleString('vi-VN')}`}</dd></div><div><dt>Ngày diễn ra</dt><dd>{new Date(event.dateInfo.raceDate).toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}</dd></div></dl>
       {staff.assignmentNote && <p className="notice">Lời nhắn của ban tổ chức: {staff.assignmentNote}</p>}

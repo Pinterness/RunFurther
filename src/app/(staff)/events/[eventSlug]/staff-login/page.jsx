@@ -4,6 +4,7 @@ import { API_BASE_URL, readApiJson } from '../../../../../lib/apiUrl';
 import { useState, useEffect, use } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
+import { staffLoginDestination } from '../../../../../lib/staffNavigation.mjs';
 
 export default function StaffLoginPage({ params }) {
   const unwrappedParams = use(params);
@@ -54,13 +55,10 @@ export default function StaffLoginPage({ params }) {
         sessionStorage.setItem('rf_staff', JSON.stringify(data.staff));
       }
 
-      if (data.staff.accountType === 'RACE_KIT') {
-        router.push(`/events/${eventSlug}/staff/race-kit`);
-      } else if (data.staff.accountType === 'CHECKIN') {
-        router.push(`/events/${eventSlug}/staff/checkin`);
-      } else {
-        router.push(`/events/${eventSlug}/staff`);
-      }
+      const sessionResponse = await fetch(`${apiUrl}/staff/events/${event._id}/session`, { cache: 'no-store', headers: { 'x-login-code': data.staff.loginCode } });
+      const session = await readApiJson(sessionResponse);
+      if (!sessionResponse.ok) throw Error(session.message || 'Chưa xác nhận được phân công hiện tại.');
+      router.push(`/events/${eventSlug}/staff${staffLoginDestination(session)}`);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -85,7 +83,7 @@ export default function StaffLoginPage({ params }) {
           </div>
         )}
 
-        <p style={{ marginBottom: 20 }}>Bạn là người tạo giải? <Link href="/login?next=%2Forganizer" style={{ textDecoration: 'underline' }}>Đăng nhập tài khoản ban tổ chức</Link>.</p>
+        <p style={{ marginBottom: 20 }}>Bạn là người tạo giải? <Link href={'/login?next=' + encodeURIComponent(`/events/${eventSlug}/staff/ops`)} onClick={() => sessionStorage.removeItem('rf_staff')} style={{ textDecoration: 'underline' }}>Đăng nhập tài khoản ban tổ chức</Link>.</p>
         <form onSubmit={handleLogin}>
           <div className="field" style={{ marginBottom: 20 }}>
             <label htmlFor="staff-code" style={{ fontSize: 13, fontWeight: 600, display: 'block', marginBottom: 6 }}>
