@@ -224,3 +224,9 @@ button:hover .avatar-orbit { transform:rotate(0deg); }
 .sepay-receipts .refund-confirm { width:100%; }
 @media(max-width:700px) { .refund-board { padding:20px; }.refund-stats { grid-template-columns:repeat(2,minmax(0,1fr)); }.refund-stats dd { font-size:22px; } }
 .refund-warning { margin:18px 0 0; padding:12px 14px; background:#fbf3d9; border-left:3px solid #b8860b; border-radius:0 8px 8px 0; font-size:13px; line-height:1.7; color:#5c4708; }
+/* P25: nút tải CSV nằm bên phải tiêu đề mục, lời nhắc ngắn ngay dưới nút. Tiêu đề bám mép trên để không bị đẩy xuống khi lời nhắc hiện ra. */
+.organizer-section-heading:has(.csv-download) { align-items:flex-start; }
+.csv-download { display:flex; flex-direction:column; align-items:flex-end; gap:8px; max-width:340px; flex-shrink:0; }
+.csv-download small { font-size:12px; line-height:1.6; color:#637155; text-align:right; }
+.csv-download .notice { margin:0; }
+@media(max-width:700px) { .csv-download { align-items:flex-start; max-width:none; }.csv-download small { text-align:left; } }
