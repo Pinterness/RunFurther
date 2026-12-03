@@ -226,8 +226,6 @@ export function createRaceWorld(host, onFailure) {
       if(!width||!height)return;
       renderer.setSize(width,height,false);
       camera.aspect=width/height;
-      // Reserve readable negative space for HTML copy without covering the subject.
-      camera.setViewOffset(width,height,width<700?0:-width*.21,width<700?height*.20:0,width,height);
       camera.updateProjectionMatrix();
       renderer.shadowMap.needsUpdate=true;
     }

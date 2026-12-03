@@ -1,0 +1,88 @@
+/* Site navigation: one group for destinations, one for account actions. */
+.app-header.rf-header {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: clamp(12px, 2.4vw, 36px);
+  min-height: 72px;
+  padding: 12px max(24px, calc((100vw - 1280px) / 2));
+  background: var(--forest-deep);
+  backdrop-filter: none;
+}
+
+.rf-header .app-brand { white-space: nowrap; }
+.rf-header .app-nav { justify-content: center; gap: 4px; }
+.rf-header .app-nav a {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 8px 10px;
+  border-radius: var(--radius-control);
+  color: #e3e8dc;
+  font-size: 13px;
+}
+.rf-header .app-nav a::after { left: 10px; right: 10px; bottom: 5px; }
+.rf-header .app-nav a:hover,
+.rf-header .app-nav a.is-active { background: #fff8e913; color: #fff8e9; }
+.rf-header .app-nav a.is-active::after { background: var(--accent-soft); }
+.rf-header .app-user { grid-column: 3; gap: 8px; margin: 0; }
+.rf-header .app-header-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-inline-end: 4px;
+  padding-inline-end: 8px;
+  border-inline-end: 1px solid #fff8e92b;
+}
+.rf-header :is(.header-messages, .notification-trigger) {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: var(--radius-control);
+}
+.rf-header .header-message-count { position: absolute; top: 3px; right: 3px; }
+.rf-header .notification-trigger:hover svg { animation: none; }
+.rf-header .account-trigger { gap: 8px; padding: 4px 8px; }
+.rf-header .account-name { max-width: 112px; }
+.rf-header .account-dropdown { right: 0; }
+.rf-header .account-dropdown p { color: var(--muted); font-weight: 600; padding: 8px 10px; }
+
+@media (min-width: 901px) and (max-width: 1150px) {
+  .rf-header .app-nav a { padding-inline: 7px; font-size: 12px; }
+  .rf-header .account-name { max-width: 76px; }
+}
+@media (min-width: 901px) {
+  .rf-header .app-nav .mobile-register { display: none; }
+}
+@media (max-width: 900px) {
+  .app-header.rf-header { min-height: 64px; padding: 8px 16px; grid-template-columns: minmax(0, 1fr) auto; }
+  .rf-header .app-brand { width: fit-content; }
+  .rf-header .app-user { grid-column: 2; gap: 4px; }
+  .rf-header .app-header-tools { margin: 0; padding: 0; gap: 0; border: 0; }
+  .rf-header .app-nav {
+    display: none; position: absolute; inset: 100% 0 auto;
+    background: var(--forest-deep); padding: 8px 16px 16px;
+    border-bottom: 1px solid #fff8e922; border-top: 1px solid #fff8e922;
+    box-shadow: 0 12px 20px #14281f20;
+  }
+  .rf-header .app-nav.is-open { display: grid; gap: 2px; }
+  .rf-header .app-nav a { font-size: 14px; padding-inline: 12px; }
+  .rf-header .app-nav a::after { display: none; }
+  .rf-header .app-nav .mobile-register { margin-block-start: 4px; color: var(--accent-soft); }
+  .rf-header .menu-toggle { display: flex; align-items: center; justify-content: center; gap: 6px; flex-direction: column; }
+  .rf-header .menu-toggle span { display: block; width: 20px; height: 2px; background: #fff8e9; }
+  .rf-header .menu-toggle.is-open span:first-child { transform: translateY(4px) rotate(45deg); }
+  .rf-header .menu-toggle.is-open span:last-child { transform: translateY(-4px) rotate(-45deg); }
+  .rf-header .menu-toggle:hover { background: #fff8e913; }
+  .rf-header .account-name { max-width: 80px; }
+}
+@media (max-width: 520px) {
+  .app-header.rf-header { padding-inline: 8px; gap: 4px; }
+  .rf-header .app-brand { font-size: clamp(17px, 4.5vw, 22px); gap: 5px; }
+  .rf-header .app-user { gap: 0; }
+  .rf-header .account-trigger { gap: 4px; padding-inline: 4px; }
+  .rf-header .account-name { max-width: clamp(27px, calc(45vw - 116px), 80px); }
+  .rf-header .account-dropdown { position: fixed; top: 60px; right: 8px; width: min(280px, calc(100vw - 16px)); }
+  .rf-header .notification-panel { top: 60px; right: 8px; width: min(360px, calc(100vw - 16px)); }
+}

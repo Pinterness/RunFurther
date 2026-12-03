@@ -45,3 +45,12 @@
 @media (max-width: 520px) {
   .post-comment-form { flex-direction: column; align-items: stretch; }
 }
+
+.post-attachment summary {
+  display: inline-flex; gap: 8px; align-items: center; min-height: 44px;
+  padding: 4px 8px; color: var(--forest); font-size: 13px; font-weight: 600;
+  cursor: pointer; list-style: none; border-radius: var(--radius-control);
+}
+.post-attachment summary::-webkit-details-marker { display: none; }
+.post-attachment summary:hover, .post-attachment[open] summary { background: var(--surface-muted); }
+.post-attachment .content-image-field { margin: 8px 0 0; }

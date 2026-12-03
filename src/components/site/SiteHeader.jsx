@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from 'react';
 import NotificationBell from './NotificationBell';
 import MessageShortcut from './MessageShortcut';
 import RunnerAvatar from './RunnerAvatar';
+import './site-header.css';
 
 const navigation = [
   { href: '/', label: 'Trang chủ' },
@@ -36,6 +37,7 @@ export default function SiteHeader() {
   // chưa có đơn, còn lại là PENDING, REJECTED, APPROVED.
   const [organizerStatus, setOrganizerStatus] = useState(null);
   const accountRef = useRef(null);
+  const navRef = useRef(null);
   const menuButtonRef = useRef(null);
   const accountButtonRef = useRef(null);
 
@@ -81,6 +83,7 @@ export default function SiteHeader() {
   useEffect(() => {
     const outside = event => {
       if (!accountRef.current?.contains(event.target)) setAccountOpen(false);
+      if (menuOpen && !navRef.current?.contains(event.target) && !menuButtonRef.current?.contains(event.target)) setMenuOpen(false);
     };
     const escape = event => {
       if (event.key !== 'Escape') return;
@@ -100,12 +103,12 @@ export default function SiteHeader() {
 
   return <>
     <a className="skip-link" href="#main-content">Đến nội dung chính</a>
-    <header className="app-header">
+    <header className="app-header rf-header">
       <Link className="app-brand" href="/" aria-label="RunFurther — Trang chủ">
         <span className="brand-strides" aria-hidden="true"><i /><i /><i /></span>
         <span>run<span className="brand-light">further</span><span className="brand-period">.</span></span>
       </Link>
-      <nav id="site-navigation" className={`app-nav ${menuOpen ? 'is-open' : ''}`} aria-label="Điều hướng chính">
+      <nav ref={navRef} id="site-navigation" className={`app-nav ${menuOpen ? 'is-open' : ''}`} aria-label="Điều hướng chính">
         {navigation.map(item => {
           const active = item.href === '/' ? pathname === '/' : pathname.startsWith(item.href);
           return <Link className={active ? 'is-active' : ''} href={item.href} key={item.href} aria-current={active ? 'page' : undefined} onClick={() => setMenuOpen(false)}>{item.label}</Link>;
@@ -113,17 +116,17 @@ export default function SiteHeader() {
         <Link className="mobile-register" href="/register">Tạo tài khoản</Link>
       </nav>
       <div className="app-user">
-        {user && <>
+        {user && <div className="app-header-tools">
           <MessageShortcut key={'chat-' + (user.id || user._id)} insideInbox={pathname === '/messages' || pathname.startsWith('/messages/')} />
           <NotificationBell key={user.id || user._id} userId={user.id || user._id} />
-        </>}
+        </div>}
         {user ? <div className="account-control" ref={accountRef}>
           <button ref={accountButtonRef} className="account-trigger" onClick={() => setAccountOpen(!accountOpen)} aria-expanded={accountOpen} aria-controls="account-dropdown" aria-label={user.fullName}>
             <RunnerAvatar name={user.fullName} theme={user.avatarTheme} src={user.avatarUrl} />
             <span className="account-name">{user.fullName}</span>
           </button>
           {accountOpen && <div className="account-dropdown" id="account-dropdown">
-            <p>TÀI KHOẢN CỦA BẠN</p>
+            <p>Tài khoản</p>
             <Link href="/account" onClick={() => setAccountOpen(false)}>Hồ sơ & vé của tôi</Link>
             <Link href="/account/wallet" onClick={() => setAccountOpen(false)}>Ví & RunPoints</Link>
             {user.systemRole === 'SUPER_ADMIN' ? <Link href="/admin" onClick={() => setAccountOpen(false)}>Kiểm duyệt nền tảng</Link> : ORGANIZER_MENU_LABELS[organizerStatus] && <Link href="/organizer" onClick={() => setAccountOpen(false)}>{ORGANIZER_MENU_LABELS[organizerStatus]}</Link>}
