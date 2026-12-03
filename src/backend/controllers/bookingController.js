@@ -11,12 +11,13 @@ const { expireBookings, completeBooking, ACTIVE_TICKET_STATUSES } = require('../
 const { assert, httpError } = require('../lib/errors');
 const errorCodes = require('../lib/errorCodes');
 const { PAYABLE_EVENT_STATUSES } = require('../../lib/eventStatus.cjs');
-const { paymentInstructions, activeBankAccount, sameBankAccount } = require('../services/bankService');
+const { paymentInstructions, activeBankAccount, sameBankAccount, MAX_VIETQR_AMOUNT } = require('../services/bankService');
 const { runnerDetails } = require('../services/runnerProfileService');
 const { automaticTransfer } = require('../config/sepay');
 const { cancelBooking, previewCancellation } = require('../services/cancellationService');
 const Wallet = require('../models/Wallet');
 const Refund = require('../models/Refund');
+const { selectAddons } = require('../services/addonService');
 
 function bookingTransfer(booking, event) {
   const instructions = paymentInstructions(booking.bankSnapshot, booking.finalAmount, booking.orderCode);
@@ -52,20 +53,25 @@ async function createBookingHold(req, res, next) {
       }
       const ticket = await Registration.exists({ userId: req.userId, eventId, status: { $in: ACTIVE_TICKET_STATUSES } }).session(session);
       assert(!ticket, 409, 'Bạn đã có vé giải này. Xem vé trong mục Vé của tôi.', errorCodes.ALREADY_REGISTERED);
-      const category = await EventCategory.findOneAndUpdate({
+      const addonSnapshot = selectAddons(event, addons);
+      const category = await EventCategory.findOne({
         _id: categoryId, eventId,
         $expr: { $lt: [{ $add: ['$quotaSold', '$quotaHold'] }, '$quotaTotal'] },
-      }, { $inc: { quotaHold: 1 } }, { session, new: true });
+      }).session(session);
       assert(category, 409, 'Category is unavailable or sold out.');
       const details = runnerDetails(runnerInfo, { required: true, minAge: category.rules?.minAge, raceDate: event.dateInfo.raceDate, now });
-      const totalAmount = category.price + (addons.photoPackage === true ? 150000 : 0) + (addons.pastaParty === true ? 100000 : 0);
+      const totalAmount = addonSnapshot.reduce((sum, item) => sum + item.price, category.price);
       assert(Number.isSafeInteger(totalAmount), 400, 'Invalid category price.');
       const points = usePoints === true ? await RunPoints.findOne({ userId: req.userId }).session(session) : null;
       const pointsDiscount = Math.min(Math.floor(totalAmount / 2000), Math.floor(points?.balance || 0)) * 1000;
+      assert(paymentMethod !== 'VIETQR' || totalAmount - pointsDiscount <= MAX_VIETQR_AMOUNT, 400, 'Tổng tiền vượt giới hạn thanh toán chuyển khoản. Vui lòng liên hệ ban tổ chức.');
+      const reserved = await EventCategory.updateOne({ _id: category._id, $expr: { $lt: [{ $add: ['$quotaSold', '$quotaHold'] }, '$quotaTotal'] } }, { $inc: { quotaHold: 1 } }, { session });
+      assert(reserved.modifiedCount === 1, 409, 'Category is unavailable or sold out.');
       const [booking] = await Booking.create([{
         orderCode: 'RUN' + crypto.randomBytes(8).toString('hex').toUpperCase(),
         userId: req.userId, eventId, categoryId, runnerInfo: { ...runnerInfo, ...details },
-        addons: { photoPackage: addons.photoPackage === true, pastaParty: addons.pastaParty === true },
+        addons: { photoPackage: addonSnapshot.some(item => item.code === 'photoPackage'), pastaParty: addonSnapshot.some(item => item.code === 'pastaParty') },
+        addonSnapshot,
         price: category.price, totalAmount, pointsDiscount, finalAmount: totalAmount - pointsDiscount,
         paymentMethod, status: 'HOLD', expiresAt: new Date(Date.now() + 10 * 60 * 1000),
         bankSnapshot: activeBankAccount(event),

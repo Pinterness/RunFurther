@@ -171,7 +171,7 @@ async function listEventCategories(req, res, next) {
       slug,
       ...availableEvent, status: { $in: PUBLIC_EVENT_STATUSES },
     })
-      .select("_id slug name status bannerUrl logoUrl dateInfo.raceDate")
+      .select("_id slug name status bannerUrl logoUrl dateInfo.raceDate addons")
       .lean();
 
     if (!event) {
@@ -183,6 +183,7 @@ async function listEventCategories(req, res, next) {
       .sort({ distance: 1 })
       .lean();
 
+    event.addons = require('../../lib/eventAddons.cjs').eventAddons(event);
     return res.status(200).json({ event, categories });
   } catch (error) {
     return next(error);

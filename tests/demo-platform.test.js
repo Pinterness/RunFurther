@@ -23,6 +23,7 @@ const EventImage = require('../src/backend/models/EventImage');
 const { DEMO_BANNERS, bannerCaption } = require('../src/lib/imageCredits.cjs');
 const { createBackendHarness } = require('./helpers/backendHarness');
 const { seedDemoPlatform, ACCOUNTS, EVENTS, COMMUNITY, POSTS, COMMENTS, FOLLOWS, FORUM, vnAt } = require('../scripts/seedDemoPlatform');
+const demoSeed = require('../scripts/seedDemoPlatform');
 const PostComment = require('../src/backend/models/PostComment');
 const Follow = require('../src/backend/models/Follow');
 const ChatMember = require('../src/backend/models/ChatMember');
@@ -30,7 +31,7 @@ const Post = require('../src/backend/models/Post');
 const PostLike = require('../src/backend/models/PostLike');
 const PostReport = require('../src/backend/models/PostReport');
 
-const harness = createBackendHarness({ app, dbName: 'runfurther_demo_platform', monitorCommands: true });
+const harness = createBackendHarness({ app, dbName: 'runfurther_dev', monitorCommands: true });
 const PASSWORD = 'mat-khau-demo-nen-tang';
 const ADMIN = { email: 'quan-tri@test.local', password: 'mat-khau-quan-tri-thu' };
 const NOW = new Date();
@@ -88,6 +89,29 @@ test('mốc giờ tròn theo giờ Việt Nam', () => {
   assert.equal(at.toISOString(), '2026-11-30T22:00:00.000Z'); // 05:00 ngày 1/12 giờ Việt Nam
 });
 
+test('Task 6 · rào DB từ chối host ngoài máy và sai tên DB trước khi kết nối', async () => {
+  assert.equal(typeof demoSeed.connectDemoDatabase, 'function', 'Chưa có rào DB dev trước kết nối');
+  let connected = 0;
+  const connect = async () => { connected++; };
+  for (const uri of [undefined, '', 'mongodb+srv://example.invalid/runfurther_dev', 'mongodb://example.invalid/runfurther_dev', 'mongodb://127.0.0.1/production', 'mongodb://localhost/runfurther_dev?dbName=production', 'mongodb://localhost.evil.invalid/runfurther_dev', 'mongodb://127.0.0.1,example.invalid/runfurther_dev', 'mongodb://localhost/runfurther_dev#production']) {
+    await assert.rejects(demoSeed.connectDemoDatabase(uri, { connect }), /Chỉ cho phép/);
+  }
+  assert.equal(connected, 0, 'Không được kết nối khi rào từ chối');
+  for (const uri of ['mongodb://127.0.0.1:27017/runfurther_dev?replicaSet=rs0', 'mongodb://localhost/runfurther_dev']) await demoSeed.connectDemoDatabase(uri, { connect });
+  assert.equal(connected, 2);
+});
+
+test('Task 6 · gọi hàm seed trực tiếp cũng từ chối DB sai và API ngoài máy trước lệnh ghi', async () => {
+  const originalName = mongoose.connection.name;
+  try {
+    mongoose.connection.name = 'production';
+    const rejected = await writesDuring(() => seedDemoPlatform(options({ apply: true })));
+    assert.match(rejected.outcome.message, /Chỉ cho phép/); assert.deepEqual(rejected.writes, []);
+  } finally { mongoose.connection.name = originalName; }
+  const rejected = await writesDuring(() => seedDemoPlatform(options({ apply: true, base: 'https://example.invalid/api' })));
+  assert.match(rejected.outcome.message, /Chỉ cho phép API dev/); assert.deepEqual(rejected.writes, []);
+});
+
 test('chạy thật dựng đủ các trạng thái; chạy lại không tạo thêm, không sửa gì', async () => {
   const first = await seedDemoPlatform(options({ apply: true }));
   assert.equal(first.mode, 'APPLY');
@@ -106,6 +130,16 @@ test('chạy thật dựng đủ các trạng thái; chạy lại không tạo t
     [SLUG.quyNhon]: 'COMPLETED', [SLUG.daLat]: 'PUBLISHED', [SLUG.boHo]: 'DRAFT', [SLUG.vungTau]: 'CANCELLED', [SLUG.canGio]: 'PUBLISHED',
   };
   for (const [slug, status] of Object.entries(expected)) assert.equal((await event(slug))?.status, status, slug);
+  for (const slug of Object.values(SLUG)) {
+    const item = await event(slug);
+    assert.ok(item.description?.includes('\n'), `${slug}: thiếu mô tả giữ xuống dòng`);
+    assert.equal(item.schedule?.find(row => row.label.includes('Xuất phát'))?.time, vnClock(item.dateInfo.raceDate), `${slug}: giờ xuất phát đầu tiên phải lấy từ raceDate`);
+    assert.ok(item.kitPickup?.place && item.kitPickup?.from < item.kitPickup?.to, `${slug}: thiếu nơi và khoảng nhận kit`);
+    assert.ok(item.benefits?.length > 0, `${slug}: thiếu quyền lợi`);
+    assert.ok(item.addons?.some(row => row.enabled && row.price === 230000), `${slug}: thiếu giá gói ảnh riêng`);
+    assert.ok(item.addons?.some(row => !row.enabled), `${slug}: thiếu ví dụ gói tắt`);
+    assert.equal(item.startTime, undefined);
+  }
   assert.equal((await event(SLUG.canGio)).moderation.state, 'HIDDEN');
 
   // Mỗi giải một ảnh bìa riêng, do chính chủ giải tải lên, mở được qua API ảnh; có dòng ghi nguồn tương ứng.
@@ -203,8 +237,20 @@ test('chạy thật dựng đủ các trạng thái; chạy lại không tạo t
   assert.ok(listed.includes(SLUG.suongSom) && listed.includes(SLUG.daLat));
   for (const hidden of [SLUG.boHo, SLUG.vungTau, SLUG.canGio]) assert.ok(!listed.includes(hidden), hidden);
 
+  await Event.updateOne({ slug: SLUG.daLat }, { $set: { description: 'Nội dung chủ giải đã sửa.\nGiữ nguyên khi chạy lại.', addons: [] } });
+  const cleared = { description: '', schedule: [], kitPickup: {}, benefits: [], addons: [] };
+  const emptyEvent = await Event.findOne({ slug: SLUG.boHo });
+  const owner = await User.findById(emptyEvent.createdBy).lean();
+  const token = jwt.sign({ sub: String(owner._id) }, process.env.JWT_SECRET);
+  const erased = await harness.request('/admin/events/' + emptyEvent._id, { method: 'PATCH', as: { token }, body: cleared });
+  assert.equal(erased.status, 200, JSON.stringify(erased.body));
   const before = await counts();
-  const second = await seedDemoPlatform(options({ apply: true }));
+  const { outcome: second, writes } = await writesDuring(() => seedDemoPlatform(options({ apply: true })));
+  assert.deepEqual(writes, [], 'Chạy lại không ghi gì khi các trường nội dung đã có');
+  assert.equal((await event(SLUG.daLat)).description, 'Nội dung chủ giải đã sửa.\nGiữ nguyên khi chạy lại.');
+  assert.deepEqual((await event(SLUG.daLat)).addons, []);
+  const afterClear = await event(SLUG.boHo);
+  for (const [key, value] of Object.entries(cleared)) assert.deepEqual(afterClear[key], value, 'D1 · seed phải giữ nội dung đã xóa: ' + key);
   assert.deepEqual(await counts(), before);
   assert.ok(second.steps.every(step => step.result === 'có sẵn'), JSON.stringify(second.steps.filter(step => step.result !== 'có sẵn')));
 });

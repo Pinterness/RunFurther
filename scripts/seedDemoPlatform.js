@@ -17,9 +17,8 @@
 //   ghi "Demo" theo quyết định 30-11). Email hay slug demo đã thuộc người khác thì dừng. Không tạo Super Admin.
 // - Chạy lại không nhân đôi: từng phần tự kiểm "đã có chưa".
 //
-// Dùng (sao lưu Atlas trước, DEPLOYMENT.md mục 9):
+// Chỉ dùng DB dev trên máy; rào kết nối chạy trước mọi lần kết nối và mọi thao tác của seed.
 //   node scripts/seedDemoPlatform.js [--apply]                              (database dev trong .env)
-//   node --env-file=.env.atlas.local scripts/seedDemoPlatform.js [--apply]  (Atlas)
 // Biến môi trường khi --apply: DEMO_PASSWORD (mật khẩu chung, ít nhất 12 ký tự), SEED_ADMIN_EMAIL và
 // SEED_ADMIN_PASSWORD (tài khoản Super Admin có sẵn, để duyệt đơn ban tổ chức, ẩn một giải và trả lời phiếu hỗ trợ).
 const crypto = require('node:crypto');
@@ -36,6 +35,32 @@ const { canChangeEventStatus } = require('../src/lib/eventStatus.cjs');
 const OPERATING_STATUSES = Object.freeze(['PUBLISHED', 'REGISTRATION_OPEN', 'REGISTRATION_CLOSED']);
 const DAY = 24 * 3600 * 1000;
 const HOUR = 3600 * 1000;
+
+function assertDemoDevUri(uri) {
+  const refusal = () => { throw new Error('Chỉ cho phép host 127.0.0.1 hoặc localhost và DB runfurther_dev.'); };
+  if (typeof uri !== 'string' || /\s/.test(uri) || !/^mongodb:\/\/(?:[^@/?#]+@)?(?:127\.0\.0\.1|localhost)(?::[0-9]+)?\/runfurther_dev(?:\?[^#]*)?$/.test(uri)) refusal();
+  let parsed;
+  try { parsed = new URL(uri); } catch { refusal(); }
+  const allowed = new Set(['replicaset', 'authsource', 'authmechanism', 'directconnection', 'retrywrites', 'w']);
+  for (const key of parsed.searchParams.keys()) if (!allowed.has(key.toLowerCase())) refusal();
+}
+
+async function connectDemoDatabase(uri, { connect = mongoose.connect.bind(mongoose) } = {}) {
+  assertDemoDevUri(uri);
+  // Tắt tự tạo collection và index để chạy thử không có cả lệnh ghi cấu trúc.
+  return connect(uri, { autoIndex: false, autoCreate: false });
+}
+
+function demoEventContent(item, raceDate) {
+  const clock = new Date(new Date(raceDate).getTime() + 7 * HOUR).toISOString().slice(11, 16);
+  return {
+    description: `${item.name} đưa người chạy khám phá ${item.city}.\nCùng nhau tận hưởng đường chạy và về đích an toàn.`,
+    schedule: [{ time: clock, label: 'Xuất phát các cự ly' }],
+    kitPickup: { place: `${item.venue}, ${item.city}`, from: vnAt(new Date(raceDate), -1, '08:00').toISOString(), to: vnAt(new Date(raceDate), -1, '17:00').toISOString(), note: 'Mang giấy tờ tùy thân và mã vé.\nNhận kit trước ngày thi đấu.' },
+    benefits: ['Áo chạy của giải', 'Huy chương hoàn thành', 'Nước uống trên đường chạy'],
+    addons: [{ code: 'photoPackage', name: 'Gói ảnh cá nhân', price: 230000, enabled: true }, { code: 'pastaParty', name: 'Tiệc Pasta Party', price: 120000, enabled: false }],
+  };
+}
 const VN_OFFSET = 7 * HOUR;
 
 // Mốc giờ tròn theo giờ Việt Nam: ngày thứ `days` tính từ hôm nay (âm là đã qua), lúc `clock` (HH:MM).
@@ -264,6 +289,10 @@ function apiClient(base) {
  *   result: 'sẽ tạo' (chạy thử, chưa có), 'tạo mới' (chạy thật vừa tạo hay vừa bổ sung), 'có sẵn'.
  */
 async function seedDemoPlatform({ apply = false, base, password, adminEmail, adminPassword, now = new Date(), log = console.log } = {}) {
+  // Hàm được gọi trực tiếp vẫn phải kiểm kết nối thật, không chỉ dựa vào rào ở CLI.
+  assertDemoDevUri(`mongodb://${mongoose.connection.host}:${mongoose.connection.port}/${mongoose.connection.name}`);
+  const apiTarget = new URL(base);
+  if (!['127.0.0.1', 'localhost'].includes(apiTarget.hostname) || apiTarget.protocol !== 'http:') throw new Error('Chỉ cho phép API dev trên máy.');
   // Nạp model khi gọi (CLI đã nạp server.js, test đã nạp app), để module không tự mở kết nối.
   const User = require('../src/backend/models/User');
   const Organization = require('../src/backend/models/Organization');
@@ -517,6 +546,14 @@ async function seedDemoPlatform({ apply = false, base, password, adminEmail, adm
       changed = true;
     }
 
+    // Chỉ bổ sung trường chưa có: chạy lại không ghi đè nội dung chủ giải đã biên tập, kể cả mảng rỗng.
+    if (editable) {
+      const latest = await Event.findById(id).lean();
+      const sample = demoEventContent(item, latest.dateInfo.raceDate);
+      const missing = Object.fromEntries(Object.entries(sample).filter(([key]) => latest[key] === undefined));
+      if (Object.keys(missing).length) { await patch(missing); changed = true; }
+    }
+
     // Kết quả của giải đã chạy xong: chỉ cho vé của chính người chạy demo (không bao giờ ghi vào vé người thật).
     for (const [runner, time] of Object.entries(item.results || {})) {
       const registration = await Registration.findOne({ eventId: id, userId: users[runner] }).lean();
@@ -635,9 +672,7 @@ if (require.main === module) {
   const { describeTarget } = require('./seedSupportKnowledge');
   let server;
   (async () => {
-    if (!process.env.MONGODB_URI) throw new Error('MONGODB_URI is required.');
-    // Tắt tự tạo collection và index: lần chạy thử không được ghi gì, kể cả cấu trúc.
-    await mongoose.connect(process.env.MONGODB_URI, { autoIndex: false, autoCreate: false });
+    await connectDemoDatabase(process.env.MONGODB_URI);
     const target = describeTarget(process.env.MONGODB_URI, mongoose.connection.db.databaseName);
     console.log(`${apply ? 'APPLY' : 'DRY_RUN'} trên database "${target.database}" (${target.hosts})`);
     server = app.listen(0, '127.0.0.1');
@@ -651,4 +686,4 @@ if (require.main === module) {
     .finally(async () => { if (server) await new Promise(resolve => server.close(resolve)); await mongoose.disconnect(); });
 }
 
-module.exports = { seedDemoPlatform, ACCOUNTS, EVENTS, ORGS, APPLICATIONS, COMMUNITY, POSTS, COMMENTS, FOLLOWS, FORUM, vnAt };
+module.exports = { seedDemoPlatform, connectDemoDatabase, ACCOUNTS, EVENTS, ORGS, APPLICATIONS, COMMUNITY, POSTS, COMMENTS, FOLLOWS, FORUM, vnAt };
