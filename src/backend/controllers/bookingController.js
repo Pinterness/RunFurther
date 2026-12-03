@@ -112,7 +112,7 @@ async function listMyBookings(req, res, next) {
     await expireBookings({ userId: req.userId });
     const bookings = await Booking.find({ userId: req.userId }).populate('eventId', 'name slug dateInfo location').populate('categoryId', 'name code distance price').sort({ createdAt: -1 }).limit(100).lean();
     // P24: đơn đã trả rồi hủy có bản hoàn tiền; vé của nó hiện ở thẻ vé kèm số tiền đã hoàn, nhóm đơn không lặp lại.
-    const refunded = new Set((await Refund.distinct('bookingId', { bookingId: { $in: bookings.map(b => b._id) } })).map(String));
+    const refunded = new Set((await Refund.distinct('bookingId', { bookingId: { $in: bookings.map(b => b._id) }, recipientId: req.userId })).map(String));
     for (const booking of bookings) if (refunded.has(String(booking._id))) booking.refunded = true;
     res.json({ bookings: bookings.map(publicBooking) });
   } catch (error) { next(error); }

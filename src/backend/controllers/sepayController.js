@@ -33,7 +33,7 @@ async function listReceipts(req, res, next) {
   try {
     const filter = scope(req);
     if (req.query.status) {
-      assert(['RECEIVED', 'APPLIED', 'REVIEW', 'IGNORED'].includes(req.query.status), 400, 'Invalid receipt status.');
+      assert(['RECEIVED', 'APPLIED', 'REVIEW', 'IGNORED', 'CREDITED'].includes(req.query.status), 400, 'Invalid receipt status.');
       filter.status = req.query.status;
     }
     if (req.query.before) {

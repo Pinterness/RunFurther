@@ -17,7 +17,7 @@ const REASONS = {
   DUPLICATE_RECORD: 'Trùng dữ liệu khi cấp vé, cần đối soát',
 };
 // Tiền đã đến mà không cấp được vé cho đơn: chủ giải cộng được vào ví người chuyển (P24). Khớp EXCESS_REASONS ở server.
-const EXCESS_REASONS = ['BOOKING_ALREADY_PAID_OR_CANCELLED', 'ALREADY_REGISTERED'];
+const EXCESS_REASONS = ['BOOKING_ALREADY_PAID_OR_CANCELLED', 'ALREADY_REGISTERED', 'PAYMENT_AFTER_EXPIRY', 'EVENT_NOT_PAYABLE'];
 
 // canCredit: chỉ trang của chủ giải; Super Admin xem biên nhận nạp ví, không cộng tiền vé thay chủ giải.
 export default function SepayReceipts({ endpoint, canCredit = false }) {

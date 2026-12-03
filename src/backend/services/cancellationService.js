@@ -47,7 +47,9 @@ function planPoints({ booking, holderIsBuyer, chargeShortfall, pointsBalance }) 
   const returned = holderIsBuyer ? booking.pointsDiscount / POINT_VALUE_VND : 0;
   const awarded = Math.floor(booking.finalAmount / VND_PER_AWARDED_POINT);
   const revoked = Math.min(awarded, pointsBalance + returned);
-  return { returned, revoked, shortfall: chargeShortfall ? awarded - revoked : 0 };
+  // lifetimeDrop: điểm tích lũy trọn đời giảm đủ số điểm thưởng của vé khi phần thiếu đã bị trừ bằng tiền (tự hủy);
+  // giải bị hủy thì phần không thu lại được vẫn thuộc người chạy nên chỉ trừ phần đã thu.
+  return { returned, revoked, shortfall: chargeShortfall ? awarded - revoked : 0, lifetimeDrop: chargeShortfall ? awarded : revoked };
 }
 
 /**
@@ -64,13 +66,20 @@ async function planRefund({ booking, registration, reason }, session) {
   const pointsShortfallDeducted = Math.min(paidAmount, points.shortfall * POINT_VALUE_VND);
   const amount = paidAmount - pointsShortfallDeducted;
   const paidByTransfer = booking.paymentMethod === 'VIETQR';
+  const lockedUsed = booking.walletLockedUsed || 0;
+  let lockedAmount;
+  if (paidByTransfer) lockedAmount = amount; // tiền ở ngân hàng chủ giải: khóa toàn bộ, kể cả cho người mua lại
+  else {
+    // Phần khóa đi theo vé (Registration.payment.lockedValue): mỗi lần bán lại, người bán đã nhận phần khóa của mình và
+    // phần đó rời khỏi vé; người giữ vé lúc hoàn nhận phần khóa còn lại. Vé tạo trước khi có trường này: người mua gốc
+    // dùng walletLockedUsed.
+    const ticketLocked = registration?.payment?.lockedValue ?? (holderIsBuyer ? lockedUsed : 0);
+    lockedAmount = Math.min(amount, ticketLocked);
+  }
   return {
-    recipientId, paidAmount, amount, points, pointsShortfallDeducted, lifetimeEarned: pointsDoc?.lifetimeEarned ?? 0,
-    // Đơn chuyển khoản: tiền ở ngân hàng chủ giải, khóa toàn bộ. Đơn trả bằng ví: khóa lại đúng phần tiền khóa người mua
-    // gốc đã dùng. Người giữ vé mua lại trên marketplace đã trả bằng tiền thường (marketplace không nhận tiền khóa), nên
-    // phần walletLockedUsed của người bán không tính cho họ.
-    lockedAmount: Math.min(amount, paidByTransfer ? paidAmount : (holderIsBuyer ? booking.walletLockedUsed || 0 : 0)),
-    organizerOwes: paidByTransfer ? amount : 0,
+    recipientId, paidAmount, amount, points, pointsShortfallDeducted, lifetimeEarned: pointsDoc?.lifetimeEarned ?? 0, lockedAmount,
+    // Chủ giải đã nhận đủ paidAmount; phần trừ do thiếu điểm nền tảng giữ lại bù điểm đã tiêu, nên chủ giải nợ đủ paidAmount.
+    organizerOwes: paidByTransfer ? paidAmount : 0,
   };
 }
 
@@ -81,9 +90,9 @@ async function writePoints(booking, { points, lifetimeEarned }, session) {
     ...(points.returned ? [{ type: 'RETURNED', amount: points.returned, reason, referenceType: 'BOOKING', referenceId: booking._id }] : []),
     ...(points.revoked ? [{ type: 'REVOKED', amount: points.revoked, reason, referenceType: 'BOOKING', referenceId: booking._id }] : []),
   ];
-  if (!history.length) return;
+  if (!history.length && !points.lifetimeDrop) return;
   await RunPoints.updateOne({ userId: booking.userId }, {
-    $inc: { balance: points.returned - points.revoked, lifetimeEarned: -Math.min(points.revoked, lifetimeEarned) },
+    $inc: { balance: points.returned - points.revoked, lifetimeEarned: -Math.min(points.lifetimeDrop, lifetimeEarned) },
     $push: { history: { $each: history } },
   }, { session, upsert: true });
 }
@@ -132,6 +141,7 @@ async function assertPaidCancellable({ booking, registration, event, userId }, s
   assert(registration.status === 'CONFIRMED' && !registration.logistics?.hasCheckedIn && !registration.logistics?.raceKitIssued, 409,
     'Vé đã check-in hoặc đã nhận race-kit nên không hủy được.', ERROR_CODES.TICKET_USED);
   if (event.status === 'CANCELLED') return 'EVENT_CANCELLED';
+  assert(event.status !== 'COMPLETED', 409, 'Giải đã kết thúc nên không tự hủy vé được.', ERROR_CODES.CANCEL_DEADLINE_PASSED);
   assert(Date.now() <= cancelDeadline(event).getTime(), 409,
     `Đã quá hạn tự hủy (${CANCEL_DEADLINE_DAYS} ngày trước ngày chạy). Bạn có thể nhượng vé trên marketplace.`, ERROR_CODES.CANCEL_DEADLINE_PASSED);
   const since = new Date(Date.now() - SELF_CANCEL_WINDOW_DAYS * DAY_MS);
@@ -233,7 +243,9 @@ async function previewCancellation(userId, bookingId) {
     reason = await assertPaidCancellable({ booking, registration, event, userId }, null);
   } catch (error) {
     if (!error.statusCode) throw error;
-    return { kind: 'PAID', eligible: false, code: error.code, message: error.message, deadline };
+    const message = error.code === ERROR_CODES.TICKET_USED && event.status === 'CANCELLED'
+      ? error.message + ' Giải đã hủy nên chủ giải sẽ hoàn tiền vé này khi bấm hoàn tiền cho tất cả.' : error.message;
+    return { kind: 'PAID', eligible: false, code: error.code, message, deadline };
   }
   const plan = await planRefund({ booking, registration, reason }, null);
   return {
@@ -276,37 +288,42 @@ async function refundCancelledEvent(eventId, actorId) {
   const event = await Event.findById(eventId).select('status').lean();
   assert(event, 404, 'Không tìm thấy giải.');
   assert(event.status === 'CANCELLED', 409, 'Chỉ hoàn tất cả khi giải đã bị hủy.', ERROR_CODES.EVENT_NOT_CANCELLED);
-  const report = { refunded: 0, alreadyRefunded: await Refund.countDocuments({ eventId }), failed: [], remaining: 0 };
+  const report = { refunded: 0, alreadyRefunded: 0, failed: [], remaining: 0 };
   // Mỗi lần bấm xử lý tối đa REFUND_CALL_LIMIT đơn (mặc định 300) để request không quá giờ chờ của proxy với giải lớn;
   // còn lại thì báo remaining để bấm tiếp.
   const callLimit = Number(process.env.REFUND_CALL_LIMIT) || 300;
-  let processed = 0;
+  // Giới hạn chỉ tính đơn hoàn thành công: đơn lỗi (cần đối soát tay) được bỏ qua bằng con trỏ _id, không chiếm lượt của
+  // các đơn hợp lệ phía sau (soát chuyên gia P24 vòng 2).
   let lastId = null;
-  while (processed < callLimit) {
+  while (report.refunded < callLimit) {
     const batch = await Booking.find({ eventId, status: 'PAID', ...(lastId ? { _id: { $gt: lastId } } : {}) })
-      .sort({ _id: 1 }).limit(Math.min(100, callLimit - processed)).select('_id').lean();
+      .sort({ _id: 1 }).limit(100).select('_id').lean();
     if (!batch.length) break;
-    processed += batch.length;
     for (const { _id } of batch) {
+      if (report.refunded >= callLimit) break;
+      lastId = _id;
       try {
         const outcome = await refundOneOfCancelledEvent(_id, actorId);
-        report[outcome === 'refunded' ? 'refunded' : 'alreadyRefunded'] += 1;
+        if (outcome === 'refunded') report.refunded += 1;
       } catch (error) {
         // Mất kết nối DB thì dừng để người bấm thử lại; lỗi của một đơn chỉ ghi lại để đối soát tay.
         if (isConnectionError(error)) throw error;
         report.failed.push({ bookingId: String(_id), code: error.code || 'REFUND_FAILED', message: error.message });
       }
     }
-    lastId = batch.at(-1)._id;
   }
   // Đơn lỗi vẫn PAID nên cũng tính vào số còn lại; trừ ra để chỉ báo những đơn chưa thử tới.
   report.remaining = Math.max(0, await Booking.countDocuments({ eventId, status: 'PAID' }) - report.failed.length);
+  // Đã hoàn trước lượt này hoặc bởi một lượt bấm khác chạy cùng lúc: tổng bản hoàn của giải trừ phần lượt này tự hoàn.
+  report.alreadyRefunded = Math.max(0, await Refund.countDocuments({ eventId }) - report.refunded);
   return report;
 }
 
 // Lý do REVIEW của SePay cho biết tiền đến mà không cấp được vé cho đơn: đơn đã trả hoặc đã hủy, hoặc người chuyển đã có
 // vé khác của giải. Các lý do khác (lệch số tiền, sai tài khoản, quá hạn...) cần chủ giải đối soát theo cách cũ.
-const EXCESS_REASONS = Object.freeze(['BOOKING_ALREADY_PAID_OR_CANCELLED', 'ALREADY_REGISTERED']);
+// PAYMENT_AFTER_EXPIRY: khoản chuyển tới sau hạn giữ chỗ (đơn đã trả bằng cách khác hoặc đã hết hạn); EVENT_NOT_PAYABLE: tiền
+// về khi giải đã hủy hoặc đã kết thúc. Cả hai đều là tiền đến mà không cấp vé (soát chuyên gia P24).
+const EXCESS_REASONS = Object.freeze(['BOOKING_ALREADY_PAID_OR_CANCELLED', 'ALREADY_REGISTERED', 'PAYMENT_AFTER_EXPIRY', 'EVENT_NOT_PAYABLE']);
 
 /**
  * Chủ giải cộng một khoản tiền thừa SePay vào ví người chuyển (chủ của đơn ghi trong nội dung chuyển khoản). Tiền vào phần
@@ -321,6 +338,8 @@ async function creditExcessReceipt({ receiptId, eventId, actorId }) {
     const receipt = await SepayReceipt.findOne({ _id: receiptId, kind: 'BOOKING', eventId }).session(session);
     assert(receipt, 404, 'Không tìm thấy biên nhận.', ERROR_CODES.RECEIPT_NOT_FOUND);
     if (receipt.status === 'CREDITED') return { receipt: receipt.toObject(), alreadyCredited: true };
+    // Khóa giải để xếp hàng với lệnh cấp vé từ một biên nhận SePay trùng giao dịch (completeBooking cũng khóa giải).
+    await lockEventForRefund(receipt.eventId, session);
     assert(receipt.status === 'REVIEW' && EXCESS_REASONS.includes(receipt.reason) && receipt.transferType === 'in' &&
       Number.isSafeInteger(receipt.amount) && receipt.amount > 0, 409,
     'Biên nhận này không phải tiền thừa của đơn đã trả, đã hủy hay người đã có vé. Hãy đối soát theo sao kê.', ERROR_CODES.RECEIPT_NOT_EXCESS);
@@ -329,7 +348,11 @@ async function creditExcessReceipt({ receiptId, eventId, actorId }) {
     // Biên nhận có thể chính là khoản đã dùng để cấp vé: mã giao dịch đã duyệt một yêu cầu, hoặc đơn trả bằng chuyển khoản
     // được chủ giải duyệt tay (mã gõ tay có thể khác mã SePay, nên không đối chiếu được). Khi đó không cộng bằng nút này.
     // Đơn trả bằng ví, hay đơn SePay đã xác nhận bằng một biên nhận khác (mã giao dịch khác), thì là chuyển thêm thật.
-    const maybeSameTransfer = await PaymentRequest.exists({ bankReference: receipt.referenceCode }).session(session) ||
+    // SePay có thể gửi trùng một giao dịch dưới id khác: biên nhận khác cùng tài khoản, cùng mã giao dịch đã được áp dụng
+    // hoặc đã cộng ví thì đây là cùng một khoản tiền.
+    const maybeSameTransfer = await SepayReceipt.exists({ _id: { $ne: receipt._id }, bankBin: receipt.bankBin, accountNumber: receipt.accountNumber,
+      referenceCode: receipt.referenceCode, status: { $in: ['APPLIED', 'CREDITED'] } }).session(session) ||
+      await PaymentRequest.exists({ bankReference: receipt.referenceCode }).session(session) ||
       (booking.paymentMethod === 'VIETQR' && await PaymentRequest.exists({ bookingId: booking._id, kind: 'BOOKING', status: 'APPROVED', confirmationSource: { $ne: 'SEPAY' } }).session(session));
     assert(!maybeSameTransfer, 409, 'Đơn này đã được duyệt tay bằng chuyển khoản, nên biên nhận có thể chính là khoản đã dùng để cấp vé. Đối chiếu sao kê; nếu đúng là chuyển thừa thì hoàn tay cho người chuyển.', ERROR_CODES.RECEIPT_MAYBE_SAME_TRANSFER);
     const credited = await SepayReceipt.findOneAndUpdate({ _id: receipt._id, status: 'REVIEW' }, {

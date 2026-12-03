@@ -198,7 +198,7 @@ async function requireEventAdmin(req, res, next) {
       return res.status(403).json({ message: 'Event administrator access is required for this event.' });
     }
     // Duyệt thanh toán và hoàn tiền giải đã hủy (P24) vẫn chạy khi giải bị kiểm duyệt: tiền của người chạy không được kẹt.
-    if (req.method !== 'GET' && ['HIDDEN', 'SUSPENDED'].includes(event.moderation?.state) && !req.path.includes('/payments/') && !req.path.endsWith('/refund-all')) return res.status(409).json({ message: 'Sự kiện đang bị kiểm duyệt. Không thể thay đổi hay mở lại giải.' });
+    if (req.method !== 'GET' && ['HIDDEN', 'SUSPENDED'].includes(event.moderation?.state) && !req.path.includes('/payments/') && !(req.method === 'POST' && /^\/events\/[^/]+\/refund-all$/.test(req.path))) return res.status(409).json({ message: 'Sự kiện đang bị kiểm duyệt. Không thể thay đổi hay mở lại giải.' });
 
     req.currentUser = user;
     req.eventId = eventAdminAccount.eventId;
