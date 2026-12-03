@@ -5,6 +5,8 @@ const { assert } = require('../lib/errors');
 const { UUID } = require('../lib/raceOpsFields');
 const { raceOpsContext } = require('../services/raceOpsPolicy');
 const { raceOpsFeed } = require('../services/raceOpsFeed');
+const { stats } = require('../services/raceOpsStats');
+const { confirmDnf } = require('../services/raceOpsDnf');
 function objectId(value, name) { assert(typeof value === 'string' && /^[a-f\d]{24}$/i.test(value), 400, name + ' không hợp lệ.', 'RACE_OPS_INVALID'); return value; }
 async function createReport(req, res, next) {
   try {
@@ -62,4 +64,10 @@ function manageReport(close) {
     } catch (error) { next(error); }
   };
 }
-module.exports = { createReport, listReports, acknowledgeReport: manageReport(false), closeReport: manageReport(true) };
+async function getStats(req, res, next) {
+  try { res.set('Cache-Control', 'no-store').json(await stats(req)); } catch (error) { next(error); }
+}
+async function confirmReportDnf(req, res, next) {
+  try { const { status, body } = await confirmDnf(req); res.set('Cache-Control', 'no-store').status(status).json(body); } catch (error) { next(error); }
+}
+module.exports = { createReport, listReports, acknowledgeReport: manageReport(false), closeReport: manageReport(true), getStats, confirmReportDnf };

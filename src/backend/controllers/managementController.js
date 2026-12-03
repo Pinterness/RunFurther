@@ -14,7 +14,7 @@ const { EVENT_STATUSES, canChangeEventStatus, nextEventStatuses } = require('../
 const { bankSettingsPatch, listBanks } = require('../services/bankService');
 const { validateImages } = require('./imageController');
 const cancellation = require('../services/cancellationService');
-const { parseFinishResult } = require('../lib/finishResult');
+const { parseFinishResult, resultStatusOf } = require('../lib/finishResult');
 function pick(body, keys) { return Object.fromEntries(keys.filter(key => body[key] !== undefined).map(key => [key, body[key]])); }
 function validateDates(dates) {
   const { registrationStart, registrationEnd, raceDate } = dates;
@@ -114,8 +114,7 @@ const EXPORT_LIMIT = 5000;
 // Chỉ người còn giữ vé (kể cả vé đang rao bán). Vé đã hủy hay bản đã chuyển nhượng không còn là người chạy của giải:
 // xuất ra thì lộ SĐT người không còn vé, làm sai số áo cần chuẩn bị và chiếm chỗ trong giới hạn 5.000 dòng.
 const EXPORT_TICKET_STATUSES = ['CONFIRMED', 'CHECKED_IN', 'KIT_COLLECTED', 'PENDING_TRANSFER'];
-// Kết quả cũ (trước P25) không có status: có chip time thì là về đích, chưa có gì thì là chưa nhập (null).
-const resultStatusOf = result => result?.status ?? (result?.chipTime ? 'FINISHED' : null);
+// Kết quả cũ không có status vẫn dùng luật giờ hợp lệ chung với bảng kết quả và trạm tính giờ.
 async function exportRunners(req, res, next) {
   try {
     const filter = { eventId: req.params.eventId, status: { $in: EXPORT_TICKET_STATUSES } };
@@ -180,7 +179,7 @@ async function saveResult(req, res, next) {
     const event = await lockOperationalEvent(req.params.eventId, session);
     // Giải đã hủy thì không có kết quả để công bố (soát 29-11).
     assert(event.status !== 'CANCELLED', 409, 'Giải đã hủy. Không nhập kết quả được.', 'EVENT_CANCELLED');
-    const registration = await Registration.findOneAndUpdate({ _id: req.params.registrationId, eventId: req.params.eventId, status: { $in: ['CONFIRMED', 'CHECKED_IN', 'KIT_COLLECTED'] } }, { $set: { finishResult: data } }, { session, new: true, runValidators: true });
+    const registration = await Registration.findOneAndUpdate({ _id: req.params.registrationId, eventId: req.params.eventId, status: { $in: ['CONFIRMED', 'CHECKED_IN', 'KIT_COLLECTED'] } }, { $set: { finishResult: data, finishLogId: null }, $inc: { finishRevision: 1 } }, { session, new: true, runValidators: true });
     assert(registration, 404, 'Eligible registration not found.');
     return registration;
     });
@@ -243,7 +242,7 @@ async function bulkSaveResults(req, res, next) {
       const { ready, errors } = checkBulkRows(rows, await loadTickets(session));
       if (errors.length) throw Object.assign(httpError(400, `Có ${errors.length} dòng lỗi. Chưa ghi dòng nào.`, errorCodes.RESULT_INVALID), { details: { errors } });
       const result = await Registration.bulkWrite(ready.map(({ ticket, finishResult }) => ({
-        updateOne: { filter: { _id: ticket._id, eventId, status: { $in: RESULT_TICKET_STATUSES } }, update: { $set: { finishResult } } },
+        updateOne: { filter: { _id: ticket._id, eventId, status: { $in: RESULT_TICKET_STATUSES } }, update: { $set: { finishResult, finishLogId: null }, $inc: { finishRevision: 1 } } },
       })), { session, ordered: true });
       // lockOperationalEvent đã chặn thao tác khác trên giải, nên số vé khớp phải bằng số dòng; lệch thì hủy cả lần ghi.
       assert(result.matchedCount === ready.length, 409, 'Danh sách vé vừa thay đổi. Hãy bấm Kiểm tra lại.', errorCodes.RESULT_INVALID);

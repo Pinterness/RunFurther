@@ -75,11 +75,12 @@ const logisticsSchema = new mongoose.Schema(
 
 const finishResultSchema = new mongoose.Schema(
   {
-    // P25: FINISHED (về đích), DNF (bỏ cuộc), DNS (không xuất phát). Kết quả cũ không có trường này mà có chip time
+    // P25: FINISHED (về đích), DNF (bỏ cuộc), DNS (không xuất phát). Kết quả cũ không có trường này mà có giờ hợp lệ
     // được coi là FINISHED. Luật kiểm nằm ở src/backend/lib/finishResult.js.
     status: { type: String, enum: ["FINISHED", "DNF", "DNS"] },
     chipTime: { type: String, trim: true },
     gunTime: { type: String, trim: true },
+    gunTimeSec: { type: Number, min: 0 },
     overallRank: { type: Number },
     genderRank: { type: Number },
     categoryRank: { type: Number },
@@ -145,6 +146,9 @@ const registrationSchema = new mongoose.Schema(
       type: finishResultSchema,
       default: null,
     },
+    // Mọi đường sửa kết quả tăng revision và đổi nguồn, để hoàn tác ở trạm không xóa lần sửa của máy khác.
+    finishRevision: { type: Number, default: 0, select: false },
+    finishLogId: { type: mongoose.Schema.Types.ObjectId, ref: 'FinishLog', default: null, select: false },
   },
   { timestamps: true },
 );

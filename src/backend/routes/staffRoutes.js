@@ -19,9 +19,16 @@ const {
 
 const router = express.Router();
 const raceOps = require('../controllers/raceOpsController');
-const { reportRoles, opsRoles } = require('../services/raceOpsPolicy');
+const { reportRoles, opsRoles, timingRoles } = require('../services/raceOpsPolicy');
 const raceOpsLimit = require('../middlewares/rateLimit')(30, 60000, req => String(req.staffAccount?._id || req.ip));
 const broadcasts = require('../controllers/opsBroadcastController');
+const timing = require('../controllers/timingController');
+router.post('/events/:eventId/start', requireEventRoles(timingRoles), raceOpsLimit, timing.saveStart);
+router.get('/events/:eventId/start', requireEventRoles([...timingRoles, 'STAFF_MANAGER']), raceOpsLimit, timing.listStarts);
+router.post('/events/:eventId/finish', requireEventRoles(timingRoles), raceOpsLimit, timing.saveFinish);
+router.get('/events/:eventId/finish', requireEventRoles(timingRoles), raceOpsLimit, timing.listFinishes);
+router.post('/events/:eventId/finish/:finishId/assign-bib', requireEventRoles(timingRoles), raceOpsLimit, timing.assignBib);
+router.post('/events/:eventId/finish/:finishId/undo', requireEventRoles(timingRoles), raceOpsLimit, timing.undoFinish);
 router.post('/events/:eventId/broadcasts', requireEventRoles(opsRoles), raceOpsLimit, broadcasts.createBroadcast);
 router.get('/events/:eventId/broadcasts', requireEventRoles(require('../services/staffPolicy').staffRoles), raceOpsLimit, broadcasts.listBroadcasts);
 router.post('/events/:eventId/broadcasts/:broadcastId/read', requireEventRoles(require('../services/staffPolicy').staffRoles), raceOpsLimit, broadcasts.readBroadcast);
@@ -29,6 +36,8 @@ router.post('/events/:eventId/reports', requireEventRoles(reportRoles), raceOpsL
 router.get('/events/:eventId/reports', requireEventRoles(opsRoles), raceOpsLimit, raceOps.listReports);
 router.post('/events/:eventId/reports/:reportId/ack', requireEventRoles(opsRoles), raceOpsLimit, raceOps.acknowledgeReport);
 router.post('/events/:eventId/reports/:reportId/close', requireEventRoles(opsRoles), raceOpsLimit, raceOps.closeReport);
+router.get('/events/:eventId/race-ops/stats', requireEventRoles([...timingRoles, 'STAFF_MANAGER']), raceOpsLimit, raceOps.getStats);
+router.post('/events/:eventId/reports/:reportId/confirm-dnf', requireEventRoles(['EVENT_ADMIN']), raceOpsLimit, raceOps.confirmReportDnf);
 const stations = require('../controllers/stationController');
 router.get('/events/:eventId/stations', requireEventRoles(['EVENT_ADMIN', 'STAFF_MANAGER']), stations.listStations);
 router.post('/events/:eventId/stations', requireEventRoles(['EVENT_ADMIN', 'STAFF_MANAGER']), stations.createStation);
