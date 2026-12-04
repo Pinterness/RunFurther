@@ -12,9 +12,10 @@ const stationReportSchema = new mongoose.Schema({
   registrationId: { type: mongoose.Schema.Types.ObjectId, ref: 'Registration' },
   severity: { type: String, enum: ['LOW', 'MEDIUM', 'HIGH'], default: 'LOW' },
   payload: { type: mongoose.Schema.Types.Mixed, default: () => ({}), validate: {
-    validator: validReportPayload, message: 'Nội dung báo cáo phải là object, chuỗi tối đa 2000 ký tự và JSON tối đa 4096 byte.',
+    validator: validReportPayload, message: 'Nội dung báo cáo phải là object tối đa 3 tầng, chuỗi tối đa 2000 ký tự và JSON tối đa 4096 byte.',
   } },
   occurredAt: { type: Date },
+  purgeAt: { type: Date },
   status: { type: String, enum: ['OPEN', 'ACKNOWLEDGED', 'CLOSED'], default: 'OPEN' },
   acknowledgedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'EventAccount', default: null },
   acknowledgedAt: { type: Date, default: null },
@@ -26,4 +27,5 @@ const stationReportSchema = new mongoose.Schema({
 stationReportSchema.index({ eventId: 1, clientId: 1 }, { unique: true });
 stationReportSchema.index({ eventId: 1, status: 1, createdAt: 1 });
 stationReportSchema.index({ eventId: 1, updatedAt: 1, _id: 1 });
+stationReportSchema.index({ purgeAt: 1 }, { expireAfterSeconds: 0, partialFilterExpression: { purgeAt: { $exists: true } } });
 module.exports = mongoose.models.StationReport || mongoose.model('StationReport', stationReportSchema);

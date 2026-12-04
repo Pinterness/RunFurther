@@ -2,7 +2,9 @@ const { chromium, expect } = require('@playwright/test');
 const assert = require('node:assert/strict');
 const QRCode = require('qrcode');
 const fs = require('node:fs');
+const path = require('node:path');
 const base = process.env.WEB_TEST_URL || 'http://localhost:3000';
+const shots = path.join('.codex-scratch', 'p30-b2', 'staff-portal');
 (async () => {
   const browser = await chromium.launch({ channel: 'chrome', headless: true });
   let page;
@@ -34,7 +36,13 @@ const base = process.env.WEB_TEST_URL || 'http://localhost:3000';
       const reply = (json, status = 200) => route.fulfill({ json, status });
       if (request.method() === 'OPTIONS') return reply({});
       if (path === '/events/staff-fixture') return reply({ event: race });
-      if (path === '/staff/events/event-1/session') return active ? reply({ event: race, operational: true, staff: { id: 'staff-1', employeeName: 'Volunteer One', accountType: role, assignment: { locationName: 'Cổng A · 05:00' } } }) : reply({ message: 'Mã đã bị thu hồi' }, 401);
+      if (path === '/staff/events/event-1/session') return active ? reply({ event: race, operational: true,
+        raceOps: { canCreateReport: role === 'WATER_STATION', canReadBroadcasts: true, canReadReports: role === 'STAFF_MANAGER' },
+        staff: { id: 'staff-1', employeeName: 'Volunteer One', accountType: role, assignment: { stationId: 'station-1', locationName: 'Cổng A · 05:00', km: 5 } } }) : reply({ message: 'Mã đã bị thu hồi' }, 401);
+      if (path === '/staff/events/event-1/broadcasts') return reply({ broadcasts: [], hasMore: false, nextSince: new Date().toISOString() });
+      if (path === '/staff/events/event-1/assignments') return reply({ assignments: [] });
+      if (path === '/staff/events/event-1/stations') return reply({ stations: [] });
+      if (path === '/staff/events/event-1/water') return reply({ estimated: true, stations: [{ _id: 'station-1', name: 'Cổng A · 05:00', km: 5, remainingEstimate: 2, supplies: {} }] });
       if (path === '/staff/events/event-1/volunteers') return reply({ applications: decision ? [] : [{ _id: 'app-1', applicant: { fullName: 'Applicant One', email: 'app@test.local', phone: '0900000000' }, desiredRole: 'CHECKIN', status: 'PENDING', createdAt: '2026-01-01' }], total: decision ? 0 : 1, totalPages: 1 });
       if (path === '/staff/events/event-1/volunteers/app-1/review') {
         assert.equal(request.headers()['x-login-code'], 'FIXTURE'); decision = request.postDataJSON();
@@ -72,7 +80,7 @@ const base = process.env.WEB_TEST_URL || 'http://localhost:3000';
     await page.getByRole('button', { name: 'Quét QR bằng camera' }).click();
     await expect(page.locator('p[role="alert"]')).toContainText('Chưa được cấp quyền camera');
     assert.equal(await page.getByRole('dialog').evaluate(node => node.scrollWidth > node.clientWidth), false, 'Camera dialog should fit mobile width');
-    fs.mkdirSync('artifacts', { recursive: true }); await page.screenshot({ path: 'artifacts/staff-camera-mobile.png', fullPage: true });
+    fs.mkdirSync(shots, { recursive: true }); await page.screenshot({ path: path.join(shots, 'staff-camera-mobile.png'), fullPage: true });
     await page.getByLabel('Đọc QR từ ảnh').setInputFiles({ name: 'ticket.png', mimeType: 'image/png', buffer: png });
     await expect(page.getByRole('heading', { name: 'Runner One' })).toBeVisible();
     await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -81,7 +89,7 @@ const base = process.env.WEB_TEST_URL || 'http://localhost:3000';
     await expect(page.locator('p[role="alert"]')).toContainText('Chưa được cấp quyền camera');
     await page.getByLabel('Đọc QR từ ảnh').setInputFiles({ name: 'other.png', mimeType: 'image/png', buffer: await QRCode.toBuffer('https://untrusted.example/path', { width: 300 }) });
     await expect(page.locator('p[role="alert"]')).toContainText('không phải QR vé RunFurther'); assert.equal(lookups, beforeInvalid);
-    // Close before camera permission resolves: a late stream must still be stopped.
+    // Đóng trước khi cấp quyền để kiểm luồng camera trả muộn vẫn được dừng.
     await page.evaluate(() => { cameraDenied = false; cameraPending = true; });
     await page.getByRole('button', { name: 'Quét QR bằng camera' }).click();
     await expect.poll(() => page.evaluate(() => typeof releaseCamera)).toBe('function');
@@ -97,10 +105,12 @@ const base = process.env.WEB_TEST_URL || 'http://localhost:3000';
     await expect(page.getByRole('button', { name: 'Đã phát race kit', exact: true })).toBeDisabled();
     assert.equal(posted.at(-1).body.issuedShirtSize, 'XL');
     for (const width of [360, 390, 768, 1440]) { await page.setViewportSize({ width, height: 900 }); assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, 'Overflow ' + width); }
-    fs.mkdirSync('artifacts', { recursive: true }); await page.screenshot({ path: 'artifacts/staff-race-kit.png', fullPage: true });
+    fs.mkdirSync(shots, { recursive: true }); await page.screenshot({ path: path.join(shots, 'staff-race-kit.png'), fullPage: true });
     role = 'WATER_STATION';
     await page.goto(base + '/events/staff-fixture/staff');
-    await expect(page.getByRole('definition').filter({ hasText: 'Cổng A · 05:00' })).toBeVisible(); await expect(page.getByRole('link', { name: 'Điểm danh', exact: true })).toHaveCount(0);
+    await expect(page).toHaveURL(base + '/events/staff-fixture/staff/water');
+    await expect(page.getByRole('heading', { name: 'Giữ đầy từng ly nước', exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Điểm danh', exact: true })).toHaveCount(0);
     await page.goto(base + '/events/staff-fixture/staff/checkin');
     await expect(page.locator('p[role="alert"]')).toContainText('không được phân công');
     await expect(page.getByRole('button', { name: 'Quét QR bằng camera' })).toHaveCount(0);
@@ -115,7 +125,7 @@ const base = process.env.WEB_TEST_URL || 'http://localhost:3000';
     assert.deepEqual(errors, []);
     console.log('PASS: real QR decoding from camera fixture and image, denied permission, invalid QR, late stream cleanup, explicit check-in, multiple matches, kit size, roles, revocation and responsive layout. No production calls.');
   } catch (e) {
-    if (page) { fs.mkdirSync('artifacts', { recursive: true }); await page.screenshot({ path: 'artifacts/staff-test-failure.png', fullPage: true }); console.error(await page.locator('body').innerText()); }
+    if (page) { fs.mkdirSync(shots, { recursive: true }); await page.screenshot({ path: path.join(shots, 'staff-test-failure.png'), fullPage: true }); console.error(await page.locator('body').innerText()); }
     throw e;
   } finally { await browser.close(); }
 })().catch(e => { console.error(e); process.exitCode = 1; });

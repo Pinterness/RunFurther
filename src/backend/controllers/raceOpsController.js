@@ -9,6 +9,10 @@ const { raceOpsContext } = require('../services/raceOpsPolicy');
 const { raceOpsFeed } = require('../services/raceOpsFeed');
 const { stats } = require('../services/raceOpsStats');
 const { confirmDnf } = require('../services/raceOpsDnf');
+const { SUPPLIES, LEVELS, supplySeverity } = require('../../lib/staffSupplies.cjs');
+const { INCIDENTS } = require('../../lib/staffMarshal.cjs');
+const { retention } = require('../services/medicalService');
+const transaction = require('../services/transaction');
 function objectId(value, name) { assert(typeof value === 'string' && /^[a-f\d]{24}$/i.test(value), 400, name + ' không hợp lệ.', 'RACE_OPS_INVALID'); return value; }
 async function presentReports(reports) {
   const values = reports.map(report => report.toObject ? report.toObject() : report);
@@ -35,7 +39,18 @@ async function createReport(req, res, next) {
       assert(String(previous.accountId) === String(actor._id), 409, 'Mã gửi lại đã được dùng bởi tài khoản khác.', 'REPORT_CLIENT_ID_CONFLICT');
       return res.status(200).json({ report: await presentReport(previous) });
     }
-    assert(validReportPayload(payload === undefined ? {} : payload), 400, 'Nội dung báo cáo phải là object, chuỗi tối đa 2000 ký tự và JSON tối đa 4096 byte.', 'RACE_OPS_INVALID');
+    assert(validReportPayload(payload === undefined ? {} : payload), 400, 'Nội dung báo cáo phải là object tối đa 3 tầng, chuỗi tối đa 2000 ký tự và JSON tối đa 4096 byte.', 'RACE_OPS_INVALID');
+    if (kind === 'SUPPLY') {
+      assert(actor.accountType === 'WATER_STATION', 403, 'Chỉ nhân sự tiếp nước được đổi mức kho.');
+      assert(typeof payload?.item === 'string' && typeof payload?.level === 'string' && Object.hasOwn(SUPPLIES, payload.item) && Object.hasOwn(LEVELS, payload.level), 400, 'Món hoặc mức tiếp tế không hợp lệ.', 'RACE_OPS_INVALID');
+    }
+    if (payload?.needsMedical !== undefined) assert(typeof payload.needsMedical === 'boolean' && kind === 'URGENT', 400, 'Báo cần Y tế phải là báo khẩn.', 'RACE_OPS_INVALID');
+    if (payload?.incidentType !== undefined) {
+      assert(actor.accountType === 'MARSHAL', 403, 'Chỉ Điều phối được gửi loại sự cố đường chạy.');
+      assert(typeof payload.incidentType === 'string' && Object.hasOwn(INCIDENTS, payload.incidentType) && typeof payload.location === 'string' && payload.location.trim().length <= 150,
+        400, 'Loại sự cố hoặc vị trí không hợp lệ.', 'RACE_OPS_INVALID');
+      assert(payload.incidentType === 'MEDICAL' ? kind === 'URGENT' && payload.needsMedical === true : kind === 'INCIDENT', 400, 'Loại báo cáo không khớp sự cố.', 'RACE_OPS_INVALID');
+    }
     const createdAt = new Date();
     assert(req.body.occurredAt === undefined || validReportOccurredAt(req.body.occurredAt, createdAt), 400, 'Giờ báo cáo phải là ISO hợp lệ trong 72 giờ qua, không vượt giờ máy chủ quá hai phút.', 'RACE_OPS_INVALID');
     const occurredAt = req.body.occurredAt === undefined ? createdAt : new Date(req.body.occurredAt);
@@ -50,8 +65,13 @@ async function createReport(req, res, next) {
     }
     let report;
     try {
-      report = await StationReport.create({ eventId: req.params.eventId, accountId: actor._id, role: actor.accountType, stationId: station._id,
-        kind, severity, payload, bibNumber, registrationId, clientId, occurredAt, createdAt });
+      const medical = payload?.needsMedical === true || payload?.incidentType === 'MEDICAL';
+      const save = async session => {
+        const expiry = medical ? { purgeAt: (await retention(req.params.eventId, session, true)).purgeAt } : {};
+        return (await StationReport.create([{ eventId: req.params.eventId, accountId: actor._id, role: actor.accountType, stationId: station._id,
+          kind, severity: kind === 'SUPPLY' ? supplySeverity(payload.item, payload.level) : payload?.needsMedical ? 'HIGH' : severity, payload, bibNumber, registrationId, clientId, occurredAt, createdAt, ...expiry }], { session }))[0];
+      };
+      report = medical ? await transaction(save) : await save(null);
     } catch (error) {
       if (error.code !== 11000 || !error.keyPattern?.clientId) throw error;
       report = await StationReport.findOne({ eventId: req.params.eventId, clientId }).lean();

@@ -84,6 +84,7 @@ export default function StaffLoginPage({ params }) {
         )}
 
         <p style={{ marginBottom: 20 }}>Bạn là người tạo giải? <Link href={'/login?next=' + encodeURIComponent(`/events/${eventSlug}/staff/ops`)} onClick={() => sessionStorage.removeItem('rf_staff')} style={{ textDecoration: 'underline' }}>Đăng nhập tài khoản ban tổ chức</Link>.</p>
+        <p style={{ marginBottom: 20 }}>Bạn trực Y tế? <Link href={'/login?next=' + encodeURIComponent(`/events/${eventSlug}/staff/medical`)} onClick={() => sessionStorage.removeItem('rf_staff')} style={{ textDecoration: 'underline' }}>Đăng nhập tài khoản Y tế</Link>. Y tế không sử dụng mã nhân sự.</p>
         <form onSubmit={handleLogin}>
           <div className="field" style={{ marginBottom: 20 }}>
             <label htmlFor="staff-code" style={{ fontSize: 13, fontWeight: 600, display: 'block', marginBottom: 6 }}>

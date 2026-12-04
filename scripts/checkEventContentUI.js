@@ -45,6 +45,10 @@ async function fixturePage(browser, initialEvent) {
     if (apiPath === '/auth/me') return reply({ user, profile });
     if (apiPath === '/admin/organizer-access') return reply({ application: null });
     if (apiPath === '/notifications') return reply({ notifications: [] });
+    if (apiPath === '/chat/unread') return reply({ count: 0 });
+    // Thanh đầu trang (PR #46) đọc trạng thái chat: người dùng thử chưa bật chat, chưa có hội thoại.
+    if (apiPath === '/chat/me') return reply({ consent: false, marketplaceConsent: false });
+    if (apiPath === '/chat/conversations') return reply({ conversations: [], hasMore: false });
     if (apiPath === '/wallet') return reply({ wallet: { balance: 1000000 }, runPoints: { balance: 0 } });
     if (apiPath === '/wallet/payments') return reply({ payments: [] });
     if (apiPath === '/events/' + state.event.slug) return reply({ event: state.event });

@@ -17,6 +17,16 @@ before(harness.start);
 after(harness.stop);
 let seq = 0;
 const HOUR = 3600000;
+// Dư ba phút để thời gian chờ HTTP/DB không kéo mốc thử về trong ngưỡng hợp lệ.
+const gioTuongLaiBiTuChoi = (now = Date.now()) => new Date(now + 300000).toISOString();
+
+it('mốc tương lai vẫn bị từ chối khi xử lý chậm 5 giây, ngưỡng server giữ đúng 120 giây', () => {
+  const { assertClock } = require('../src/backend/lib/timingFields');
+  const now = Date.parse('2026-12-03T01:00:00Z');
+  assert.throws(() => assertClock(gioTuongLaiBiTuChoi(now), new Date(now + 5000)), { code: 'CLOCK_AHEAD' });
+  assert.doesNotThrow(() => assertClock(new Date(now + 120000).toISOString(), new Date(now)));
+  assert.throws(() => assertClock(new Date(now + 120001).toISOString(), new Date(now)), { code: 'CLOCK_AHEAD' });
+});
 
 async function race() {
   const owner = await createUser();
@@ -203,7 +213,7 @@ describe('Task 6 · Ghi đích, ghép BIB và sửa kết quả', () => {
       response = await finish(f, { bibNumber: reg.bibNumber });
       assert.equal(response.status, 409); assert.equal(response.body.code, 'REGISTRATION_INELIGIBLE');
     }
-    for (const [tappedAt, code] of [[new Date(Date.parse(f.startedAt) - 1).toISOString(), 'FINISH_BEFORE_START'], [new Date(Date.now() + 121000).toISOString(), 'CLOCK_AHEAD']]) {
+    for (const [tappedAt, code] of [[new Date(Date.parse(f.startedAt) - 1).toISOString(), 'FINISH_BEFORE_START'], [gioTuongLaiBiTuChoi(), 'CLOCK_AHEAD']]) {
       response = await finish(f, { tappedAt }); assert.equal(response.status, 400); assert.equal(response.body.code, code);
     }
     assert.equal(await mongoose.connection.collection('finishlogs').countDocuments({ eventId: f.event._id }), 0);

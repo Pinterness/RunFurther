@@ -85,7 +85,8 @@ describe('Task 1 · Trạm của nhân sự', () => {
   it('nhân sự đường chạy phải chọn trạm khi tạo phân công mới', async () => {
     const f = await race();
     for (const accountType of ['CHECKPOINT', 'MARSHAL', 'TIMING', 'WATER_STATION', 'MEDICAL', 'VOLUNTEER']) {
-      const response = await assign(f, { accountType, locationName: 'Gõ tên chưa đủ' });
+      const user = accountType === 'MEDICAL' ? await createUser() : null;
+      const response = await assign(f, { accountType, ...(user ? { email: user.email } : {}), locationName: 'Gõ tên chưa đủ' });
       assert.equal(response.status, 400, accountType + ': ' + JSON.stringify(response.body));
       assert.match(response.body.message, /trạm/i);
     }
@@ -193,9 +194,10 @@ async function actor(f, role = 'WATER_STATION', sharedStation) {
   const { isStationRole } = require('../src/lib/stationKinds.cjs');
   const Station = require('../src/backend/models/Station');
   const place = isStationRole(role) ? sharedStation || await Station.create({ eventId: f.event._id, name: 'Trạm ' + (++seq), km: 5, kind: role }) : null;
-  const account = await EventAccount.create({ eventId: f.event._id, employeeName: 'Người trực ' + (++seq), accountType: role, loginCode: 'PIN' + seq, createdBy: f.owner.id,
+  const user = role === 'MEDICAL' ? await createUser() : null;
+  const account = await EventAccount.create({ eventId: f.event._id, userId: user?.id, employeeName: 'Người trực ' + (++seq), accountType: role, loginCode: 'PIN' + seq, createdBy: f.owner.id,
     assignment: place ? { stationId: place._id, locationName: place.name, km: place.km } : {} });
-  return { account, headers: { 'x-login-code': account.loginCode } };
+  return { account, headers: user ? { Authorization: 'Bearer ' + user.token } : { 'x-login-code': account.loginCode } };
 }
 function sendReport(f, who, overrides = {}) {
   return request(f.staff + '/reports', { method: 'POST', headers: who.headers, body: { clientId: randomUUID(), kind: 'NOTE', payload: { message: 'Đã nhận ca' }, ...overrides } });
@@ -436,7 +438,7 @@ describe('Task 3 · API báo cáo và quyền ngày đua', () => {
     const f = await race(), timing = await actor(f, 'TIMING'), medical = await actor(f, 'MEDICAL'), water = await actor(f), manager = await actor(f, 'STAFF_MANAGER');
     await completedRace(f, new Date(Date.now() - DAY));
     for (const who of [timing, medical]) {
-      assert.equal((await request(f.staff + '/login', { method: 'POST', body: { loginCode: who.account.loginCode } })).status, 200);
+      assert.equal((await request(f.staff + '/login', { method: 'POST', body: { loginCode: who.account.loginCode } })).status, who.account.accountType === 'MEDICAL' ? 403 : 200);
       const session = await request(f.staff + '/session', { headers: who.headers });
       assert.equal(session.body.operational, false);
       assert.ok(session.body.raceOps, 'Session chưa có quyền ngày đua');

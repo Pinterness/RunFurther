@@ -1,7 +1,7 @@
 // Luật của một kết quả chạy (P25), dùng chung cho nhập từng người (saveResult) và nhập hàng loạt.
-// FINISHED: về đích, có chip time thật hoặc giờ súng. DNF/DNS không có giờ nào, không có hạng.
+// FINISHED: về đích, có chip time thật hoặc giờ súng. DNF/DNS/DQ không có giờ nào, không có hạng.
 // Kết quả cũ không có status: có chip time hoặc giờ súng đúng dạng thì coi là FINISHED.
-const RESULT_STATUSES = ['FINISHED', 'DNF', 'DNS'];
+const RESULT_STATUSES = ['FINISHED', 'DNF', 'DNS', 'DQ'];
 // Giờ:phút:giây, giờ tới 3 chữ số cho giải siêu dài. Bảng kết quả, chứng nhận và thành tích đều lọc theo dạng này.
 const RESULT_TIME = '^\\d{1,3}:[0-5]\\d:[0-5]\\d$';
 const TIME = new RegExp(RESULT_TIME);
@@ -16,7 +16,7 @@ const blank = value => value === undefined || value === null || (typeof value ==
  */
 function parseFinishResult({ status, chipTime, gunTime } = {}) {
   const kind = blank(status) ? 'FINISHED' : typeof status === 'string' ? status.trim().toUpperCase() : null;
-  if (!RESULT_STATUSES.includes(kind)) return { error: 'Trạng thái phải là FINISHED, DNF hoặc DNS.' };
+  if (!RESULT_STATUSES.includes(kind)) return { error: 'Trạng thái phải là FINISHED, DNF, DNS hoặc DQ.' };
   if (kind !== 'FINISHED') {
     if (!blank(chipTime) || !blank(gunTime)) return { error: `Người ${kind} không có chip time hay gun time. Xóa giờ hoặc đổi trạng thái.` };
     return { value: { status: kind } };
@@ -31,7 +31,7 @@ function parseFinishResult({ status, chipTime, gunTime } = {}) {
 
 const validResultTime = value => typeof value === 'string' && TIME.test(value);
 function resultStatusOf(result) {
-  if (['DNF', 'DNS'].includes(result?.status)) return result.status;
+  if (['DNF', 'DNS', 'DQ'].includes(result?.status)) return result.status;
   return validResultTime(result?.chipTime) || validResultTime(result?.gunTime) ? 'FINISHED' : null;
 }
 function resultTime(result) {
@@ -39,7 +39,7 @@ function resultTime(result) {
   return validResultTime(result.chipTime) ? result.chipTime : result.gunTime;
 }
 function finishedResultFilter() {
-  return { 'finishResult.status': { $nin: ['DNF', 'DNS'] }, $or: [
+  return { 'finishResult.status': { $nin: ['DNF', 'DNS', 'DQ'] }, $or: [
     { 'finishResult.chipTime': { $regex: RESULT_TIME } }, { 'finishResult.gunTime': { $regex: RESULT_TIME } },
   ] };
 }

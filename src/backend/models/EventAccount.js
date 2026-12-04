@@ -9,6 +9,7 @@ const assignmentSchema = new mongoose.Schema(
     },
     locationName: { type: String, trim: true, maxlength: 150 },
     km: { type: Number, min: 0, validate: Number.isFinite },
+    tasks: { type: [String], default: undefined, validate: { validator: require('../../lib/staffTasks.cjs').validTasks, message: require('../../lib/staffTasks.cjs').TASKS_ERROR } },
   },
   { _id: false },
 );
@@ -50,6 +51,12 @@ const eventAccountSchema = new mongoose.Schema(
       maxlength: 50,
     },
     assignment: assignmentSchema,
+    assignmentSince: { type: Date },
+    checkpointHistory: { type: [new mongoose.Schema({
+      stationId: { type: mongoose.Schema.Types.ObjectId, ref: 'Station', required: true },
+      assignedAt: { type: Date, required: true },
+      endedAt: { type: Date, required: true },
+    }, { _id: false })], default: [] },
     status: {
       type: String,
       enum: ["ACTIVE", "INACTIVE"],

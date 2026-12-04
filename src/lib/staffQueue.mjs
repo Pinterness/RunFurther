@@ -1,13 +1,17 @@
 const UUID = /^[a-f\d]{8}-[a-f\d]{4}-[1-5][a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}$/i;
-const allowedPath = /^\/(reports(?:\/[a-f\d]{24}\/(?:ack|close|confirm-dnf))?|broadcasts(?:\/[a-f\d]{24}\/read)?|start|finish(?:\/[a-f\d]{24}\/(?:assign-bib|unassign-bib|undo))?)$/;
+const allowedPath = /^\/(reports(?:\/[a-f\d]{24}\/(?:ack|close|confirm-dnf))?|broadcasts(?:\/[a-f\d]{24}\/read)?|start|finish(?:\/[a-f\d]{24}\/(?:assign-bib|unassign-bib|undo))?|checkpoint\/(?:passes|[a-f\d]{24}\/dq)|medical\/(?:cases(?:\/[a-f\d]{24}\/close)?|ambulance))$/;
+const isMedical = path => path.startsWith('/medical/');
+const isMedicalReport = row => row.path === '/reports' && (row.body.payload?.needsMedical === true || row.body.payload?.incidentType === 'MEDICAL');
 
 function conflictsWith(earlier, row) {
+  if (isMedical(earlier.path) && isMedical(row.path)) return row.body.alertClientId === earlier.clientId || earlier.path === row.path && row.path.endsWith('/close');
   if (row.path === '/reports') return false;
   const finishId = path => /^\/finish\/([a-f\d]{24})\//.exec(path)?.[1];
   const target = finishId(row.path), previous = finishId(earlier.path);
   if (target && (target === previous || target === earlier.body.expectedFinishLogId)) return true;
   if (row.body.expectedFinishLogId && (row.body.expectedFinishLogId === previous || row.body.expectedFinishLogId === earlier.body.expectedFinishLogId)) return true;
   const bib = body => typeof body.bibNumber === 'string' ? body.bibNumber.trim().toUpperCase() : null;
+  if (earlier.path === '/checkpoint/passes' && row.path === earlier.path) return earlier.body.stationId === row.body.stationId && bib(row.body) && bib(row.body) === bib(earlier.body);
   return earlier.path.startsWith('/finish') && row.path.startsWith('/finish') &&
     (earlier.body.overwrite || row.body.overwrite) && bib(row.body) && bib(row.body) === bib(earlier.body);
 }
@@ -33,7 +37,8 @@ export function createStaffQueue({ storage, eventId, accountId, request, now = D
   async function enqueue(path, body, { clientId = globalThis.crypto.randomUUID(), clockOffsetMs = 0 } = {}) {
     if (stopped) throw Error('Phiên trực đã kết thúc. Vui lòng đăng nhập lại.');
     if (!UUID.test(clientId) || !allowedPath.test(path)) throw Error('Lệnh ngày đua không hợp lệ.');
-    if (path === '/reports') body = { ...body, occurredAt: body.occurredAt ?? new Date(now() + clockOffsetMs).toISOString() };
+    if (path === '/reports' || isMedical(path)) body = { ...body, occurredAt: body.occurredAt ?? new Date(now() + clockOffsetMs).toISOString() };
+    if (path === '/checkpoint/passes') body = { ...body, passedAt: body.passedAt ?? new Date(now() + clockOffsetMs).toISOString() };
     const row = { version: 1, eventId, accountId, clientId: clientId.toLowerCase(), method: 'POST', path,
       body: JSON.parse(JSON.stringify({ ...body, clientId: clientId.toLowerCase() })), queuedAt: new Date(now()).toISOString(),
       clockOffsetMs, attempts: 0, nextAttemptAt: null, state: 'pending' };
@@ -61,14 +66,22 @@ export function createStaffQueue({ storage, eventId, accountId, request, now = D
         const wait = error.status === 429 ? (error.retryAfterMs ?? 60000) : Math.min(60000, 1000 * 2 ** Math.min(row.attempts, 6));
         await mutate(rows => rows.map(item => item.clientId !== row.clientId ? item : { ...item, attempts: item.attempts + 1,
           state: blocked ? 'blocked' : 'pending', nextAttemptAt: blocked ? null : new Date(now() + wait).toISOString(),
-          error: { status: error.status, code: error.code, message: error.message, details: error.details } }));
+          error: isMedical(row.path) || isMedicalReport(row) ? { status: error.status, code: error.code, message: 'Lệnh y tế chưa gửi được. Kiểm tra quyền hoặc trạng thái ca.' }
+            : { status: error.status, code: error.code, message: error.message, details: error.details } }));
         if (blocked) continue;
         return;
       }
       // Đọc lại trước khi xóa để không làm mất lệnh tab khác vừa ghi trong lúc chờ API.
       inFlight = null;
       await mutate(rows => rows.filter(item => item.clientId !== row.clientId));
-      onSent(result, row);
+      if (isMedicalReport(row)) {
+        const report = { kind: row.body.kind, occurredAt: result.report?.occurredAt || row.body.occurredAt,
+          payload: { incidentType: row.body.payload.incidentType || 'MEDICAL', location: row.body.payload.location || '' } };
+        onSent({ report }, { path: row.path, clientId: row.clientId, accountId: row.accountId, body: report });
+        continue;
+      }
+      // Không để ghi chú tiếp tục tồn tại trong lastSent dùng chung sau khi đã xóa khỏi localStorage.
+      onSent(isMedical(row.path) ? { receipt: result.receipt } : result, isMedical(row.path) ? { path: row.path, clientId: row.clientId, accountId: row.accountId } : row);
     }
   }
   function drain() {
