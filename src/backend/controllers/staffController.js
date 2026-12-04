@@ -16,7 +16,7 @@ async function staffLogin(req, res, next) {
     assert(typeof loginCode === 'string' && loginCode.trim(), 400, 'Staff PIN is required.');
     const account = await EventAccount.findOne({ eventId: req.params.eventId, loginCode: loginCode.trim().toUpperCase(), status: 'ACTIVE' }).populate('eventId', 'name');
     assert(account?.eventId, 401, 'Invalid staff PIN.');
-    assert(account.accountType !== 'EVENT_ADMIN', 403, 'Quản lý sự kiện phải đăng nhập bằng tài khoản cá nhân.');
+    assert(!['EVENT_ADMIN', 'MEDICAL'].includes(account.accountType), 403, 'Chủ giải và Y tế phải đăng nhập bằng tài khoản cá nhân.');
     if (account.userId) assert(await require('../models/User').exists({ _id: account.userId, status: 'ACTIVE', systemRole: { $ne: 'SUPER_ADMIN' } }), 401, 'Tài khoản nhân sự không còn hoạt động.');
     const event = await Event.findOne({ _id: req.params.eventId, ...availableEvent }).select('status completedAt').lean();
     const capabilities = raceOpsCapabilities(event, account.accountType);
@@ -157,14 +157,14 @@ async function listMyVolunteerApplications(req, res, next) {
       assignment: account?.assignment || null,
       accessStatus: account?.status || null,
       // Read the current credential, never the obsolete copy saved when approving.
-      loginCode: application.status === 'APPROVED' && account?.status === 'ACTIVE' && operatingStatuses.includes(application.eventId?.status) && String(account.eventId) === String(application.eventId?._id)
+      loginCode: application.status === 'APPROVED' && account?.accountType !== 'MEDICAL' && account?.status === 'ACTIVE' && operatingStatuses.includes(application.eventId?.status) && String(account.eventId) === String(application.eventId?._id)
         && !['HIDDEN', 'SUSPENDED'].includes(application.eventId?.moderation?.state) ? account.loginCode : null,
     })), total, page, totalPages: Math.max(1, Math.ceil(total / limit)) });
   } catch (error) { next(error); }
 }
 async function reviewVolunteerApplication(req, res, next) {
   try {
-    const { status, assignedRole, reviewNote = '', locationName = '', stationId } = req.body;
+    const { status, assignedRole, reviewNote = '', locationName = '', stationId, tasks } = req.body;
     assert(['APPROVED', 'REJECTED'].includes(status), 400, 'Invalid review status.');
     assert(typeof reviewNote === 'string' && reviewNote.length <= 300, 400, 'Review note must be at most 300 characters.');
     assert(typeof locationName === 'string' && locationName.length <= 150, 400, 'Vị trí tối đa 150 ký tự.');
@@ -177,7 +177,8 @@ async function reviewVolunteerApplication(req, res, next) {
       if (application.status !== 'PENDING') {
         assert(application.status === status, 409, 'Application already reviewed.');
         const account = application.eventAccountId && await EventAccount.findOne({ _id: application.eventAccountId, eventId: req.params.eventId, status: 'ACTIVE' }).session(session);
-        return { application: { ...application.toObject(), loginCode: account?.loginCode || null }, loginCode: account?.loginCode || null };
+        const code = account?.accountType === 'MEDICAL' ? null : account?.loginCode || null;
+        return { application: { ...application.toObject(), loginCode: code }, loginCode: code };
       }
       assert(status !== 'REJECTED' || reviewNote.trim(), 400, 'Nhập lý do từ chối.');
       if (status === 'APPROVED' && application.userId) {
@@ -192,13 +193,14 @@ async function reviewVolunteerApplication(req, res, next) {
       if (status === 'APPROVED') {
         const role = assignedRole || application.desiredRole;
         assert(roles.includes(role), 400, 'Volunteer applications cannot grant administrative roles.');
-        const assignment = await stationAssignment({ eventId: req.params.eventId, accountType: role, stationId, locationName }, session);
+        assert(role !== 'MEDICAL' || application.userId, 400, 'Y tế cần tài khoản thật. Ứng viên phải gửi đơn khi đã đăng nhập.');
+        const assignment = await stationAssignment({ eventId: req.params.eventId, accountType: role, stationId, locationName, tasks }, session);
         let pin;
         do { pin = crypto.randomBytes(8).toString('hex').toUpperCase(); }
         while (await EventAccount.exists({ eventId: req.params.eventId, loginCode: pin }).session(session));
         const [account] = await EventAccount.create([{ eventId: req.params.eventId, userId: application.userId, employeeName: application.applicant.fullName, accountType: role, assignment, loginCode: pin, createdBy: reviewer }], { session });
         application.assignedRole = role;
-        application.loginCode = pin;
+        application.loginCode = role === 'MEDICAL' ? undefined : pin;
         application.eventAccountId = account._id;
       }
       await application.save({ session });

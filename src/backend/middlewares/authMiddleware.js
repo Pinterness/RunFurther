@@ -114,7 +114,7 @@ async function verifyStaffLoginCode(req, res, next) {
       return res.status(401).json({ message: 'Invalid or inactive staff login code.' });
     }
 
-    if (account.accountType === 'EVENT_ADMIN') return res.status(403).json({ message: 'Quản lý sự kiện phải đăng nhập bằng tài khoản cá nhân.' });
+    if (['EVENT_ADMIN', 'MEDICAL'].includes(account.accountType)) return res.status(403).json({ message: 'Chủ giải và Y tế phải đăng nhập bằng tài khoản cá nhân.' });
     if (account.userId && !await User.exists({ _id: account.userId, status: 'ACTIVE', systemRole: { $ne: 'SUPER_ADMIN' } })) return res.status(401).json({ message: 'Tài khoản không được phép vận hành giải.' });
     if (!await Event.exists({ _id: eventId, ...require('../services/eventPolicy').availableEvent })) return res.status(409).json({ message: 'Sự kiện đã bị ẩn hoặc tạm ngừng.' });
 
