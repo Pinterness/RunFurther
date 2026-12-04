@@ -24,6 +24,23 @@ function hangDoi(request, extra = {}) {
   return queue.createStaffQueue({ storage: kho(), eventId, accountId, request, now: () => 1800000000000, ...extra });
 }
 
+test('V4 · checkpoint bị chặn giữ lượt cùng trạm và BIB, vẫn gửi BIB khác hoặc trạm khác', async () => {
+  const calls = [];
+  const q = hangDoi(async (path, options) => {
+    const body = JSON.parse(options.body); calls.push(body);
+    if (calls.length === 1) throw Object.assign(Error('Cần xử lý'), { status: 409 });
+    return { pass: {} };
+  });
+  const first = await q.enqueue('/checkpoint/passes', { stationId: 'b'.repeat(24), bibNumber: '21k-0001' });
+  const waiting = await q.enqueue('/checkpoint/passes', { stationId: 'b'.repeat(24), bibNumber: ' 21K-0001 ' });
+  await q.enqueue('/checkpoint/passes', { stationId: 'b'.repeat(24), bibNumber: '21K-0002' });
+  await q.enqueue('/checkpoint/passes', { stationId: 'c'.repeat(24), bibNumber: '21K-0001' });
+  await q.drain();
+  assert.deepEqual(q.items().map(row => row.clientId), [first.clientId, waiting.clientId], 'Lượt cùng trạm × BIB phải chờ mục bị chặn');
+  assert.equal(calls.length, 3); assert.equal(q.items()[0].state, 'blocked');
+  await q.discard(first.clientId); await q.drain(); assert.equal(q.items().length, 0);
+});
+
 test('Task 7 · mất phản hồi vẫn giữ UUID và giờ lúc bấm, chỉ xóa sau khi gửi thành công', async () => {
   const calls = []; let lost = true;
   const q = hangDoi(async (path, options) => { calls.push([path, JSON.parse(options.body)]); if (lost) throw new TypeError('Mất phản hồi'); return { report: { _id: 'đã-lưu' } }; });
@@ -120,7 +137,7 @@ test('Task 9 · đọc hết cursor rồi ghép theo id, nhận cả đã nhận
 test('Task 9 · số ước tính giữ đúng stats, DNF chờ không bị trừ thêm', () => {
   assert.equal(typeof ops.opsTotals, 'function', 'Chưa có số liệu Phòng điều hành theo hợp đồng stats');
   assert.deepEqual(ops.opsTotals({ categories: [{ started: 100, finished: 40, dnf: 2, dnfPending: 3, onCourse: 58 }, { started: 20, finished: 5, dnf: 1, dnfPending: 1, onCourse: 14 }], unassignedFinishCount: 4 }),
-    { started: 120, finished: 45, dnf: 3, dnfPending: 4, onCourse: 72, unassignedFinishCount: 4 });
+    { started: 120, finished: 45, dnf: 3, dq: 0, dnfPending: 4, onCourse: 72, unassignedFinishCount: 4 });
 });
 
 test('Task 9 · chỉ báo âm thanh cho báo khẩn mới chưa nhận, không báo lại khi đóng', () => {

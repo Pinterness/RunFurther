@@ -84,8 +84,18 @@ async function main() {
     navState.role = 'TIMING'; await nav.goto(WEB + '/events/p30-ui/staff');
     // Task 8 đã có màn Tính giờ nên vai trò TIMING vào "Phân công của tôi" là chuyển thẳng tới màn trạm.
     await expect(nav).toHaveURL(/\/staff\/timing$/);
-    navState.role = 'MEDICAL'; await nav.goto(WEB + '/events/p30-ui/staff');
-    await expect(nav.getByRole('heading', { name: 'Phân công của tôi', exact: true })).toBeVisible();
+    // Phần B đã có màn Y tế riêng và yêu cầu tài khoản cá nhân, nên kỳ vọng cũ ở trang phân công không còn đúng.
+    navState.role = 'MEDICAL';
+    await nav.evaluate(() => { sessionStorage.removeItem('rf_staff'); localStorage.setItem('rf_token', 'fixture-medic-token'); });
+    await nav.route('**/api/staff/events/*/medical/**', route => {
+      const part = new URL(route.request().url()).pathname.split('/medical/')[1];
+      const data = { cases: { cases: [], hasMore: false }, stats: { stats: [] }, retention: { days: 90 } };
+      return route.fulfill({ json: data[part] || {}, status: data[part] ? 200 : 404 });
+    });
+    await nav.route('**/api/staff/events/*/health-alerts*', route => route.fulfill({ json: { reports: [], hasMore: false } }));
+    await nav.goto(WEB + '/events/p30-ui/staff');
+    await expect(nav).toHaveURL(/\/staff\/medical$/);
+    await expect(nav.getByRole('form', { name: 'Mở ca y tế', exact: true })).toBeVisible();
     await expect(nav.getByRole('link', { name: 'Phòng điều hành', exact: true })).toHaveCount(0);
     await nav.evaluate(() => localStorage.setItem('rf_token', 'fixture-owner-token'));
     await nav.goto(WEB + '/organizer/events/' + ids.event);
