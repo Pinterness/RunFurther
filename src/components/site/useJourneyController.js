@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useRef } from 'react';
+import { getReducedMotionPreference, MOTION_CHANGE_EVENT, MOTION_PREFERENCE } from '../../lib/sitePreferences';
 
 const stops = [0, .25, .47, .71, 1];
 const chapterAt = value => {
@@ -22,7 +23,7 @@ export default function useJourneyController({ root, canvasHost, simple, failed,
       const run = ++generation;
       cleanup(); cleanup = () => {}; controller.current = null;
       node.dataset.enhanced = 'false'; setEnhanced(false); setActivity('idle');
-      if (media.matches || simple || failed) return;
+      if (media.matches || getReducedMotionPreference() || simple || failed) return;
       try {
         const [{ createRaceWorld }, { gsap }, { ScrollTrigger }] = await Promise.all([
           import('./createRaceWorld'), import('gsap'), import('gsap/ScrollTrigger'),
@@ -154,7 +155,7 @@ export default function useJourneyController({ root, canvasHost, simple, failed,
           if (!alive) return;
           const headerHeight = header?.getBoundingClientRect().height || 0;
           const dimensions = [stage.clientWidth, innerHeight, headerHeight].join(':');
-          if (dimensions === lastSize) return;
+          if (dimensions === lastSize) { world.resize(); return; }
           lastSize = dimensions; node.style.setProperty('--scene-header', headerHeight + 'px');
           if (!resizeFrame) resizeFrame = requestAnimationFrame(() => {
             resizeFrame = 0; if (alive) { trigger?.refresh(); world.resize(); }
@@ -202,7 +203,7 @@ export default function useJourneyController({ root, canvasHost, simple, failed,
           if (!visible) { cancelAnimationFrame(frame); frame = 0; lastTime = 0; } else wake();
         });
         observer.observe(node);
-        resize = new ResizeObserver(size); resize.observe(stage); if (header) resize.observe(header);
+        resize = new ResizeObserver(size); resize.observe(stage); resize.observe(canvasHost.current); if (header) resize.observe(header);
         document.addEventListener('visibilitychange', visibility);
         window.addEventListener('wheel', wheel, { passive: false }); window.addEventListener('keydown', keydown);
         stage.addEventListener('touchstart', touchBegin, { passive: true });
@@ -212,8 +213,16 @@ export default function useJourneyController({ root, canvasHost, simple, failed,
         if (!disposed && run === generation) { cleanup(); cleanup = () => {}; setFailed(true); }
       }
     }
+    const storage = event => { if (event.key === MOTION_PREFERENCE || event.key === null) setup(); };
     setup(); media.addEventListener('change', setup);
-    return () => { disposed = true; ++generation; cleanup(); controller.current = null; media.removeEventListener('change', setup); };
+    window.addEventListener(MOTION_CHANGE_EVENT, setup);
+    window.addEventListener('storage', storage);
+    return () => {
+      disposed = true; ++generation; cleanup(); controller.current = null;
+      media.removeEventListener('change', setup);
+      window.removeEventListener(MOTION_CHANGE_EVENT, setup);
+      window.removeEventListener('storage', storage);
+    };
   }, [simple, failed, root, canvasHost, setFailed, setEnhanced, setChapter, setActivity]);
   return controller;
 }

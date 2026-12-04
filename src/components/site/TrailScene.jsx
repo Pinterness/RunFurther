@@ -6,17 +6,17 @@ import useJourneyController from './useJourneyController';
 import './trail-scene.css';
 
 const checkpoints = [
-  { name: 'Xuất phát', eyebrow: 'VẠCH XUẤT PHÁT / 01', title: 'Bước ra ngoài.', accent: 'Chạy xa hơn.', body: 'Bạn đang đứng ở vạch xuất phát. Cuộn một lần để bắt đầu chạy đến trạm tiếp theo.', href: '/events', action: 'Tìm giải chạy',
+  { name: 'Xuất phát', title: 'Bước ra ngoài.', accent: 'Chạy xa hơn.', body: 'Tìm giải chạy, chọn cự ly và bắt đầu từ vạch xuất phát của bạn.', href: '/events', action: 'Tìm giải chạy',
     stillBody: 'Tìm giải chạy hợp với bạn, chọn cự ly và đăng ký trong vài phút.', alt: 'Vạch xuất phát trên đường chạy giữa rừng thông' },
-  { name: 'Trạm nước', eyebrow: 'TRẠM 02 / TIẾP THÊM NĂNG LƯỢNG', title: 'Nghỉ một nhịp.', accent: 'Đi thêm một chặng.', body: 'Một ngụm nước, một hơi thở sâu. Khám phá lịch giải trong khi chuẩn bị cho chặng đường tiếp theo.', href: '#events-heading', action: 'Khám phá các giải',
+  { name: 'Trạm nước', title: 'Nghỉ một nhịp.', accent: 'Đi thêm một chặng.', body: 'Một ngụm nước, một hơi thở sâu. Khám phá lịch giải trong khi chuẩn bị cho chặng đường tiếp theo.', href: '#events-heading', action: 'Khám phá các giải',
     alt: 'Người chạy dừng ở trạm nước cột mốc 5 km' },
-  { name: 'Cung đường', eyebrow: 'TRẠM 03 / CHỌN THỬ THÁCH', title: 'Mỗi người một nhịp.', accent: 'Mỗi bước một hành trình.', body: 'Nhìn lại cung đường từ trên cao. Chọn 5, 10, 21 hay 42 km phù hợp với nhịp chạy của bạn.', href: '#your-distance', action: 'Chọn cự ly của bạn',
+  { name: 'Cung đường', title: 'Mỗi người một nhịp.', accent: 'Mỗi bước một hành trình.', body: 'Nhìn lại cung đường từ trên cao. Chọn 5, 10, 21 hay 42 km phù hợp với nhịp chạy của bạn.', href: '#your-distance', action: 'Chọn cự ly của bạn',
     // Ở chế độ tĩnh, phần "Chọn cự ly" nằm ngay dưới đã dùng câu "Mỗi người một nhịp…", nên trạm này đổi câu để không lặp.
     stillTitle: 'Nhìn cung đường từ trên cao.', stillAccent: 'Rồi chọn cự ly của bạn.',
     stillBody: '5 km cho lần đầu, 10 hay 21 km khi đã quen nhịp, 42 km cho thử thách lớn nhất.', alt: 'Cung đường chạy nhìn từ trên cao với cột mốc 21 km' },
-  { name: 'Race kit', eyebrow: 'TRẠM 04 / SẴN SÀNG LÊN ĐƯỜNG', title: 'Nhận hành trang.', accent: 'Mang theo háo hức.', body: 'Nhận race kit và tiếp tục đến vạch đích. Tìm hiểu các bước đăng ký, nhận vé và check-in ngay tại đây.', href: '#how-it-works', action: 'Cách tham gia giải',
+  { name: 'Race kit', title: 'Nhận hành trang.', accent: 'Mang theo háo hức.', body: 'Nhận race kit và tiếp tục đến vạch đích. Tìm hiểu các bước đăng ký, nhận vé và check-in ngay tại đây.', href: '#how-it-works', action: 'Cách tham gia giải',
     alt: 'Người chạy nhận race kit bên đường' },
-  { name: 'Về đích', eyebrow: 'VỀ ĐÍCH / 05', title: 'Một tấm huy chương.', accent: 'Một khởi đầu mới.', body: 'Bạn đã hoàn thành hành trình. Giờ là lúc chọn một đường chạy thật và viết câu chuyện của riêng mình.', href: '/register', action: 'Bắt đầu hành trình',
+  { name: 'Về đích', title: 'Một tấm huy chương.', accent: 'Một khởi đầu mới.', body: 'Bạn đã hoàn thành hành trình. Giờ là lúc chọn một đường chạy thật và viết câu chuyện của riêng mình.', href: '/register', action: 'Bắt đầu hành trình',
     alt: 'Người chạy giơ tay qua vạch đích' },
 ];
 // Ảnh tĩnh của từng trạm, chụp từ chính cảnh 3D (scripts/captureJourneyStills.js). Dùng khi không có cảnh 3D: chế độ
@@ -24,13 +24,20 @@ const checkpoints = [
 const still = (index, mobile) => '/assets/landing/journey-0' + (index + 1) + (mobile ? '-mobile' : '') + '.webp';
 const panelNames = { distance: 'Chọn cự ly', events: 'Lịch giải', guide: 'Cách tham gia', faq: 'Hỏi đáp' };
 const hashes = { '#your-distance': 'distance', '#events-heading': 'events', '#how-it-works': 'guide', '#questions': 'faq' };
-const activityLabels = { idle: 'Cuộn một lần để đến trạm tiếp theo', running: 'Đang chạy đến trạm tiếp theo…', drinking: 'Tiếp nước trước chặng mới…', 'receiving-kit': 'Nhận race kit…', medal: 'Nhận huy chương về đích…' };
+const activityLabels = { idle: '', running: 'Đang chạy đến trạm tiếp theo…', drinking: 'Tiếp nước trước chặng mới…', 'receiving-kit': 'Nhận race kit…', medal: 'Nhận huy chương về đích…' };
 
 export default function TrailScene({ panels = {} }) {
   const root = useRef(null), canvasHost = useRef(null), dialog = useRef(null), returnFocus = useRef(null);
   const [enhanced, setEnhanced] = useState(false), [chapter, setChapter] = useState(0);
   const [simple, setSimple] = useState(false), [failed, setFailed] = useState(false);
   const [activity, setActivity] = useState('idle'), [panel, setPanel] = useState(null);
+  const motionButton = useRef(null), restoreMotionFocus = useRef(false);
+  useEffect(() => {
+    if (restoreMotionFocus.current && motionButton.current && enhanced !== simple) {
+      motionButton.current.focus({ preventScroll: true });
+      restoreMotionFocus.current = false;
+    }
+  }, [enhanced, simple]);
   const controller = useJourneyController({ root, canvasHost, simple, failed, panel, setFailed, setEnhanced, setChapter, setActivity });
   const busy = activity !== 'idle';
   const Panel = enhanced ? 'dialog' : 'div';
@@ -77,6 +84,7 @@ export default function TrailScene({ panels = {} }) {
     else root.current.querySelectorAll('.immersive-chapter')[index].scrollIntoView({ behavior: 'instant', block: 'start' });
   }
   function toggleSimple() {
+    restoreMotionFocus.current = true;
     setPanel(null); root.current.scrollIntoView({ behavior: 'instant', block: 'start' }); setSimple(value => !value);
   }
   function anchors(event) {
@@ -87,30 +95,50 @@ export default function TrailScene({ panels = {} }) {
 
   return <section ref={root} className="landing-hero immersive-journey" data-enhanced={enhanced} data-chapter={chapter} data-activity={activity} data-panel-open={Boolean(panel)} aria-label="Hành trình RunFurther" onClickCapture={anchors}>
     <div className="immersive-stage">
-      <div className="immersive-canvas" ref={canvasHost} aria-hidden="true" />
-      <div className="immersive-vignette" aria-hidden="true" />
-      <div className="hero-scroll-mist" aria-hidden="true" />
-      <div className="immersive-topline" aria-hidden="true"><span>RUNFURTHER — YOUR NEXT CHAPTER</span><span>CHẠY THEO NHỊP CỦA BẠN.</span></div>
-      <div className="immersive-library" inert={enhanced && Boolean(panel)} aria-label="Khám phá RunFurther">{Object.entries(panelNames).map(([key,label]) => <button type="button" key={key} className="immersive-panel-trigger" data-panel={key} onClick={() => openPanel(key)}>{label}</button>)}</div>
-      {checkpoints.map((item, i) => <div key={i} className={'immersive-chapter immersive-chapter-' + i} inert={enhanced && (chapter !== i || Boolean(panel))} aria-hidden={enhanced && (chapter !== i || Boolean(panel)) ? true : undefined}>
-        {!enhanced && <picture className="immersive-chapter-photo">
-          {i === 0 && <source media="(max-width: 700px)" srcSet={still(i, true)} />}
-          <img src={still(i)} alt={item.alt} width="1600" height="900" loading={i === 0 ? 'eager' : 'lazy'} fetchPriority={i === 0 ? 'high' : undefined} />
-        </picture>}
-        <div className="immersive-copy">
-          <p className="hero-eyebrow"><span />{item.eyebrow}</p>
-          {i === 0 ? <h1 id="hero-heading">{item.title}<br /><span>{item.accent}</span></h1> : <h2>{(!enhanced && item.stillTitle) || item.title}<br /><em>{(!enhanced && item.stillAccent) || item.accent}</em></h2>}
-          <p className="immersive-description">{(!enhanced && item.stillBody) || item.body}</p>
-          <div className="hero-actions"><Link className="action-primary" href={item.href}>{item.action}<ArrowUpRight size={18} aria-hidden="true" /></Link>{i === 0 && <a className="hero-secondary" href="#your-distance">Chọn cự ly</a>}{i === 4 && <a className="hero-secondary" href="#questions">Giải đáp trước khi đăng ký</a>}</div>
-          {i === 2 && <p className="immersive-disclaimer">Sa bàn minh họa. Lộ trình chính thức tại trang của từng giải.</p>}
-          {i === 3 && <p className="immersive-disclaimer">Race kit minh họa. Vật phẩm thực tế tùy theo ban tổ chức.</p>}
-        </div>
-        <span className="immersive-chapter-number" aria-hidden="true">{String(i + 1).padStart(2,'0')}</span>
-      </div>)}
+      <div className="immersive-visual">
+        <div className="immersive-canvas" ref={canvasHost} aria-hidden="true" />
+        {checkpoints.map((item, i) => <div key={i} className={'immersive-chapter immersive-chapter-' + i}
+          data-current={chapter === i ? 'true' : undefined}
+          inert={enhanced && (chapter !== i || Boolean(panel))}
+          aria-hidden={enhanced && (chapter !== i || Boolean(panel)) ? true : undefined}>
+          {!enhanced && <picture className="immersive-chapter-photo">
+            {i === 0 && <source media="(max-width: 760px)" srcSet={still(i, true)} />}
+            <img src={still(i)} alt={item.alt} width="1600" height="900" loading={i === 0 ? 'eager' : 'lazy'} fetchPriority={i === 0 ? 'high' : undefined} />
+          </picture>}
+          <div className="immersive-copy">
+            <p className="immersive-station">{item.name}</p>
+            {i === 0 ? <h1 id="hero-heading">{item.title} <span>{item.accent}</span></h1>
+              : <h2>{(!enhanced && item.stillTitle) || item.title} <span>{(!enhanced && item.stillAccent) || item.accent}</span></h2>}
+            <p className="immersive-description">{(!enhanced && item.stillBody) || item.body}</p>
+            <div className="hero-actions">
+              <Link className="action-primary" href={item.href}>{item.action}<ArrowUpRight size={18} aria-hidden="true" /></Link>
+              {!enhanced && !failed && simple && i === 0 && <button ref={motionButton} type="button" className="immersive-motion-toggle" onClick={toggleSimple}>Bật lại 3D</button>}
+              {i === 4 && <a className="hero-secondary" href="#questions">Hỏi đáp</a>}
+            </div>
+            {i === 2 && <p className="immersive-disclaimer">Sa bàn minh họa. Lộ trình chính thức tại trang của từng giải.</p>}
+            {i === 3 && <p className="immersive-disclaimer">Race kit minh họa. Vật phẩm thực tế tùy theo ban tổ chức.</p>}
+          </div>
+        </div>)}
+      </div>
       <div className="immersive-controls" inert={enhanced && Boolean(panel)}>
-        <nav aria-label="Các trạm hành trình">{checkpoints.map((item,i) => <button key={i} type="button" aria-label={'Trạm ' + (i + 1) + ': ' + item.name} aria-current={enhanced && chapter === i ? 'step' : undefined} disabled={enhanced && busy} onClick={() => go(i)}><span>{String(i + 1).padStart(2,'0')}</span><span>{item.name}</span></button>)}</nav>
-        <div className="immersive-step-controls"><button className="immersive-step-previous" type="button" disabled={!enhanced || busy || chapter === 0} aria-label="Trạm trước" onClick={() => controller.current?.previous()}><ArrowLeft size={18} aria-hidden="true" /></button><p role="status" aria-live="polite">{activityLabels[activity]}</p><button className="immersive-step-next" type="button" disabled={!enhanced || busy || chapter === 4} aria-label="Trạm tiếp theo" onClick={() => controller.current?.next()}><ArrowRight size={18} aria-hidden="true" /></button></div>
-        <div className="immersive-controls-actions">{!failed && <button type="button" className="immersive-motion-toggle" aria-pressed={simple} onClick={toggleSimple}>{simple ? 'Bật trải nghiệm 3D' : 'Xem ít chuyển động'}</button>}</div>
+        <div className="immersive-timeline">
+          <nav aria-label="Các trạm hành trình">{checkpoints.map((item,i) => <button key={i} type="button"
+            aria-label={'Trạm ' + (i + 1) + ': ' + item.name} aria-current={enhanced && chapter === i ? 'step' : undefined}
+            disabled={enhanced && busy} onClick={() => go(i)}>
+            <span>{String(i + 1).padStart(2,'0')}</span><span>{item.name}</span>
+          </button>)}</nav>
+          <div className="immersive-step-controls">
+            <span className="immersive-scroll-hint" aria-hidden="true">{busy ? "Đang chuyển trạm…" : "Cuộn để chuyển trạm"}</span>
+            <button className="immersive-step-previous" type="button" disabled={!enhanced || busy || chapter === 0} aria-label="Trạm trước" onClick={() => controller.current?.previous()}><ArrowLeft size={18} aria-hidden="true" /></button>
+            <button className="immersive-step-next" type="button" disabled={!enhanced || busy || chapter === 4} aria-label="Trạm tiếp theo" onClick={() => controller.current?.next()}><ArrowRight size={18} aria-hidden="true" /></button>
+          </div>
+        </div>
+        <div className="immersive-utilities">
+          <div className="immersive-library" aria-label="Khám phá RunFurther">{Object.entries(panelNames).map(([key,label]) =>
+            <button type="button" key={key} className="immersive-panel-trigger" data-panel={key} onClick={() => openPanel(key)}>{label}</button>)}</div>
+          <div className="immersive-controls-actions">{enhanced && <button type="button" ref={motionButton} className="immersive-motion-toggle" onClick={toggleSimple}>Xem ảnh tĩnh</button>}</div>
+        </div>
+        <p className="sr-only" role="status">{busy ? activityLabels[activity] : 'Trạm ' + (chapter + 1) + ': ' + checkpoints[chapter].name}</p>
         <span className="immersive-progress" aria-hidden="true" />
       </div>
       <Panel className="immersive-panel-dialog" ref={dialog} role={enhanced && panel ? 'dialog' : undefined} aria-modal={enhanced && panel ? true : undefined} aria-labelledby={enhanced && panel ? 'immersive-panel-title' : undefined} tabIndex={enhanced && panel ? -1 : undefined} data-open={panel || ''}

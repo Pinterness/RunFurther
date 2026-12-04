@@ -3,6 +3,7 @@
 // trả (chưa bật hồ sơ, bị khóa, hết 20 bài hôm nay); đăng hỏng thì giữ nguyên chữ đang viết.
 import { useRef, useState } from 'react';
 import Link from 'next/link';
+import { ImagePlus } from 'lucide-react';
 import { POST_MAX, createPost } from '../../../lib/postClient';
 import { errorText } from './CommentSection';
 import ContentImageField from '../ContentImageField';
@@ -33,7 +34,10 @@ export default function PostComposer({ onPosted, onExpired, eventId, label = 'Vi
   return <form className="post-composer" onSubmit={submit}>
     <label htmlFor={'post-text-' + (eventId || 'feed')}>{label}</label>
     <textarea id={'post-text-' + (eventId || 'feed')} ref={inputRef} aria-describedby={'post-count-' + (eventId || 'feed')} rows={3} maxLength={POST_MAX} placeholder="Hôm nay bạn chạy thế nào? Rủ bạn chạy cùng, hỏi kinh nghiệm…" value={text} onChange={event => { setText(event.target.value); setError(null); }} />
-    <ContentImageField file={image} onChange={setImage} disabled={busy} />
+    <details className="post-attachment">
+      <summary><ImagePlus size={17} strokeWidth={1.7} aria-hidden="true" /> {image ? "Ảnh đã chọn" : "Đính kèm ảnh"}</summary>
+      <ContentImageField file={image} onChange={setImage} disabled={busy} />
+    </details>
     <div className="post-composer-bar">
       {/* Bộ đếm không đọc lên mỗi phím gõ; trình đọc màn hình đọc nó qua aria-describedby khi vào ô viết. */}
       <span id={'post-count-' + (eventId || 'feed')} className="post-count">{text.length}/{POST_MAX}</span>

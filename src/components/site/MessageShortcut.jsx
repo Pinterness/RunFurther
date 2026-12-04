@@ -51,7 +51,6 @@ export default function MessageShortcut({ insideInbox }) {
     aria-current={insideInbox ? 'page' : undefined}
     aria-label={unread ? `Tin nhắn, ${unread} cuộc chưa đọc` : 'Tin nhắn'}>
     <MessageCircle size={19} strokeWidth={1.6} aria-hidden="true" />
-    <span className="header-message-label">Tin nhắn</span>
     {unread > 0 && <span className="header-message-count" aria-hidden="true">{unread > 9 ? '9+' : unread}</span>}
   </Link>;
 }

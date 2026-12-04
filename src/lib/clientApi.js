@@ -11,6 +11,7 @@ export async function api(path, options = {}) {
   // 204 (ví dụ xóa hồ sơ cộng đồng) thành công nhưng không có nội dung để đọc.
   if (response.status === 204) return null;
   const data = await readApiJson(response);
+  options.signal?.throwIfAborted?.();
   if (!response.ok) {
     // Chỉ xóa phiên khi token bị từ chối đúng là token đang lưu. Request cũ của tab khác (gửi bằng token trước lúc đổi mật
     // khẩu) về muộn thì không được xóa token mới mà tab này vừa nhận.

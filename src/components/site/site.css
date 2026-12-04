@@ -216,13 +216,3 @@ input::placeholder, textarea::placeholder { color: #69715f; }
   .account-trigger { gap: 4px; padding-inline: 4px; }
   .account-name { max-width: clamp(28px, calc(40vw - 100px), 88px); }
 }
-
-.header-message-label { display: none; }
-@media (min-width: 1100px) {
-  .header-messages {
-    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-    width: auto; padding-inline: 10px; border-radius: var(--radius-control);
-  }
-  .header-message-label { display: inline; white-space: nowrap; font-size: 13px; }
-  .header-message-count { position: static; }
-}
