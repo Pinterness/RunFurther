@@ -70,8 +70,8 @@ describe('Task 9 backend · Thống kê ngày đua', () => {
     assert.ok(Number.isFinite(Date.parse(response.body.asOf)));
     const row = response.body.categories[0];
     assert.deepEqual({ ...row, waves: undefined }, { categoryId: String(f.category._id), name: '21K', distance: 21, cutOffTimeMinutes: 240,
-      checkedIn: 8, started: 5, finished: 2, dnf: 1, dnfPending: 1, onCourse: 2, waves: undefined });
-    assert.deepEqual(row.waves.find(item => item.wave === 'B'), { wave: 'B', checkedIn: 6, started: 5, finished: 2, dnf: 1, dnfPending: 1, onCourse: 2 });
+      checkedIn: 8, started: 5, finished: 2, dnf: 1, dq: 0, dnfPending: 1, onCourse: 2, waves: undefined });
+    assert.deepEqual(row.waves.find(item => item.wave === 'B'), { wave: 'B', checkedIn: 6, started: 5, finished: 2, dnf: 1, dq: 0, dnfPending: 1, onCourse: 2 });
     assert.equal(row.waves.find(item => item.wave === 'C').started, 0); assert.equal(row.waves.find(item => item.wave === '').checkedIn, 1);
     for (const key of ['checkedIn', 'started', 'finished', 'dnf', 'dnfPending', 'onCourse']) assert.equal(row[key], row.waves.reduce((sum, wave) => sum + wave[key], 0), key);
   });

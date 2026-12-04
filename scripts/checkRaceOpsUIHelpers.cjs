@@ -9,6 +9,63 @@ function contrast(a, b) {
   const lum = hex => { const rgb = hex.match(/[a-f\d]{2}/ig).map(n => parseInt(n, 16) / 255).map(n => n <= .04045 ? n / 12.92 : ((n + .055) / 1.055) ** 2.4); return rgb[0] * .2126 + rgb[1] * .7152 + rgb[2] * .0722; };
   const x = lum(a), y = lum(b); return (Math.max(x, y) + .05) / (Math.min(x, y) + .05);
 }
+// Ma trận mức 1,0 của Machado, Oliveira & Fernandes (2009), áp dụng trên RGB tuyến tính.
+// Nguồn: https://colour.readthedocs.io/en/master/_modules/colour/blindness/machado2009.html
+const MACHADO = {
+  protanopia: [[.152286, 1.052583, -.204868], [.114503, .786281, .099216], [-.003882, -.048116, 1.051998]],
+  deuteranopia: [[.367322, .860646, -.227968], [.280085, .672501, .047413], [-.011820, .042940, .968881]],
+  tritanopia: [[1.255528, -.076749, -.178779], [-.078411, .930809, .147602], [.004733, .691367, .303900]],
+};
+function simulateMachado(hex, kind) {
+  assert.ok(MACHADO[kind], 'Dạng mô phỏng Machado không hợp lệ');
+  assert.match(hex, /^#[a-f\d]{6}$/i, 'Màu phải là mã hex sáu chữ số');
+  const rgb = hex.slice(1).match(/../g).map(n => parseInt(n, 16) / 255)
+    .map(n => n <= .04045 ? n / 12.92 : ((n + .055) / 1.055) ** 2.4);
+  return '#' + MACHADO[kind].map(row => {
+    const linear = Math.max(0, Math.min(1, row.reduce((sum, value, i) => sum + value * rgb[i], 0)));
+    const srgb = linear <= .0031308 ? 12.92 * linear : 1.055 * linear ** (1 / 2.4) - .055;
+    return Math.round(srgb * 255).toString(16).padStart(2, '0');
+  }).join('').toUpperCase();
+}
+function stationPalettes() {
+  const css = fs.readFileSync(path.join(__dirname, '../src/components/staff/StationShell.module.css'), 'utf8');
+  const roles = [...Object.keys(require('../src/lib/stationKinds.cjs').STATION_KINDS), 'EVENT_ADMIN'];
+  return [false, true].flatMap(night => roles.map(role => {
+    const tokens = {};
+    // Chỉ đọc các quy tắc token của chính shell, theo thứ tự cascade; không sao chép màu tối sang script.
+    for (const [, selector, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      const rule = selector.trim();
+      if (!/^\.shell(?:\[data-(?:night|station)=[\w]+\])*$/.test(rule)) continue;
+      const station = rule.match(/\[data-station=(\w+)\]/)?.[1], mode = rule.match(/\[data-night=(\w+)\]/)?.[1];
+      if ((station && station !== role) || (mode && mode !== String(night))) continue;
+      for (const [, name, value] of body.matchAll(/--([\w]+):\s*(#[a-f\d]{3,6})\b/ig)) {
+        tokens[name] = (value.length === 4 ? '#' + [...value.slice(1)].map(n => n + n).join('') : value).toUpperCase();
+      }
+    }
+    return { role, night, button: tokens.accent, foreground: tokens.accentText, background: tokens.bg, text: tokens.fg, muted: tokens.muted };
+  }));
+}
+function auditStationColors(palettes = stationPalettes()) {
+  const report = { contrast: [], simulations: [], pairs: [] };
+  assert.equal(palettes.length, 14, 'Cần đủ bảy bản sắc ở hai chế độ');
+  for (const palette of palettes) {
+    const { role, night, button, foreground, background, text, muted } = palette;
+    const row = { role, night, button: contrast(foreground, button), body: contrast(text, background), muted: contrast(muted, background) };
+    assert.ok(row.button >= 7 && row.body >= 4.5 && row.muted >= 4.5, `Tương phản ${role} · ${night ? 'tối' : 'sáng'}: ${JSON.stringify(row)}`);
+    report.contrast.push(row);
+    for (const kind of Object.keys(MACHADO)) report.simulations.push({ role, night, kind, original: button, simulated: simulateMachado(button, kind) });
+  }
+  for (const night of [false, true]) for (const kind of Object.keys(MACHADO)) {
+    for (const roles of [['MEDICAL', 'CHECKPOINT'], ['WATER_STATION', 'VOLUNTEER']]) {
+      const [first, second] = roles.map(role => report.simulations.find(row => row.role === role && row.night === night && row.kind === kind).simulated);
+      assert.notEqual(first, second, `${roles.join('–')} trùng màu sau Machado ${kind} · ${night ? 'tối' : 'sáng'}`);
+      const rgb = hex => hex.slice(1).match(/../g).map(n => parseInt(n, 16));
+      const a = rgb(first), b = rgb(second), distance = Math.hypot(...a.map((n, i) => n - b[i]));
+      report.pairs.push({ roles, night, kind, first, second, distance });
+    }
+  }
+  return report;
+}
 function checkContrast() {
   const { STATION_KINDS } = require('../src/lib/stationKinds.cjs');
   for (const [name, fg, bg, min] of [
@@ -29,7 +86,7 @@ async function fixture(page, initialRole = 'TIMING') {
   await page.addInitScript(({ eventId, accountId, role }) => {
     if (sessionStorage.getItem('rf_fixture_initialized')) return;
     sessionStorage.setItem('rf_fixture_initialized', '1');
-    if (role === 'EVENT_ADMIN') { sessionStorage.removeItem('rf_staff'); localStorage.setItem('rf_token', 'fixture-owner-token'); }
+    if (['EVENT_ADMIN', 'MEDICAL'].includes(role)) { sessionStorage.removeItem('rf_staff'); localStorage.setItem('rf_token', role === 'MEDICAL' ? 'fixture-medic-token' : 'fixture-owner-token'); }
     else sessionStorage.setItem('rf_staff', JSON.stringify({ eventId, id: accountId, loginCode: 'FIXTURE' }));
   }, { eventId: ids.event, accountId: ids.account, role: initialRole });
   await page.route('**/api/**', async route => {
@@ -44,9 +101,11 @@ async function fixture(page, initialRole = 'TIMING') {
     const root = `/staff/events/${ids.event}`;
     if (p === root + '/login') return reply({ staff: { id: ids.account, eventId: ids.event, accountType: state.role, employeeName: 'Người trực kiểm thử', loginCode: 'FIXTURE' } });
     if (p === root + '/session') return reply({ event, operational: true,
-      staff: { id: ids.account, employeeName: 'Người trực kiểm thử', accountType: state.role, assignment: { stationId: ids.station, locationName: 'Vạch đích', km: 21 } },
-      raceOps: { canCreateReport: !['EVENT_ADMIN', 'STAFF_MANAGER'].includes(state.role), canReadReports: ['EVENT_ADMIN', 'STAFF_MANAGER'].includes(state.role), canManageReports: ['EVENT_ADMIN', 'STAFF_MANAGER'].includes(state.role), canReadBroadcasts: true, canCreateBroadcast: ['EVENT_ADMIN', 'STAFF_MANAGER'].includes(state.role), canEditFinish: ['EVENT_ADMIN', 'TIMING'].includes(state.role), canStart: ['EVENT_ADMIN', 'TIMING'].includes(state.role), canConfirmDnf: state.role === 'EVENT_ADMIN' } });
+      staff: { id: ids.account, employeeName: 'Người trực kiểm thử', accountType: state.role, assignment: { stationId: ids.station, locationName: 'Vạch đích', km: 21, ...state.assignment } },
+      raceOps: { canCreateReport: !['EVENT_ADMIN', 'STAFF_MANAGER'].includes(state.role), canReadReports: ['EVENT_ADMIN', 'STAFF_MANAGER'].includes(state.role), canManageReports: ['EVENT_ADMIN', 'STAFF_MANAGER'].includes(state.role), canReadBroadcasts: true, canCreateBroadcast: ['EVENT_ADMIN', 'STAFF_MANAGER'].includes(state.role), canEditFinish: ['EVENT_ADMIN', 'TIMING'].includes(state.role), canStart: ['EVENT_ADMIN', 'TIMING'].includes(state.role), canConfirmDnf: state.role === 'EVENT_ADMIN', canCreateCheckpointPass: state.role === 'CHECKPOINT', canReviewCheckpoints: ['EVENT_ADMIN', 'STAFF_MANAGER'].includes(state.role), canConfigureCheckpoints: ['EVENT_ADMIN', 'STAFF_MANAGER'].includes(state.role), canConfirmDq: state.role === 'EVENT_ADMIN', canReadMedical: ['EVENT_ADMIN', 'MEDICAL'].includes(state.role), canCreateMedical: ['EVENT_ADMIN', 'MEDICAL'].includes(state.role), canCloseMedical: ['EVENT_ADMIN', 'MEDICAL'].includes(state.role) } });
+    if (p === root + '/checkpoint/review') return reply({ stations: [], suspicions: [], asOf: at() });
     if (p === root + '/stations') return reply({ stations: state.stations });
+    if (p === root + '/assignments') return reply({ assignments: [] });
     if (p === root + '/volunteers') return reply({ applications: [], total: 0, totalPages: 1 });
     if (p === root + '/race-ops/stats') { state.statsRequests++; return reply(state.stats); }
     if (req.method() === 'GET' && [root + '/reports', root + '/broadcasts'].includes(p)) {
@@ -111,4 +170,4 @@ async function checkRenderedContrast(page) {
   });
   for (const pair of pairs) assert.ok(contrast(pair.fg, pair.bg) >= pair.min, `Tương phản thực tế ${pair.text}: ${pair.fg}/${pair.bg} = ${contrast(pair.fg, pair.bg).toFixed(2)} < ${pair.min}`);
 }
-module.exports = { chromium, expect, assert, WEB, ids, fixture, screenshots, contrast, checkContrast, checkRenderedContrast };
+module.exports = { chromium, expect, assert, WEB, ids, fixture, screenshots, contrast, checkContrast, checkRenderedContrast, simulateMachado, stationPalettes, auditStationColors };

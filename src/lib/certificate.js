@@ -8,19 +8,19 @@ const ACTIVE_STATUSES = ['CONFIRMED', 'CHECKED_IN', 'KIT_COLLECTED'];
 // UNAVAILABLE: vé đã hủy, đang hoặc đã chuyển nhượng, hoặc giải đã hủy.
 export function certificateState(registration) {
   if (!registration || !ACTIVE_STATUSES.includes(registration.status) || registration.eventId?.status === 'CANCELLED') return 'UNAVAILABLE';
-  if (['DNF', 'DNS'].includes(registration.finishResult?.status)) return 'DID_NOT_FINISH';
+  if (['DNF', 'DNS', 'DQ'].includes(registration.finishResult?.status)) return 'DID_NOT_FINISH';
   return certificateTime(registration) ? 'READY' : 'NO_RESULT';
 }
 
 export function certificateTime(registration) {
   const result = registration?.finishResult;
-  if (!result || ['DNF', 'DNS'].includes(result.status)) return null;
+  if (!result || ['DNF', 'DNS', 'DQ'].includes(result.status)) return null;
   if (VALID_CHIP_TIME.test(result.chipTime || '')) return { label: 'Thời gian chip', value: result.chipTime };
   if (VALID_CHIP_TIME.test(result.gunTime || '')) return { label: 'Giờ súng', value: result.gunTime };
   return null;
 }
 
 // Chữ hiện cho người chạy khi kết quả là DNF/DNS, dùng ở thẻ vé và trang chứng nhận.
-export const DID_NOT_FINISH_LABELS = { DNF: 'DNF (bỏ cuộc)', DNS: 'DNS (không xuất phát)' };
+export const DID_NOT_FINISH_LABELS = { DNF: 'DNF (bỏ cuộc)', DNS: 'DNS (không xuất phát)', DQ: 'DQ (truất quyền)' };
 
 export const certificateHref = registration => `/certificate/${encodeURIComponent(registration._id)}`;

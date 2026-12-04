@@ -6,7 +6,7 @@ import Link from 'next/link';
 import { api } from '../../lib/clientApi';
 import { parseResultTable, RESULT_IMPORT_LIMIT } from '../../lib/resultImport';
 
-const SAMPLE = 'BIB\tChip time\tGun time\tTrạng thái\n21K-0001\t1:52:07\t1:53:10\tFINISHED\n21K-0002\t\t\tDNF\n5K-0103\t\t\tDNS';
+const SAMPLE = 'BIB\tChip time\tGun time\tTrạng thái\n21K-0001\t1:52:07\t1:53:10\tFINISHED\n21K-0002\t\t\tDNF\n5K-0103\t\t\tDNS\n21K-0004\t\t\tDQ';
 const count = value => value.toLocaleString('vi-VN');
 
 export default function ResultImport({ endpoint, resultsHref, cancelled = false }) {
@@ -72,7 +72,7 @@ export default function ResultImport({ endpoint, resultsHref, cancelled = false 
     </ol>
     <details className="result-import-format"><summary>Xem mẫu bảng</summary>
       <pre>{SAMPLE}</pre>
-      <p>FINISHED (về đích): bắt buộc có chip time dạng giờ:phút:giây, ví dụ 1:52:07. DNF (bỏ cuộc) và DNS (không xuất phát): để trống cột giờ, hoặc ghi DNF/DNS thẳng vào cột chip time. Cột trạng thái để trống thì hiểu là FINISHED. Dòng tiêu đề có chữ BIB ở ô đầu sẽ được bỏ qua.</p>
+      <p>FINISHED (về đích): cần chip time hoặc giờ súng dạng giờ:phút:giây, ví dụ 1:52:07. DNF (bỏ cuộc), DNS (không xuất phát) và DQ (truất quyền): để trống cột giờ, hoặc ghi DNF/DNS/DQ thẳng vào cột chip time. Cột trạng thái để trống thì hiểu là FINISHED. Dòng tiêu đề có chữ BIB ở ô đầu sẽ được bỏ qua.</p>
     </details>
     <label className="result-import-input">Bảng kết quả
       <textarea value={text} onChange={e => { setText(e.target.value); setNotice(''); }} rows={10} spellCheck={false} placeholder={'21K-0001\t1:52:07\t1:53:10\n21K-0002\tDNF'} readOnly={Boolean(busy)} aria-busy={Boolean(busy)} />

@@ -75,9 +75,9 @@ const logisticsSchema = new mongoose.Schema(
 
 const finishResultSchema = new mongoose.Schema(
   {
-    // P25: FINISHED (về đích), DNF (bỏ cuộc), DNS (không xuất phát). Kết quả cũ không có trường này mà có giờ hợp lệ
+    // FINISHED (về đích), DNF (bỏ cuộc), DNS (không xuất phát), DQ (truất quyền). Kết quả cũ có giờ hợp lệ
     // được coi là FINISHED. Luật kiểm nằm ở src/backend/lib/finishResult.js.
-    status: { type: String, enum: ["FINISHED", "DNF", "DNS"] },
+    status: { type: String, enum: ["FINISHED", "DNF", "DNS", "DQ"] },
     chipTime: { type: String, trim: true },
     gunTime: { type: String, trim: true },
     gunTimeSec: { type: Number, min: 0 },

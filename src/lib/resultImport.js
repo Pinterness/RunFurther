@@ -11,7 +11,7 @@ const clean = cell => {
   const text = (cell ?? '').trim();
   return text.length >= 2 && text.startsWith('"') && text.endsWith('"') ? text.slice(1, -1).replaceAll('""', '"').trim() : text;
 };
-const SKIPPED_STATUSES = ['DNF', 'DNS'];
+const SKIPPED_STATUSES = ['DNF', 'DNS', 'DQ'];
 // Ô đầu của dòng tiêu đề: "BIB", "Số BIB", "Số áo"... Không có chữ số, vì BIB thật luôn có số (21K-0001, BIB-0001).
 const isHeader = cell => !/\d/.test(cell) && /bib|số\s*áo/i.test(cell);
 

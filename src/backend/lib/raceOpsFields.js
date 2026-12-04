@@ -4,12 +4,14 @@ function validReportPayload(value) {
   try {
     if (Buffer.byteLength(JSON.stringify(value), 'utf8') > 4096) return false;
   } catch { return false; }
-  const pending = [value];
+  const pending = [{ value, depth: 1 }];
   while (pending.length) {
-    for (const [key, item] of Object.entries(pending.pop())) {
+    const current = pending.pop();
+    if (current.depth > 3) return false;
+    for (const [key, item] of Object.entries(current.value)) {
       if ((key === 'reason' || key === 'message') && typeof item !== 'string') return false;
       if (key.length > 2000 || (typeof item === 'string' && item.length > 2000)) return false;
-      if (item && typeof item === 'object') pending.push(item);
+      if (item && typeof item === 'object') pending.push({ value: item, depth: current.depth + 1 });
     }
   }
   return true;

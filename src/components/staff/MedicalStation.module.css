@@ -1,0 +1,18 @@
+.medical{--medicalText:#c62828;display:grid;gap:24px;padding-top:24px;padding-bottom:var(--medical-footer-space,0px)}
+:global([data-night=true]) .medical{--medicalText:#ff7b7b}
+.intro{display:flex;align-items:flex-start;gap:16px;padding:8px 0 20px;border-bottom:2px solid var(--line)}
+.intro>svg{color:var(--medicalText);margin-top:6px}.intro h2{font-size:clamp(26px,4vw,36px);line-height:1.4;margin:8px 0 16px}.intro p{margin:8px 0}
+.eyebrow{color:var(--medicalText);font-weight:800;letter-spacing:.05em;font-size:16px}
+.summary{display:flex;flex-wrap:wrap;gap:12px;align-items:center}.summary strong{font-size:24px}.summary span{color:var(--muted)}
+.privacy{display:flex;gap:12px;align-items:flex-start;color:var(--muted);margin:0}
+.panel{padding:24px;border:1px solid var(--line);border-radius:12px}.panel h3{font-size:24px;line-height:1.4;margin:0 0 20px}.panel h4{font-size:20px;line-height:1.4;margin:16px 0}
+.bib{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:end}.bib label{margin:0}.bib button{margin-bottom:0}
+.contact{border-left:4px solid var(--accent);padding:4px 20px;margin:24px 0}.contact a{color:var(--medicalText);text-decoration:underline;text-underline-offset:4px;display:inline-flex;align-items:center;min-height:56px}
+.triage{border:0;padding:0;margin:24px 0;min-width:0}.triage legend{margin-bottom:12px;font-weight:800}
+.choices,.filters{display:flex;gap:12px;flex-wrap:wrap}.filters{margin-bottom:24px}.medical .choices button{color:var(--fg);background:var(--bg);border-color:var(--line);flex:1 1 140px}.medical .choices button[aria-pressed=true]{border:3px solid var(--fg);text-decoration:underline;text-underline-offset:4px}
+.medical .filters button{background:var(--bg);color:var(--fg);border-color:var(--line)}.medical .filters button[aria-pressed=true]{border:3px solid var(--fg);text-decoration:underline;text-underline-offset:4px}
+.dot{display:inline-block;width:16px;height:16px;border-radius:50%;border:1px solid var(--fg);background:#005f52;flex-shrink:0}[data-triage=YELLOW] .dot{background:#ffd000}[data-triage=RED] .dot{background:#a51c1c}
+.caseGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:20px}.case{border:1px solid var(--line);border-radius:12px;padding:20px}.badge{display:inline-flex;align-items:center;min-height:32px;padding:4px 12px;border-radius:6px;color:#fff;background:#005f52;font-weight:800}.badge[data-triage=YELLOW]{color:#111;background:#ffd000}.badge[data-triage=RED]{background:#a51c1c}
+.medical .secondary{background:var(--bg);color:var(--fg);border-color:var(--line);margin-top:16px}
+.ambulance{position:sticky;bottom:0;z-index:5;background:var(--bg);border-top:2px solid var(--line);padding:16px 0 max(16px,env(safe-area-inset-bottom));display:flex;flex-wrap:wrap;gap:12px;align-items:center}.medical .ambulance .call{background:#a51c1c;color:#fff;border-color:#a51c1c;min-height:64px;flex:1 1 260px;font-size:20px}.medical .ambulance .secondary{min-height:64px;margin:0;flex:1 1 120px}.ambulance p{flex-basis:100%;margin:0;color:var(--muted);font-size:16px}
+@media(max-width:540px){.medical{gap:20px}.panel{padding:16px}.bib{grid-template-columns:minmax(0,1fr)}.intro{gap:12px}.summary strong{font-size:22px}.contact{padding-left:12px}.case{padding:16px}.filters>button{flex:1 1 150px}}
