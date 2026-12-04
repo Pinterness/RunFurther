@@ -10,7 +10,7 @@ function previewOf(conversation) {
   return conversation.lastMessage?.mine ? 'Bạn: ' + text : text;
 }
 
-export default function ConversationList({ box, onBox, lists, selectedId, onOpen, onMore }) {
+export default function ConversationList({ box, onBox, lists, selectedId, onOpen, onMore, onAccept, accepting, acceptError, canAccept }) {
   const current = lists[box];
   // Số lời mời trên tab chỉ đếm những gì đã tải (tối đa 20 một trang), nên còn trang sau thì ghi "20+".
   const inviteCount = lists.invites.items.length ? lists.invites.items.length + (lists.invites.hasMore ? '+' : '') : '';
@@ -32,24 +32,38 @@ export default function ConversationList({ box, onBox, lists, selectedId, onOpen
     <h2>{box === 'invites' ? 'Chưa có lời mời nào' : 'Chưa có cuộc trò chuyện nào'}</h2>
     <p>{box === 'invites' ? 'Khi một người chạy khác mời bạn nhắn tin, lời mời sẽ hiện ở đây.' : 'Mở hồ sơ của một người chạy trong Cộng đồng rồi bấm “Nhắn tin” để bắt đầu.'}</p>
   </div>;
-  else body = <ul className="chat-list">
-    {current.items.map(conversation => {
-      const pendingInvite = conversation.isRequester && conversation.status !== 'ACTIVE';
-      const label = `${conversation.other.displayName}${conversation.unread ? ', có tin chưa đọc' : ''}${pendingInvite ? ', đang chờ chấp nhận' : ''}`;
-      return <li key={conversation.id}>
-        <a className={'chat-row' + (conversation.unread ? ' is-unread' : '')} data-id={conversation.id} href={'/messages?c=' + encodeURIComponent(conversation.id)}
-          aria-current={conversation.id === selectedId ? 'true' : undefined} aria-label={label}
-          onClick={event => { event.preventDefault(); onOpen(conversation); }}>
-          <span aria-hidden="true"><RunnerAvatar name={conversation.other.displayName} theme={conversation.other.avatarTheme} src={conversation.other.avatarUrl} /></span>
-          <span className="chat-row-main">
-            <span className="chat-row-name">{conversation.other.displayName}</span>
-            <span className="chat-row-preview">{pendingInvite ? 'Đang chờ chấp nhận' : previewOf(conversation)}</span>
-          </span>
-          <span className="chat-row-side">{shortTime(conversation.lastMessageAt)}{conversation.unread && <span className="chat-dot" aria-hidden="true" />}</span>
-        </a>
-      </li>;
-    })}
-  </ul>;
+  else body = renderRows(current.items);
+
+  function renderRows(items) {
+    return <ul className="chat-list">
+      {items.map(conversation => {
+        const pending = conversation.status === 'REQUEST';
+        const needsReply = pending && !conversation.isRequester;
+        const waiting = conversation.isRequester && conversation.status !== 'ACTIVE';
+        const label = `${conversation.other.displayName}${conversation.unread ? ', có tin chưa đọc' : ''}${waiting ? ', đang chờ chấp nhận' : ''}`;
+        return <li key={conversation.id} className={needsReply ? 'chat-invite-row' : undefined}>
+          <a className={'chat-row' + (conversation.unread ? ' is-unread' : '')} data-id={conversation.id} href={'/messages?c=' + encodeURIComponent(conversation.id)}
+            aria-current={conversation.id === selectedId ? 'true' : undefined} aria-label={label}
+            onClick={event => {
+              if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+              event.preventDefault();
+              onOpen(conversation);
+            }}>
+            <span aria-hidden="true"><RunnerAvatar name={conversation.other.displayName} theme={conversation.other.avatarTheme} src={conversation.other.avatarUrl} /></span>
+            <span className="chat-row-main">
+              <span className="chat-row-name">{conversation.other.displayName}</span>
+              <span className="chat-row-preview">{waiting ? 'Đang chờ chấp nhận' : previewOf(conversation)}</span>
+            </span>
+            <span className="chat-row-side">{shortTime(conversation.lastMessageAt)}{conversation.unread && <span className="chat-dot" aria-hidden="true" />}</span>
+          </a>
+          {needsReply && canAccept && <button type="button" className="chat-quick-accept" disabled={Boolean(accepting)}
+            aria-label={'Chấp nhận lời mời của ' + conversation.other.displayName} onClick={() => onAccept(conversation)}>
+            {accepting === conversation.id ? 'Đang mở…' : 'Chấp nhận'}
+          </button>}
+        </li>;
+      })}
+    </ul>;
+  }
 
   return <section className="chat-panel chat-list-panel" aria-label="Danh sách cuộc trò chuyện">
     <div className="chat-tabs" role="tablist" aria-label="Hộp tin nhắn" onKeyDown={onTabKey}>
@@ -59,6 +73,15 @@ export default function ConversationList({ box, onBox, lists, selectedId, onOpen
       </button>)}
     </div>
     <div id="chat-tabpanel" role="tabpanel" aria-labelledby={'chat-tab-' + box}>
+      {acceptError && <p className="chat-error" role="alert">{acceptError}</p>}
+      {box === 'chats' && lists.invites.items.length > 0 && <section className="chat-inbox-invites" aria-label="Lời mời đang chờ">
+        <h2>Lời mời đang chờ</h2>
+        {renderRows(lists.invites.items.slice(0, 3))}
+        {(lists.invites.items.length > 3 || lists.invites.hasMore) && <button type="button" className="chat-more" onClick={() => {
+          onBox('invites');
+          document.getElementById('chat-tab-invites')?.focus();
+        }}>Xem tất cả lời mời</button>}
+      </section>}
       {body}
       {current.hasMore && <button type="button" className="chat-more" disabled={current.loading} onClick={() => onMore(box)}>{current.loading ? 'Đang tải…' : 'Xem thêm'}</button>}
     </div>

@@ -28,6 +28,12 @@ const addonsSchema = new mongoose.Schema(
   { _id: false },
 );
 
+const addonSnapshotSchema = new mongoose.Schema({
+  code: { type: String, required: true, immutable: true },
+  name: { type: String, required: true, immutable: true },
+  price: { type: Number, required: true, min: 0, validate: Number.isSafeInteger, immutable: true },
+}, { _id: false });
+
 const bookingSchema = new mongoose.Schema(
   {
     orderCode: {
@@ -60,6 +66,8 @@ const bookingSchema = new mongoose.Schema(
       type: addonsSchema,
       default: () => ({}),
     },
+    // Giữ nguyên dịch vụ đã mua khi chủ giải đổi tên, đổi giá hoặc xóa gói; thiếu trường là đơn trước P28.
+    addonSnapshot: { type: [addonSnapshotSchema], default: undefined, immutable: true },
     price: { type: Number, required: true, min: 0 },
     totalAmount: { type: Number, required: true, min: 0 },
     pointsDiscount: { type: Number, default: 0, min: 0 },

@@ -34,6 +34,7 @@ export default function PrivacyPage() {
           <li>Chỉ thành viên đã đăng nhập xem được hồ sơ. Khách chưa đăng nhập không xem được.</li>
           <li>Hồ sơ hiện họ tên, màu avatar, tên hồ sơ (handle), lời giới thiệu và tháng bạn tạo tài khoản RunFurther. Câu lạc bộ và thành tích tổng hợp chỉ hiện khi bạn bật từng mục.</li>
           <li>Hồ sơ không bao giờ hiện email, số điện thoại, ngày sinh, giấy tờ tùy thân, thông tin sức khỏe, số BIB hay giải bạn sắp chạy.</li>
+          <li>Khi bạn đính kèm ảnh vào bài Cộng đồng, ảnh được lưu trên Cloudinary. RunFurther chỉ cấp liên kết có thời hạn cho thành viên được xem bài. Ảnh tin sản phẩm trên Marketplace hiển thị công khai cùng tin.</li>
           <li>Tắt hồ sơ là xóa hẳn hồ sơ cộng đồng. Các cuộc trò chuyện đã có vẫn giữ nguyên.</li>
         </ul>
       </section>
@@ -41,6 +42,7 @@ export default function PrivacyPage() {
       <section aria-labelledby="tin-nhan">
         <h2 id="tin-nhan">Tin nhắn</h2>
         <ul className="privacy-list">
+          <li>Cộng đồng và Marketplace dùng chung cuộc trò chuyện giữa hai tài khoản. Bạn có thể bật lời mời từ Marketplace trong Cài đặt tin nhắn.</li>
           <li>Lời mời nhắn tin mang theo tin đầu tiên, và người nhận đọc được tin này. Chỉ khi người nhận chấp nhận, hai bên mới nhắn tiếp được.</li>
           <li>Bạn chặn được người đã gửi lời mời hoặc đang nhắn tin với bạn, ngay trong lời mời hay cuộc trò chuyện đó. Người bị chặn không nhận được thông báo nào.</li>
           <li>Tin nhắn được lưu trong cơ sở dữ liệu MongoDB Atlas đặt tại Hồng Kông, do nhóm RunFurther thuê; máy chủ ứng dụng chạy trên Render tại Singapore. Tin được lưu dạng chữ, không mã hóa đầu cuối. Mỗi tin tự xóa 12 tháng sau khi gửi; cuộc trò chuyện tự xóa 12 tháng sau tin cuối cùng.</li>

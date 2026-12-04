@@ -15,6 +15,7 @@ const { bankSettingsPatch, listBanks } = require('../services/bankService');
 const { validateImages } = require('./imageController');
 const cancellation = require('../services/cancellationService');
 const { parseFinishResult, resultStatusOf } = require('../lib/finishResult');
+const { eventContentPatch } = require('../services/eventContentService');
 function pick(body, keys) { return Object.fromEntries(keys.filter(key => body[key] !== undefined).map(key => [key, body[key]])); }
 function validateDates(dates) {
   const { registrationStart, registrationEnd, raceDate } = dates;
@@ -22,7 +23,7 @@ function validateDates(dates) {
 }
 async function createEvent(req, res, next) {
   try {
-    const data = pick(req.body, ['slug', 'name', 'dateInfo', 'location', 'organizerId', 'bankAccountInfo', 'bannerUrl', 'logoUrl']);
+    const data = { ...pick(req.body, ['slug', 'name', 'dateInfo', 'location', 'organizerId', 'bankAccountInfo', 'bannerUrl', 'logoUrl']), ...eventContentPatch(req.body) };
     assert(data.dateInfo, 400, 'Event dates are required.');
     validateDates(data.dateInfo);
     if (data.bankAccountInfo !== undefined) await listBanks();
@@ -43,7 +44,7 @@ async function createEvent(req, res, next) {
 }
 async function updateEvent(req, res, next) {
   try {
-    const data = pick(req.body, ['name', 'dateInfo', 'location', 'bankAccountInfo', 'bannerUrl', 'logoUrl', 'status']);
+    const data = { ...pick(req.body, ['name', 'dateInfo', 'location', 'bankAccountInfo', 'bannerUrl', 'logoUrl', 'status']), ...eventContentPatch(req.body) };
     const changesBank = data.bankAccountInfo !== undefined || req.body.bankTransferEnabled !== undefined;
     if (changesBank) await listBanks();
     const event = await transaction(async session => {

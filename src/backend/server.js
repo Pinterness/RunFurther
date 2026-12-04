@@ -29,7 +29,7 @@ app.use('/api/payments/webhooks/sepay', require('./controllers/sepayController')
 // Nhập kết quả hàng loạt (P25) gửi tới 2.000 dòng, khoảng 150 KB, vượt giới hạn 100 KB mặc định. Chỉ nới cho đúng
 // đường này; body đã đọc ở đây thì express.json() bên dưới bỏ qua. Mọi API khác giữ 100 KB.
 app.use(/^\/api\/admin\/events\/[^/]+\/results\/bulk$/, express.json({ limit: '512kb' }));
-app.use(express.json());
+app.use(require('./middlewares/contentImageBody').usualJson);
 app.use(express.urlencoded({ extended: true }));
 const rateLimit = require('./middlewares/rateLimit');
 app.use('/api/auth', rateLimit(30));
@@ -92,6 +92,15 @@ async function startServer() {
   await clean();
   const expiryTimer = setInterval(clean, 30000);
   expiryTimer.unref();
+  let cleaningImages = false;
+  const imageTimer = setInterval(async () => {
+    if (cleaningImages) return;
+    cleaningImages = true;
+    try { await require('./services/contentImages').cleanupImages(); }
+    catch (error) { console.error('Image maintenance failed:', error.message); }
+    finally { cleaningImages = false; }
+  }, 60_000);
+  imageTimer.unref();
 
   const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`Server is running on port ${PORT}`);

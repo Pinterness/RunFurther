@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import NotificationBell from './NotificationBell';
+import MessageShortcut from './MessageShortcut';
 import RunnerAvatar from './RunnerAvatar';
 
 const navigation = [
@@ -112,19 +113,21 @@ export default function SiteHeader() {
         <Link className="mobile-register" href="/register">Tạo tài khoản</Link>
       </nav>
       <div className="app-user">
-        {user && <NotificationBell userId={user.id || user._id} />}
+        {user && <>
+          <MessageShortcut key={'chat-' + (user.id || user._id)} insideInbox={pathname === '/messages' || pathname.startsWith('/messages/')} />
+          <NotificationBell key={user.id || user._id} userId={user.id || user._id} />
+        </>}
         {user ? <div className="account-control" ref={accountRef}>
-          {/* Tên đọc được của nút nằm ở aria-label: avatar bị ẩn khỏi trình đọc màn hình (P29), còn chữ họ tên bị CSS giấu ở
-              bề rộng 801–900px và trên điện thoại. */}
           <button ref={accountButtonRef} className="account-trigger" onClick={() => setAccountOpen(!accountOpen)} aria-expanded={accountOpen} aria-controls="account-dropdown" aria-label={user.fullName}>
             <RunnerAvatar name={user.fullName} theme={user.avatarTheme} src={user.avatarUrl} />
-            <span className="account-name">{user.fullName}</span><svg className={`account-chevron ${accountOpen ? 'is-open' : ''}`} aria-hidden="true" viewBox="0 0 20 20" width="20" height="20" fill="none"><path d="m5 7.5 5 5 5-5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
+            <span className="account-name">{user.fullName}</span>
           </button>
           {accountOpen && <div className="account-dropdown" id="account-dropdown">
             <p>TÀI KHOẢN CỦA BẠN</p>
             <Link href="/account" onClick={() => setAccountOpen(false)}>Hồ sơ & vé của tôi</Link>
             <Link href="/account/wallet" onClick={() => setAccountOpen(false)}>Ví & RunPoints</Link>
             {user.systemRole === 'SUPER_ADMIN' ? <Link href="/admin" onClick={() => setAccountOpen(false)}>Kiểm duyệt nền tảng</Link> : ORGANIZER_MENU_LABELS[organizerStatus] && <Link href="/organizer" onClick={() => setAccountOpen(false)}>{ORGANIZER_MENU_LABELS[organizerStatus]}</Link>}
+            <Link href="/settings" onClick={() => setAccountOpen(false)}>Cài đặt trang web</Link>
             <button onClick={logout}>Đăng xuất</button>
           </div>}
         </div> : <>

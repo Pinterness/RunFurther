@@ -38,7 +38,7 @@ export default function OrganizerPage() {
   async function createEvent(value) {
     setBusy(true); setFormError('');
     try { const data = await api('/admin/events', { method: 'POST', body: JSON.stringify(value) }); router.push('/organizer/events/' + data.event._id); }
-    catch (error) { if (error.status === 401) { setModal(''); setGuest(true); } else setFormError(error.message); setBusy(false); }
+    catch (error) { if (error.status === 401) { setModal(''); setGuest(true); } else if (!error.data?.field) setFormError(error.message); setBusy(false); if (error.data?.field) return { error: error.data }; }
   }
   if (guest) return <div className="runner-shell runner-guest"><p className="section-index">Ban tổ chức</p><h1>Đường chạy của bạn.<br />Bắt đầu từ đây.</h1><p>Đăng nhập bằng tài khoản cá nhân để tạo và quản lý sự kiện của bạn.</p><Link className="button-primary" href="/login?next=%2Forganizer">Đăng nhập để bắt đầu</Link><Link className="text-action" href="/register?next=%2Forganizer">Tạo tài khoản</Link></div>;
   if (loading || user?.systemRole === 'SUPER_ADMIN') return <div className="runner-shell"><p className="runner-empty" role="status">Đang kiểm tra quyền tổ chức...</p></div>;

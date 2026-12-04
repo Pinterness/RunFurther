@@ -840,7 +840,7 @@ test('văn bản đồng ý hồ sơ mới (profile-v2) nêu ảnh đại diện
   const v1 = CONSENT_HISTORY.find(c => c.version === 'profile-v1');
   assert.ok(v1, 'profile-v1 vẫn còn trong lịch sử');
   assert.match(v1.text, /màu avatar/);
-  assert.deepEqual(CONSENT_HISTORY.map(c => c.version), ['profile-v1', 'chat-v1', 'profile-v2']);
+  assert.deepEqual(CONSENT_HISTORY.map(c => c.version), ['profile-v1', 'chat-v1', 'profile-v2', 'chat-v2']);
 });
 
 test('người không có hồ sơ cộng đồng: người khác trong chat không thấy ảnh đại diện của họ (đúng lời hứa ở profile-v2)', async () => {

@@ -271,3 +271,9 @@ Thứ tự lần nạp đầu tiên:
    ```
 
 5. Gộp pull request. Khi Render deploy xong, hỏi bot "giữ chỗ bao lâu" trên web thật; câu trả lời phải là nội dung của bài `hold` (giữ chỗ 10 phút).
+
+### Ảnh người dùng trên Cloudinary
+
+Render dùng chung `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY` và `CLOUDINARY_API_SECRET` cho avatar, ảnh bài cộng đồng và ảnh sản phẩm. Cấu hình ở backend. MongoDB giữ mã ảnh và trạng thái dọn dẹp. Dev dùng tiền tố `dev/`; không bật `NODE_ENV=production` cho API dev nối cùng Cloudinary.
+
+Mỗi bài cộng đồng hoặc tin đồ chạy bộ có thể kèm một ảnh JPEG, PNG hoặc WebP tối đa 2 MB. API đọc lại ảnh, xoay theo hướng chụp và nén thành WebP không chứa EXIF trước khi lưu. Ảnh cộng đồng dùng Cloudinary authenticated và link 30 phút cấp sau khi kiểm quyền xem bài. Ảnh Marketplace được phục vụ công khai như chính tin đăng. Upload thật nên được thử bằng một tài khoản test, gồm tạo và xóa bài, tạo và hủy tin, sau đó kiểm ảnh đã được dọn ở Cloudinary.

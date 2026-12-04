@@ -83,7 +83,9 @@ export const listBlocks = () => api('/chat/blocks');
 export const unblock = id => api('/chat/blocks/' + encodeURIComponent(id), { method: 'DELETE' });
 // Lời mời kèm tin đầu tới chủ một hồ sơ cộng đồng (spec 4.4). 409 CHAT_CONVERSATION_EXISTS mang conversationId trong
 // error.data để giao diện mở cuộc đã có.
-export const sendInvite = (handle, text, clientMessageId) => post('/chat/invites', { handle, text, clientMessageId });
+export const openChatTarget = target => api('/chat/target?' + new URLSearchParams(target));
+export const sendInvite = (target, text, clientMessageId) => post('/chat/invites', { ...target, text, clientMessageId });
+export const conversationHref = id => '/messages?c=' + encodeURIComponent(id);
 
 // box: 'chats' | 'invites'. Trang sau dùng con trỏ kép before + beforeId của cuộc cuối đang hiện.
 export function listConversations(box, cursor) {

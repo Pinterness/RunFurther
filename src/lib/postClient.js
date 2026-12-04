@@ -11,7 +11,7 @@ export const postsBy = (handle, cursor) => api('/posts/by/' + encodeURIComponent
 // P27: bảng tin "Đang theo dõi" và diễn đàn của một giải.
 export const followingFeed = cursor => api('/posts?feed=following' + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''));
 export const forum = (eventId, cursor) => api('/posts?eventId=' + encodeURIComponent(eventId) + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''));
-export const createPost = (text, eventId) => send('/posts', 'POST', eventId ? { text, eventId } : { text });
+export const createPost = (text, eventId, imageData) => send('/posts', 'POST', { text, eventId, imageData });
 // P27: bình luận và theo dõi.
 export const COMMENT_MAX = 300;
 export const comments = (postId, cursor) => api(one(postId) + '/comments' + page(cursor));

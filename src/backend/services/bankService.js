@@ -30,10 +30,11 @@ function normalizeBank(input, { optional = true } = {}) {
   assert(accountName.length >= 2 && accountName.length <= 100 && !/[\u0000-\u001f<>]/.test(accountName), 400, 'Nhập tên chủ tài khoản từ 2–100 ký tự.');
   return { bankBin: bank.bin, bankName: bank.shortName, accountNo, accountName };
 }
+const MAX_VIETQR_AMOUNT = 9999999999999;
 function paymentInstructions(bank, amount, orderCode) {
   let bankInfo;
   try { bankInfo = normalizeBank(bank || {}, { optional: false }); } catch { return { bankInfo: null, vietQrUrl: null }; }
-  if (!Number.isSafeInteger(amount) || amount <= 0 || amount > 9999999999999) return { bankInfo, vietQrUrl: null };
+  if (!Number.isSafeInteger(amount) || amount <= 0 || amount > MAX_VIETQR_AMOUNT) return { bankInfo, vietQrUrl: null };
   const query = new URLSearchParams({ amount: String(amount), addInfo: orderCode, accountName: bankInfo.accountName });
   return { bankInfo, vietQrUrl: `https://img.vietqr.io/image/${bankInfo.bankBin}-${bankInfo.accountNo}-compact2.png?${query}` };
 }
@@ -54,4 +55,4 @@ function bankSettingsPatch(body, current = {}) {
   assert(body.bankTransferEnabled !== true || hasAccount, 400, 'Thêm tài khoản nhận hợp lệ trước khi bật chuyển khoản.');
   return { bankAccountInfo, bankTransferEnabled: hasAccount && (body.bankTransferEnabled ?? current.bankTransferEnabled ?? true) };
 }
-module.exports = { listBanks, normalizeBank, paymentInstructions, activeBankAccount, sameBankAccount, bankSettingsPatch };
+module.exports = { MAX_VIETQR_AMOUNT, listBanks, normalizeBank, paymentInstructions, activeBankAccount, sameBankAccount, bankSettingsPatch };

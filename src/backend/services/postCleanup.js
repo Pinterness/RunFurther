@@ -7,6 +7,7 @@ const Post = require('../models/Post');
 const PostLike = require('../models/PostLike');
 const PostComment = require('../models/PostComment');
 const Follow = require('../models/Follow');
+const { queueImageRemoval } = require('./contentImages');
 
 /**
  * @param {unknown} userId Người tắt hồ sơ.
@@ -16,6 +17,8 @@ const Follow = require('../models/Follow');
 async function removeCommunityContent(userId, session) {
   const ownPostIds = await Post.find({ authorId: userId }).session(session).distinct('_id');
   if (ownPostIds.length) {
+    const ids = await Post.find({ _id: { $in: ownPostIds }, 'image.publicId': { $exists: true } }).session(session).distinct('image.publicId');
+    await queueImageRemoval(ids, session);
     await PostLike.deleteMany({ postId: { $in: ownPostIds } }, { session });
     await PostComment.deleteMany({ postId: { $in: ownPostIds } }, { session });
   }

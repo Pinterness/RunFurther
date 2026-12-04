@@ -10,7 +10,8 @@ const {
 const router = express.Router();
 
 router.get("/", listListings);
-router.post("/", verifyUserToken, createListing);
+const listingWrites = require('../middlewares/rateLimit')(12, 60_000, req => req.userId);
+router.post("/", verifyUserToken, listingWrites, require('../middlewares/contentImageBody').contentImageBody, createListing);
 router.post("/:listingId/buy", verifyUserToken, buyListing);
 router.delete("/:listingId", verifyUserToken, cancelListing);
 

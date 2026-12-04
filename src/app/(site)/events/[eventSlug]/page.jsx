@@ -10,6 +10,7 @@ import EventForum from '../../../../components/site/posts/EventForum';
 import { eventDescription, shareImageUrl } from '../../../../lib/seo';
 import { API_BASE_URL } from '../../../../lib/apiUrl';
 import { CANCEL_DEADLINE_DAYS, cancelDeadline } from '../../../../lib/cancellationPolicy.cjs';
+import '../../../../components/site/event-content.css';
 
 // Title tab và mô tả trên Google là tên giải. getEvent dùng fetch nên Next gộp với lần gọi của trang (memoization),
 // không gọi API hai lần; giải không tồn tại thì getEvent trả 404 như trang.
@@ -35,6 +36,10 @@ export default async function EventPage({ params }) {
   const phase = registrationPhase(event);
   // Ảnh bìa dùng ảnh Creative Commons hay ảnh AI thì ghi nguồn ngay tại ảnh, link tới mục tương ứng ở /nguon-anh.
   const credit = event.bannerUrl ? bannerCaption(event.slug) : null;
+  const kit = event.kitPickup || {};
+  const hasKit = Boolean(kit.place?.trim() || kit.note?.trim() || kit.from || kit.to);
+  // raceDate là nguồn giờ duy nhất theo Q10, kể cả server đang chạy múi giờ UTC.
+  const startClock = new Date(event.dateInfo.raceDate).toLocaleTimeString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 
   return (
     <>
@@ -45,7 +50,7 @@ export default async function EventPage({ params }) {
           {event.logoUrl && <EventPhoto className="event-brand-logo" src={event.logoUrl} alt={'Logo ' + event.name} />}
           <span className="tag">RUNFURTHER / GIẢI CHẠY</span>
           <h1>{event.name}</h1>
-          <p className="event-cover-meta"><span><MapPin size={18} strokeWidth={1.5} aria-hidden="true" />{event.location?.city}</span><span><CalendarDays size={18} strokeWidth={1.5} aria-hidden="true" />{formatDate(event.dateInfo.raceDate)}</span></p>
+          <p className="event-cover-meta"><span><MapPin size={18} strokeWidth={1.5} aria-hidden="true" />{event.location?.city}</span><span className="event-start-clock"><CalendarDays size={18} strokeWidth={1.5} aria-hidden="true" />{formatDate(event.dateInfo.raceDate)} · Xuất phát dự kiến {startClock} (giờ Việt Nam)</span></p>
         </div>
       </section>
 
@@ -56,10 +61,14 @@ export default async function EventPage({ params }) {
               Tổng quan
             </Link>
             <Link href="#route">Địa điểm</Link>
-            <Link href="#schedule">Lịch trình</Link>
+            {event.schedule?.length > 0 && <Link href="#race-schedule">Lịch trình</Link>}
             <Link href={`/events/${event.slug}/results`}>Kết quả</Link>
           </nav>
 
+          {event.description?.trim() && <section id="introduction" className="event-content-section" aria-labelledby="introduction-title"><span className="event-content-kicker">CÂU CHUYỆN ĐƯỜNG CHẠY</span><h2 id="introduction-title">Giới thiệu</h2><p className="event-content-lines">{event.description}</p></section>}
+          {event.schedule?.length > 0 && <section id="race-schedule" className="event-content-section" aria-labelledby="race-schedule-title"><span className="event-content-kicker">NGÀY THI ĐẤU / GIỜ VIỆT NAM</span><h2 id="race-schedule-title">Lịch trình</h2><p>Xuất phát dự kiến: <strong>{startClock}</strong> (giờ Việt Nam).</p><ol className="event-day-schedule">{event.schedule.map((item, i) => <li key={i}><time>{item.time}</time><span>{item.label}</span></li>)}</ol></section>}
+          {hasKit && <section id="kit-pickup" className="event-content-section" aria-labelledby="kit-pickup-title"><span className="event-content-kicker">TRƯỚC VẠCH XUẤT PHÁT</span><h2 id="kit-pickup-title">Nhận race kit</h2>{kit.place?.trim() && <><p className="event-content-lines">{kit.place}</p><a className="event-content-map" href={'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(kit.place)} target="_blank" rel="noopener noreferrer">Mở bản đồ địa chỉ nhận kit ↗</a></>}{(kit.from || kit.to) && <p>{kit.from && <>Từ {formatDateTime(kit.from)}. </>}{kit.to && <>Đến {formatDateTime(kit.to)}.</>} (giờ Việt Nam)</p>}{kit.note?.trim() && <p className="event-content-lines">{kit.note}</p>}</section>}
+          {event.benefits?.length > 0 && <section id="benefits" className="event-content-section" aria-labelledby="benefits-title"><span className="event-content-kicker">CÙNG NGƯỜI CHẠY</span><h2 id="benefits-title">Quyền lợi</h2><ul className="checklist">{event.benefits.map((item, i) => <li key={i}>{item}</li>)}</ul></section>}
           <h2 id="route">Địa điểm tổ chức</h2>
           <p>{event.location?.venue} · {event.location?.city}</p>
           <h2 id="schedule">Lịch trình đăng ký</h2>
@@ -74,8 +83,6 @@ export default async function EventPage({ params }) {
             <li>Vé trả bằng chuyển khoản được hoàn vào phần ví chỉ dùng để mua vé, vì tiền đang ở tài khoản của ban tổ chức.</li>
             <li>Giải bị hủy thì mọi vé được hoàn 100%, không tính hạn.</li>
           </ul>
-          <h2>Race-kit và quyền lợi</h2>
-          <p>Thông tin chi tiết về race-kit, huy chương và quyền lợi do ban tổ chức công bố. Vui lòng xác nhận với ban tổ chức trước khi đăng ký.</p>
         </section>
 
         <aside className="card order-card">

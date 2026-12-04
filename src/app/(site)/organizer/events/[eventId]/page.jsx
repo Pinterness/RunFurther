@@ -47,7 +47,7 @@ export default function ManagedEventPage({ params }) {
   async function saveEvent(value) {
     setBusy(true); setError(''); setNotice('');
     try { const result = await api(endpoint, { method: 'PATCH', body: JSON.stringify(value) }); setData({ ...data, event: result.event }); setNotice('Đã lưu thông tin sự kiện.'); return result; }
-    catch (error) { if (error.status === 401) setGuest(true); else setError(error.message); } finally { setBusy(false); }
+    catch (error) { if (error.status === 401) setGuest(true); else if (error.data?.field) return { error: error.data }; else setError(error.message); } finally { setBusy(false); }
   }
   async function saveModal(e) {
     e.preventDefault(); if (stationBusy) return; setBusy(true); setFormError('');
