@@ -1,11 +1,13 @@
 'use client';
-import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useId, useRef, useState } from 'react';
 import { usePathname } from 'next/navigation';
 import { Droplets, HeartPulse, Timer, MapPinCheck, Megaphone, HandHelping, RadioTower, TriangleAlert, Flag, Moon, Sun } from 'lucide-react';
 import { useStaff } from './StaffPortal';
 import { createStaffQueue } from '../../lib/staffQueue.mjs';
 import { readStaffFeed, upsertStaffRows } from '../../lib/staffFeed.mjs';
 import styles from './StationShell.module.css';
+import HealthAlerts from './HealthAlerts';
+import AssignedTasks from './AssignedTasks';
 
 const Context = createContext(null);
 export const useStation = () => useContext(Context);
@@ -19,10 +21,12 @@ const identities = {
 };
 
 export default function StationShell({ children, registerQueue }) {
+  const fieldId = useId();
   const { event, staff, raceOps = {}, request, responseMeta } = useStaff();
   const role = staff.accountType, accountId = staff.id, eventId = event._id;
   const pathname = usePathname();
-  const identityRole = pathname?.endsWith('/timing') && ['TIMING', 'EVENT_ADMIN'].includes(role) ? 'TIMING' : role;
+  const identityRole = pathname?.endsWith('/medical') && ['MEDICAL', 'EVENT_ADMIN'].includes(role) ? 'MEDICAL'
+    : pathname?.endsWith('/timing') && ['TIMING', 'EVENT_ADMIN'].includes(role) ? 'TIMING' : role;
   const [letter, Icon, title, greeting] = identities[identityRole] || ['ĐH', RadioTower, 'Phòng điều hành', event.name];
   const [night, setNight] = useState(false), [compact, setCompact] = useState(false), [online, setOnline] = useState(true);
   const [clock, setClock] = useState(null), [pending, setPending] = useState([]), [notice, setNotice] = useState(''), [error, setError] = useState('');
@@ -34,7 +38,7 @@ export default function StationShell({ children, registerQueue }) {
   const reportOpener = useRef(null);
   requestRef.current = request;
   useEffect(() => {
-    readSince.current = null; setBroadcasts([]);
+    readSince.current = null; setBroadcasts([]); setKind(null); setReason(''); setBib('');
   }, [role]);
   useEffect(() => {
     const greetingKey = `rf_station_greeting:${eventId}:${accountId}`;
@@ -43,7 +47,7 @@ export default function StationShell({ children, registerQueue }) {
     try { storage = localStorage; } catch (e) { setError('Không thể lưu hàng đợi trên máy: ' + e.message); return; }
     const q = createStaffQueue({ storage, eventId, accountId, locks: navigator.locks,
       request: (path, options) => requestRef.current(path, { ...options, expectedAccountId: accountId }), onChange: setPending,
-      onSent: (result, row) => { setNotice('Đã gửi'); setLastSent({ result, row }); setSentRevision(n => n + 1); navigator.vibrate?.(60); } });
+      onSent: (result, row) => { setNotice(row.path === '/checkpoint/passes' ? `${row.body.bibNumber} · ${result.duplicate ? 'Đã qua trạm' : 'Đã gửi lượt qua trạm'}${result.pass?.late ? ' · Qua sau giờ khống chế' : ''}` : 'Đã gửi'); setLastSent({ result, row }); setSentRevision(n => n + 1); navigator.vibrate?.(60); } });
     setQueue(q); registerQueue(q);
     q.resumeAuthenticated().catch(e => setError(e.message));
     const refresh = () => { try { setPending(q.snapshot()); } catch (e) { setError(e.message); } };
@@ -84,7 +88,7 @@ export default function StationShell({ children, registerQueue }) {
   async function submit(path, body) {
     if (!queue) throw Error('Đang chuẩn bị hàng đợi. Vui lòng thử lại.');
     const row = await queue.enqueue(path, body, { clockOffsetMs: offset.current });
-    setNotice(`Đã lưu trên máy, chờ gửi (${queue.items().length} mục)`); setError('');
+    setNotice(`${path === '/checkpoint/passes' ? body.bibNumber + ' · ' : ''}Đã lưu trên máy, chờ gửi (${queue.items().length} mục)`); setError('');
     if (navigator.onLine) queue.drain().catch(e => setError(e.message));
     return row;
   }
@@ -119,9 +123,12 @@ export default function StationShell({ children, registerQueue }) {
         {event.status === 'COMPLETED' && <p>Cảm ơn bạn đã đồng hành cùng ngày đua. Các quyền còn lại tuân theo thời hạn của giải.</p>}
         {!!blockedCount && <p role="alert">Có {blockedCount} mục lỗi cần xử lý. Các mục khác vẫn tiếp tục gửi. <button onClick={() => { if (queueDetails.current) { queueDetails.current.open = true; queueDetails.current.querySelector('summary')?.focus(); } }}>Mở chi tiết</button></p>}
         {!!pending.length && <details ref={queueDetails} className={styles.panel}><summary>Kiểm tra {pending.length} mục chờ gửi</summary><ul>{pending.map(row => <li key={row.clientId}><strong>{row.path}</strong> · {row.state === 'blocked' ? 'Cần xử lý thủ công' : row.state === 'sending' ? 'Đang gửi' : 'Chờ gửi'}{row.error && <p>{row.error.status} {row.error.code} · {row.error.message}{row.error.details && <span> · Chi tiết: {JSON.stringify(row.error.details)}</span>}</p>}{row.error?.status === 401 && <p>Đăng nhập lại đúng tài khoản để tiếp tục.</p>}{row.error?.status === 403 && <p>Đã mất quyền. Liên hệ ban tổ chức.</p>}{row.error?.status === 409 && <p>Không tự xác nhận hoặc ghi đè. Kiểm tra dữ liệu mới trước khi tạo lệnh khác.</p>}<button onClick={async () => { if (window.confirm('Bỏ mục chờ gửi này? Mục đã gửi có thể đã được server lưu.')) { try { await queue.discard(row.clientId); } catch (e) { setError(e.message); } } }}>Bỏ mục chờ gửi</button></li>)}</ul></details>}
-        {broadcasts.length > 0 && <section className={styles.panel} aria-label="Bảng tin điều hành"><h3>Bảng tin điều hành</h3>{[...broadcasts].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map(item => <article key={item._id}><p>{item.message}</p>{item.read ? <strong>Đã đọc</strong> : <button disabled={pending.some(row => row.path === `/broadcasts/${item._id}/read`)} onClick={() => submit(`/broadcasts/${item._id}/read`, {}).catch(e => setError(e.message))}>Đã đọc</button>}</article>)}</section>}
-        <div className={styles.actions}><button disabled={!raceOps.canCreateReport} onClick={e => openReport('URGENT', '', e.currentTarget)}><TriangleAlert aria-hidden="true" />Báo khẩn</button>{identities[role] && <><button disabled={!raceOps.canCreateReport} onClick={e => openReport('DNF_PENDING', '', e.currentTarget)}>Người chạy bỏ cuộc</button><button disabled={!raceOps.canCreateReport} onClick={e => openReport('SWEEP', 'Xe chốt cuối đã qua', e.currentTarget)}><Flag aria-hidden="true" />Xe chốt cuối đã qua</button></>}</div>
-        {kind && <form className={styles.panel} aria-label="Gửi báo cáo trạm" onSubmit={sendReport}><h3>{kind === 'URGENT' ? 'Báo khẩn tới Phòng điều hành' : kind === 'DNF_PENDING' ? 'DNF chờ Chủ giải xác nhận' : 'Xe chốt cuối đã qua trạm'}</h3><label>BIB{kind === 'DNF_PENDING' ? ' (bắt buộc)' : ' (nếu biết)'}<input required={kind === 'DNF_PENDING'} maxLength={30} value={bib} onChange={e => setBib(e.target.value)} /></label><label>Lý do<textarea required maxLength={2000} value={reason} onChange={e => setReason(e.target.value)} /></label><div className={styles.actions}><button disabled={busy}>Lưu báo cáo</button><button type="button" onClick={closeReport}>Hủy</button></div></form>}
+        {role === 'MEDICAL' && raceOps.canCreateReport && <HealthAlerts />}
+        {(broadcasts.length > 0 || role === 'VOLUNTEER') && <section className={styles.panel} aria-label="Bảng tin điều hành"><h3>Bảng tin điều hành</h3>{!broadcasts.length && <p>Chưa có bảng tin mới từ Phòng điều hành.</p>}{[...broadcasts].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map(item => <article key={item._id}><p>{item.message}</p>{item.read ? <strong>Đã đọc</strong> : <button disabled={pending.some(row => row.path === `/broadcasts/${item._id}/read`)} onClick={() => submit(`/broadcasts/${item._id}/read`, {}).catch(e => setError(e.message))}>Đã đọc</button>}</article>)}</section>}
+        {identityRole !== 'MEDICAL' && <div className={styles.actions}><button disabled={!raceOps.canCreateReport} onClick={e => openReport('URGENT', '', e.currentTarget)}><TriangleAlert aria-hidden="true" />Báo khẩn</button>{identities[role] && <><button disabled={!raceOps.canCreateReport} onClick={e => openReport('DNF_PENDING', '', e.currentTarget)}>Người chạy bỏ cuộc</button><button disabled={!raceOps.canCreateReport} onClick={e => openReport('SWEEP', 'Xe chốt cuối đã qua', e.currentTarget)}><Flag aria-hidden="true" />Xe chốt cuối đã qua</button></>}</div>}
+        {kind && identityRole !== 'MEDICAL' && <form className={styles.panel} aria-label="Gửi báo cáo trạm" onSubmit={sendReport}><h3>{kind === 'URGENT' ? 'Báo khẩn tới Phòng điều hành' : kind === 'DNF_PENDING' ? 'DNF chờ Chủ giải xác nhận' : 'Xe chốt cuối đã qua trạm'}</h3><label>BIB{kind === 'DNF_PENDING' ? ' (bắt buộc)' : ' (nếu biết)'}<input required={kind === 'DNF_PENDING'} maxLength={30} value={bib} onChange={e => setBib(e.target.value)} /></label><div><label htmlFor={`${fieldId}-0`}>Lý do</label><textarea id={`${fieldId}-0`} required maxLength={2000} value={reason} onChange={e => setReason(e.target.value)} /></div><div className={styles.actions}><button disabled={busy}>Lưu báo cáo</button><button type="button" onClick={closeReport}>Hủy</button></div></form>}
+        {role === 'MEDICAL' && <button disabled={!raceOps.canCreateReport} onClick={() => submit('/reports', { kind: 'SWEEP', payload: { reason: 'Xe chốt cuối đã qua' } }).catch(e => setError(e.message))}><Flag aria-hidden="true" />Xe chốt cuối đã qua</button>}
+        <AssignedTasks />
         {children}
       </div>
     </section>

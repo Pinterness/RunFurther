@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { staffAssignmentDestination } from '../../lib/staffNavigation.mjs';
 import { canCheckin, canIssueKit, staffRoleNames, useStaff } from './StaffPortal';
 import VolunteerApplications from '../site/VolunteerApplications';
+import AssignmentTasksManager from './AssignmentTasksManager';
 export default function StaffAssignment() {
   const session = useStaff(), router = useRouter();
   const { staff, event, base, request, operational } = session;
@@ -18,5 +19,6 @@ export default function StaffAssignment() {
       {!canCheckin(staff.accountType) && !canIssueKit(staff.accountType) && <p>Thực hiện công việc tại vị trí được phân công và liên hệ ban tổ chức khi cần hỗ trợ. Vai trò này không cấp quyền điểm danh hay phát kit.</p>}
     </section>
     {operational && ['EVENT_ADMIN', 'STAFF_MANAGER'].includes(staff.accountType) && <VolunteerApplications manage endpoint="/volunteers" request={request} />}
+    {operational && ['EVENT_ADMIN', 'STAFF_MANAGER'].includes(staff.accountType) && <AssignmentTasksManager request={request} />}
   </>;
 }
