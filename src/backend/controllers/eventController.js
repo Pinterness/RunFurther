@@ -193,9 +193,9 @@ async function listResults(req, res, next) {
   try {
     const event = await Event.findOne({ slug: req.params.slug, ...availableEvent, status: { $in: PUBLIC_EVENT_STATUSES } }).lean();
     assert(event, 404, 'Event not found.');
-    // Người về đích có giờ chip thật hoặc giờ súng; DNF/DNS vẫn đứng cuối và không chiếm hạng.
+    // Người về đích có giờ chip thật hoặc giờ súng; DNF/DNS/DQ đứng cuối và không chiếm hạng.
     const filter = { eventId: event._id, status: { $in: ['CONFIRMED', 'CHECKED_IN', 'KIT_COLLECTED'] }, $or: [
-      { 'finishResult.status': { $in: ['DNF', 'DNS'] } },
+      { 'finishResult.status': { $in: ['DNF', 'DNS', 'DQ'] } },
       finishedResultFilter(),
     ] };
     const categoryId = optionalObjectId(req.query.categoryId, 'Cự ly');
@@ -215,9 +215,10 @@ async function listResults(req, res, next) {
     const part = index => ({ $toInt: { $arrayElemAt: [{ $split: ['$rankingTime', ':'] }, index] } });
     const [facet] = await Registration.aggregate([
       { $match: filter },
-      // resultOrder: 0 về đích, 1 DNF, 2 DNS. Trong mỗi cự ly, DNF rồi DNS đứng sau mọi người về đích.
+      // Mỗi trạng thái không hoàn thành có nhóm riêng để giữ thứ tự ổn định và không chiếm hạng.
       { $addFields: { resultOrder: { $switch: { branches: [
         { case: { $eq: ['$finishResult.status', 'DNF'] }, then: 1 }, { case: { $eq: ['$finishResult.status', 'DNS'] }, then: 2 },
+        { case: { $eq: ['$finishResult.status', 'DQ'] }, then: 3 },
       ], default: 0 } } } },
       { $addFields: { rankingTime: { $cond: [hasGunTime, '$finishResult.gunTime', '$finishResult.chipTime'] } } },
       // DNF/DNS không đi qua nhánh tách giờ. Log mới dùng số giây; kết quả cũ được đổi sang giây trong cùng pipeline.
@@ -239,8 +240,8 @@ async function listResults(req, res, next) {
       { $sort: { categoryOrder: 1, categoryId: 1, resultOrder: 1, rank: 1, bibNumber: 1, _id: 1 } },
       { $facet: {
         rows: [{ $skip: (page - 1) * limit }, { $limit: limit },
-          { $project: { rank: 1, bibNumber: 1, categoryId: 1, fullName: '$runnerProfile.fullName', gender: '$runnerProfile.gender', chipTime: '$finishResult.chipTime', gunTime: { $cond: [hasGunTime, '$finishResult.gunTime', null] },
-            resultStatus: { $arrayElemAt: [['FINISHED', 'DNF', 'DNS'], '$resultOrder'] } } }],
+          { $project: { rank: 1, bibNumber: 1, categoryId: 1, fullName: '$runnerProfile.fullName', gender: '$runnerProfile.gender', chipTime: { $cond: [{ $eq: ['$resultOrder', 0] }, '$finishResult.chipTime', null] }, gunTime: { $cond: [{ $and: [hasGunTime, { $eq: ['$resultOrder', 0] }] }, '$finishResult.gunTime', null] },
+            resultStatus: { $arrayElemAt: [['FINISHED', 'DNF', 'DNS', 'DQ'], '$resultOrder'] } } }],
         total: [{ $count: 'count' }],
       } },
     ]);

@@ -131,7 +131,8 @@ async function exportRunners(req, res, next) {
       gender: item.runnerProfile.gender ?? null, shirtSize: item.logistics?.shirtSize ?? null, phone: item.runnerProfile.phone,
       status: item.status, checkedIn: Boolean(item.logistics?.hasCheckedIn), kitCollected: Boolean(item.logistics?.raceKitIssued),
       resultStatus: resultStatusOf(item.finishResult),
-      chipTime: item.finishResult?.chipTime ?? null, gunTime: item.finishResult?.gunTime ?? null,
+      chipTime: ['DNF', 'DNS', 'DQ'].includes(resultStatusOf(item.finishResult)) ? null : item.finishResult?.chipTime ?? null,
+      gunTime: ['DNF', 'DNS', 'DQ'].includes(resultStatusOf(item.finishResult)) ? null : item.finishResult?.gunTime ?? null,
     }));
     res.json({ rows, total, truncated: total > rows.length });
   } catch (error) { next(error); }

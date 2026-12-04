@@ -5,7 +5,7 @@ import { ticketStatuses } from './statusLabels.js';
 
 const yesNo = value => (value ? 'Có' : 'Chưa');
 // Giữ nguyên chữ DNF/DNS mà giới chạy bộ quen dùng, kèm nghĩa tiếng Việt. Chưa nhập kết quả thì để ô trống.
-export const RESULT_LABELS = { FINISHED: 'Về đích', DNF: 'DNF (bỏ cuộc)', DNS: 'DNS (không xuất phát)' };
+export const RESULT_LABELS = { FINISHED: 'Về đích', DNF: 'DNF (bỏ cuộc)', DNS: 'DNS (không xuất phát)', DQ: 'DQ (truất quyền)' };
 
 const RUNNER_COLUMNS = [
   { label: 'BIB', value: row => row.bibNumber },
